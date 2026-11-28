@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Documentation only: `mark` no longer says that a voice reports when its audio reaches a mark (nothing does), and `phoneme` says that Thalovant's default voice reads the written word, with `sub` as the way to change how it is said.
+
 ## 0.40.0
 
 - **New: `thalovant_skillkit.owner`**, whose items a message reaches: `owner_of` reads only what hivemind-core stamps (`context["peer"]`, and the session id for the public preview bridge), never what a device says (`site_id`, a claimed name). Also `LOCAL`, `hub_client`, `limit_group`, `owns`, `asked_by`, `recorded_owner`, `migrate`, `SCHEME`. It is the one copy of the `owner.py` the alarm, reminder, timer, stopwatch and lists skills each carried (identical, docstrings aside); those skills import it from here from their next release.

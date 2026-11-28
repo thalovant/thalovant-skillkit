@@ -727,14 +727,19 @@ def as_time(text: Any, format: str | None = None) -> Speech:  # noqa: A002
 
 
 def phoneme(text: Any, ph: str, alphabet: str = "ipa") -> Speech:
-    """Say `text` with the pronunciation `ph`, written in IPA or X-SAMPA (`alphabet="x-sampa"`)."""
+    """Say `text` with the pronunciation `ph`, written in IPA or X-SAMPA (`alphabet="x-sampa"`).
+
+    Only a voice that takes phonemes does so. Thalovant's default voice (SuperTonic) reads written
+    words and says `text` as it is written; `sub` can give it a spelling that sounds right.
+    """
     plain, fragment = _part(text)
     return _checked(plain, f'<phoneme alphabet="{escape(alphabet)}" ph="{escape(ph)}">'
                            f"{fragment}</phoneme>")
 
 
 def mark(name: str) -> Speech:
-    """A named point in the speech: the voice reports when its audio reaches it."""
+    """A named point in the speech. It makes no sound, and no Thalovant voice or app reports
+    when it is reached."""
     return _checked("", f'<mark name="{escape(name)}"/>')
 
 
