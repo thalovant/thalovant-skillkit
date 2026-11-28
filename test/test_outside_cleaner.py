@@ -294,6 +294,24 @@ def test_nothing_a_later_reader_drops_can_hide_markup(hidden):
         assert not problem or "://" in problem, ascii(strip_tags(text))
 
 
+def test_the_code_points_left_out_of_a_view_are_exactly_these():
+    """Walks Unicode: the two sets are written by hand, and the first must cover everything the
+    SSML escaper deletes."""
+    from thalovant_skillkit import _outside, ssml
+
+    every = "".join(map(chr, range(0x110000)))
+
+    def matched(pattern):
+        return {ord(char) for char in pattern.findall(every)}
+
+    not_xml = {*range(0x00, 0x09), 0x0B, 0x0C, *range(0x0E, 0x20), *range(0xD800, 0xE000),
+               0xFFFE, 0xFFFF}
+    assert matched(_outside._NOT_XML) == not_xml == matched(ssml._XML_ILLEGAL)
+    ignorable = {0x115F, 0x1160, 0x2065, 0x3164, 0xFFA0, *range(0xFFF0, 0xFFF9),
+                 *range(0xFDD0, 0xFDF0), *range(0xE0000, 0xE1000)}
+    assert matched(_outside._IGNORABLE) == ignorable and len(ignorable) == 4142
+
+
 def test_the_markup_steps_take_what_xml_cannot_carry():
     text = "a\x00b\ud800c [\x01[x]"
     for said in (strip_tags(text), strip_markup(text)):

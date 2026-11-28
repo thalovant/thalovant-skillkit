@@ -49,8 +49,13 @@ BRACKET_LIKE = frozenset("≮≯")
 _IGNORABLE = re.compile(
     "[\u115f\u1160\u2065\u3164\uffa0\ufff0-\ufff8\ufdd0-\ufdef\U000e0000-\U000e0fff]"
 )
-# What XML cannot carry at all (`ssml` deletes it): never part of the words.
-_NOT_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+# What XML cannot carry at all (`ssml` deletes it): never part of the words. As first and last
+# code point of each run: most controls but tab, line feed and carriage return, the surrogates,
+# U+FFFE and U+FFFF.
+_NOT_XML_RUNS = ((0x00, 0x08), (0x0B, 0x0C), (0x0E, 0x1F), (0xD800, 0xDFFF), (0xFFFE, 0xFFFF))
+_NOT_XML = re.compile(
+    "[" + "".join(f"{chr(first)}-{chr(last)}" for first, last in _NOT_XML_RUNS) + "]"
+)
 
 
 def _noncharacter_at_a_plane_end(char: str) -> bool:
