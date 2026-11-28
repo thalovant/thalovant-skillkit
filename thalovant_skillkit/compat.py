@@ -29,7 +29,6 @@ and passes `SPEECH_STYLE = SpeechStyle(...) if SpeechStyle is not None else None
 from __future__ import annotations
 
 import dataclasses
-import html
 import importlib
 import logging
 import re
@@ -120,8 +119,13 @@ def _say(*parts: Any, sep: str = " ") -> str:
 
 
 def _markup(template: str, /, **values: Any) -> str:
-    # The tags go, the words stay: what a client without SSML would say.
-    return " ".join(html.unescape(_TAGS.sub(" ", template.format(**values))).split())
+    # The tags go, the words stay: what a client without SSML would say. What an entity spells is
+    # read and then cleaned too, so a value cannot become a tag. The kit's cleaner is imported
+    # here, from a module no older loaded kit can have.
+    from ._outside import strip_markup, unescape
+
+    words = unescape(_TAGS.sub(" ", template.format(**values)))
+    return " ".join(strip_markup(words).split())
 
 
 #: What each `ssml` helper comes to without SSML: the words it would have carried.

@@ -65,12 +65,12 @@ def test_what_strip_tags_returns_holds_no_bracket_and_is_never_read_as_markup(te
     assert not looks_like_ssml(words) and speech_parts(words) == (words, None)
 
 
-def test_strip_tags_keeps_the_words_and_reads_entities_once():
+def test_strip_tags_keeps_the_words_and_reads_entities_to_the_end():
     assert strip_tags("Hello <s>there</s>") == "Hello there"
     assert strip_tags("Tom &amp; Jerry <break/> again") == "Tom & Jerry again"
     assert strip_tags(RELAYED[0]) == "Playing on Kitchen"
-    assert strip_tags("5 < 6 and 7 > 3") == "5 6 and 7 3"
-    assert strip_tags("&amp;lt;b&amp;gt;") == "&lt;b&gt;"  # once: still words, still no bracket
+    assert strip_tags("5 < 6 and 7 > 3") == "5 less than 6 and 7 greater than 3"
+    assert strip_tags("&amp;lt;b&amp;gt;") == ""  # a second reader would find the tag: it goes
     assert strip_tags("") == "" and strip_tags(None) == ""
 
 

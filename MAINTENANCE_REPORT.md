@@ -1,3 +1,19 @@
+## 2026-11-28 — 0.41.0 one cleaner for outside text
+
+The cleaner dropped comparison signs (changing what a safety answer said), rewrote Thai, CJK and Persian writing, was not idempotent, let `[[ ... ]]` phonemes and `www.` addresses through, and about thirty skills had wrapped it to work around this. The core moved to [_outside.py](thalovant_skillkit/_outside.py) with [_comparisons.py](thalovant_skillkit/_comparisons.py); `speakable`, `strip_markup` and `ssml.strip_tags` take `lang`. Tests: [test_outside_cleaner.py](test/test_outside_cleaner.py) and the seeded [test_outside_fuzz.py](test/test_outside_fuzz.py).
+
+Two rounds of independent adversarial review. The first found: U+FFFE/U+FFFF rejoining `[[` and `://` in the pacing twin (present before this change too); comparisons dropped by heuristics for paths and East Asian titles; postposed words splitting quantities; entity reading rewriting the text after a name without `;`. The second found: the documented older-kit guard leaving `[[`; more comparisons read as titles, hearts or arrows; "!>5" said as its opposite; cuts leaving part of a figure; accented words removed as tags; deep nesting raising `RecursionError`. All are fixed with tests, except what is listed as open. The fixes after the second round were tested and fuzzed but not reviewed again.
+
+Verification: `ruff check thalovant_skillkit test scripts`, `pytest -q` and the installed-wheel check on the versions the pull request names. Not verified: no translation was checked by a native speaker; no speech engine heard the output; no skill or live hub ran it.
+
+Open: the comparison rules are heuristics about writing, and some text reads both ways. A tag-shaped run with a quoted value (`a<b and c="x" then d>e`) or a one-letter name (`1<x>0`) is still removed, as before. Not the cleaner's: OVOS expands `(a|b)` and `[x]` after filling dialog values; the hub's `clean_speech` still lets `[[ ]]` through; `uv.lock` records 0.39.0.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`), also for the independent review agent (two rounds).
+- **Actions Taken**: wrote the change, tests, translations and documentation in a worktree.
+- **Oversight**: none by a person before the pull request.
+
 ## 2026-11-28 — 0.40.1 a provider id is outside words
 
 `provider_name` re-capitalised an unknown provider id and kept any tag in it; the "From …" line goes to a skill's callback, often `speak_to` without `untrusted`. It is cleaned now, and an id with no words is not announced. `knowledge_reply` still returns the service's answer as sent: the caller cleans it, as `docs/reference.md` says of outside words.

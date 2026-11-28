@@ -714,7 +714,7 @@ callbacks or produce replies for `wait_for_response`. `spoken()` and
 `spoken_ssml()` read back each sentence and its markup. Use it for small unit
 tests, and the following optional helpers for framework integration.
 
-Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.40.1"`;
+Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.41.0"`;
 this selects the OVOScope prerelease test stack. The old `[skill]` and `[fleet]`
 extras are empty compatibility
 names: their dependencies are already included in the base install.
@@ -1077,8 +1077,8 @@ that is shared: say so in the skill's settings help.
 
 | Name | Returns |
 |---|---|
-| `speakable(value, limit=120)` | Somebody else's text as words only, never longer than `limit`; `""` for anything that is not text. In this order: at most 2400 characters are read and folded with NFKC (a fullwidth `＜` is the bracket it reads as); HTML entities are read once, so `&lt;audio ...&gt;` (or a tag whose closing bracket alone is `&gt;`) is a tag before it is removed; tags are removed until nothing changes and every remaining `<` and `>` is dropped; every `://` becomes a space; control, format (bidi), surrogate and private-use characters become spaces; whitespace is collapsed and a longer text is cut at a word and closed with an ellipsis. **What comes back never holds an angle bracket**, so the kit can never read it as SSML. The hub's router cleans a relayed answer with the same steps. |
-| `strip_markup(text)` | The tag and bracket step alone (entities are not read). |
+| `speakable(value, limit=120, *, lang=None)` | Somebody else's text as words only, never longer than `limit` (at most 2400); `""` for anything that is not text; never raises. The result holds no angle bracket in any form a fold makes one, no `[[` or `]]`, no `://`, and no control, bidirectional, surrogate or private-use character, so nothing can read it as SSML, phonemes or a scheme address. `lang` (0.41) is the language of the reply, which a comparison sign is said in. Details below. |
+| `strip_markup(text, *, lang=None)` | The markup step alone, on text of any length: tags removed, comparisons said, every other bracket dropped, `[[` and `]]` broken, characters XML cannot carry turned into spaces. Entities are not read, addresses and other invisible characters are left. |
 | `contains_url(value)` | Whether text carries something address-like. |
 | `normalize_base_url(raw)` | `scheme://host:port/prefix` for what an owner typed (a bare `host:port` is http; credentials, query and fragment are dropped), or `""`. |
 | `url_problem(url, loopback=False)` | Why a URL must not be dialled, or `""`. The host is read as the resolver reads it (`canonical_host`: Unicode full stops and IDNA labels folded to ASCII, a numbers-and-dots host such as `134744072` or `2852039166` as the address it means; a host that cannot be encoded is refused). Refused: an address that is never a household server's (loopback: on a hub that is the hub's own bus; link-local and the other metadata addresses; unspecified; multicast; an IPv4-mapped IPv6 judged as its IPv4), `localhost`, the names a cluster or host gives only to itself (`*.svc`, `*.cluster.local`, `*.internal`, `metadata.google.internal`), a name of a single label (`nas`, `secrets`: the resolver completes it from its search list, and in a cluster that is a Service beside the hub), and a plain `http://` or `ws://` to a public address or name (the token would cross the internet in clear). |
@@ -1099,8 +1099,11 @@ Two habits, one for each shape:
 ```python
 from thalovant_skillkit.safety import speakable
 
-# a VALUE that goes into one of the skill's own dialogs: clean it first
-self.speak_dialog("play.started", {"title": speakable(track["name"]), "player": speakable(player)})
+lang = self.lang_of(message)
+
+# a VALUE that goes into one of the skill's own dialogs: clean it first, in the dialog's language
+self.speak_dialog("play.started", {"title": speakable(track["name"], lang=lang),
+                                   "player": speakable(player, lang=lang)})
 
 # a whole ANSWER somebody else wrote: say so, and the kit never promotes it to utterance_ssml
 self.speak_to(message, answer["speech"], untrusted=True)
@@ -1112,6 +1115,109 @@ escaped into it; a `Speech` passed this way gives its plain words and loses its 
 that holds well-formed SSML is still moved to `utterance_ssml` (a skill's own markup, see [The plain words](#the-plain-words)):
 that is exactly what outside text must never reach, and `ssml.strip_tags` no longer hands such a string back (it reads
 entities first, removes tags to a fixed point and leaves no bracket).
+
+One limit that is not the cleaner's to close: OVOS's dialog renderer expands `(a|b)` and `[x]` *after* it has filled the
+values in, so a value from outside in a dialog can be rewritten by it. A skill that puts long or free text into a dialog
+removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, which renders nothing.
+
+#### What `speakable` does
+
+1. At most 2400 characters are read. HTML entities are read until none is left.
+2. Control, bidirectional and other format characters, surrogates, private-use characters and U+FFFE/U+FFFF become
+   spaces. Soft hyphens and word joiners are deleted. A zero-width joiner or non-joiner stays after a character outside
+   ASCII or before one; a zero-width space stays beside Thai, Lao, Myanmar or Khmer; tag characters stay in a flag.
+3. Tags go, until nothing changes: `<|...|>`; comments, `<!DOCTYPE>`, `<![...]>`, `<?...?>`; `<name>`, `</name>`,
+   `<name/>`; `<name attributes>` with a quoted value, an attribute of the tag's own, or (known tags) only values and
+   boolean words, also left unclosed when that clear; links and addresses in brackets. After "< " only a known tag with
+   an attribute of its own, `< br />` or `< /speak >`. Wide and look-alike brackets count.
+4. A `<`, `>`, `<=`, `>=` that compares something is said in words ("Comparison words"). That is a sign with a value
+   after it: a number, a word, a currency or math symbol, also behind markdown marks or its own sign ("< **60**",
+   "< -5", "> |x|"); also `=<` (at most), `=>` before a number (at least), `<<` and `>>` (said once), `≮` and `≯`
+   before a number, a range written "25-<30" and a sign after a long dash ("5 mg—>10 mg"). `!>` after a space is "not
+   greater than" (at most); in French, which spaces its "!", only with a space after the sign too. Not said: arrows and
+   runs (`->`, `=>` before a word, `<>`, `>>>`), faces (`>_<`, "love you <3"; a lone "<3" is "less than 3"), a line quoted with `>` (before a capitalised word), a tag that was cut off (a space,
+   then `<` against a known tag name, as in "a word <b"), brackets around a phrase or a title (`<Le Monde>`,
+   `＜お知らせ＞`, `영화 <기생충>을`) and brackets with no value after them. Every other bracket becomes a space.
+5. A `www.` address (host and domain) goes whole with its scheme; every other `://` becomes a space (one hidden behind
+   marks takes every colon and slash of the text with it).
+6. `[[` and `]]` are broken by a space.
+7. Whitespace is collapsed to one line, a longer text is cut at a word and closed with an ellipsis, and the steps are
+   repeated until they change nothing. Neither this cut nor the read limit leaves part of a figure: the number a cut
+   comes right after is left out with whatever is written against it ("1 | 000", "10 | 万", "10^ | 6", "5- | 10mg"),
+   unless its sentence ends there. A figure that is whole is sometimes left out too.
+
+These are rules about writing, not a parser of meaning. Some writing reads both ways (a title in angle brackets and two
+comparisons look alike in Chinese; a quoted line and "more than" look alike); the rules lean toward saying the sign.
+
+Nothing else is rewritten: the text is **not** NFKC-folded. The rules look at a folded view of it and change only what
+they find.
+
+So a check of the skill's own that runs **after** cleaning (a redaction of internal names, a blocklist, a length rule)
+sees wide and styled letters as written: until 0.41 it saw them folded. Match on
+`unicodedata.normalize("NFKC", said)`, or on `text.fold`, and change `said` itself.
+
+#### Comparison words
+
+`lang` is a tag (`fr-CA`, `zh_TW`, `no`). `zh-TW`, `zh-HK`, `zh-MO` and `zh-Hant` get the traditional words. A language
+with no row, and a call with no `lang`, get the English words: said in the wrong language the sentence still says what
+was written; with the sign dropped it can say the opposite.
+
+| Language | `<` | `>` | `<=` | `>=` | Checked by a speaker |
+|---|---|---|---|---|---|
+| `an` | menor que | mayor que | menor u igual que | mayor u igual que | no, unsure |
+| `ar` | أصغر من | أكبر من | أصغر من أو يساوي | أكبر من أو يساوي | no |
+| `ast` | menor que | mayor que | menor o igual que | mayor o igual que | no, unsure |
+| `az` | kiçikdir | böyükdür | kiçik və ya bərabərdir | böyük və ya bərabərdir | no, unsure |
+| `bg` | по-малко от | по-голямо от | по-малко или равно на | по-голямо или равно на | no |
+| `bn` | এর কম | এর বেশি | বা তার কম | বা তার বেশি | no, unsure (word order) |
+| `ca` | menor que | major que | menor o igual que | major o igual que | no |
+| `cs` | menší než | větší než | menší nebo rovno | větší nebo rovno | no |
+| `da` | mindre end | større end | mindre end eller lig med | større end eller lig med | no |
+| `de` | kleiner als | größer als | kleiner oder gleich | größer oder gleich | no |
+| `el` | μικρότερο από | μεγαλύτερο από | μικρότερο ή ίσο με | μεγαλύτερο ή ίσο με | no |
+| `en` | less than | greater than | less than or equal to | greater than or equal to | n/a (source) |
+| `es` | menor que | mayor que | menor o igual que | mayor o igual que | no |
+| `et` | väiksem kui | suurem kui | väiksem või võrdne kui | suurem või võrdne kui | no, unsure |
+| `eu` | baino txikiagoa | baino handiagoa | edo txikiagoa | edo handiagoa | no, unsure (word order) |
+| `fa` | کوچک‌تر از | بزرگ‌تر از | کوچک‌تر یا مساوی | بزرگ‌تر یا مساوی | no, unsure |
+| `fi` | pienempi kuin | suurempi kuin | pienempi tai yhtä suuri kuin | suurempi tai yhtä suuri kuin | no |
+| `fr` | inférieur à | supérieur à | inférieur ou égal à | supérieur ou égal à | no |
+| `gl` | menor que | maior que | menor ou igual que | maior ou igual que | no |
+| `he` | קטן מאשר | גדול מאשר | לכל היותר | לפחות | no, unsure |
+| `hi` | से कम | से अधिक | या उससे कम | या उससे अधिक | no, unsure (word order) |
+| `hr` | manje od | veće od | manje ili jednako | veće ili jednako | no |
+| `hu` | kisebb, mint | nagyobb, mint | kisebb vagy egyenlő, mint | nagyobb vagy egyenlő, mint | no, unsure (commas) |
+| `id` | lebih kecil dari | lebih besar dari | lebih kecil dari atau sama dengan | lebih besar dari atau sama dengan | no |
+| `it` | minore di | maggiore di | minore o uguale a | maggiore o uguale a | no |
+| `ja` | 小なり | 大なり | 小なりイコール | 大なりイコール | no, unsure (reads the sign's name) |
+| `ko` | 미만 | 초과 | 이하 | 이상 | no, unsure (word order) |
+| `lt` | mažiau nei | daugiau nei | mažiau arba lygu | daugiau arba lygu | no, unsure |
+| `lv` | mazāks nekā | lielāks nekā | mazāks vai vienāds ar | lielāks vai vienāds ar | no, unsure |
+| `ms` | lebih kecil daripada | lebih besar daripada | lebih kecil daripada atau sama dengan | lebih besar daripada atau sama dengan | no, unsure |
+| `nb` | mindre enn | større enn | mindre enn eller lik | større enn eller lik | no |
+| `nl` | kleiner dan | groter dan | kleiner dan of gelijk aan | groter dan of gelijk aan | no |
+| `oc` | inferior a | superior a | inferior o egal a | superior o egal a | no, unsure |
+| `pl` | mniejsze niż | większe niż | mniejsze lub równe | większe lub równe | no |
+| `pt` | menor que | maior que | menor ou igual a | maior ou igual a | no |
+| `ro` | mai mic decât | mai mare decât | mai mic sau egal cu | mai mare sau egal cu | no |
+| `ru` | меньше чем | больше чем | меньше или равно | больше или равно | no |
+| `sk` | menšie ako | väčšie ako | menšie alebo rovné | väčšie alebo rovné | no |
+| `sl` | manjše od | večje od | manjše ali enako | večje ali enako | no |
+| `sv` | mindre än | större än | mindre än eller lika med | större än eller lika med | no |
+| `sw` | chini ya | zaidi ya | chini ya au sawa na | zaidi ya au sawa na | no, unsure |
+| `th` | น้อยกว่า | มากกว่า | น้อยกว่าหรือเท่ากับ | มากกว่าหรือเท่ากับ | no |
+| `tr` | küçüktür | büyüktür | küçük eşittir | büyük eşittir | no, unsure (reads the sign's name) |
+| `uk` | менше ніж | більше ніж | менше або дорівнює | більше або дорівнює | no |
+| `vi` | nhỏ hơn | lớn hơn | nhỏ hơn hoặc bằng | lớn hơn hoặc bằng | no |
+| `zh` | 小于 | 大于 | 小于等于 | 大于等于 | no |
+| `zh-Hant` | 小於 | 大於 | 小於等於 | 大於等於 | no |
+
+None of these rows has been checked by a native speaker: they were written with the code. Check first the ones marked
+"unsure". In `bn`, `eu`, `hi` and `ko` the words follow the whole value they compare with: the number, its currency, units, the
+number and unit words listed in `_comparisons.UNIT_WORDS` ("10 만원 초과", "60 डिग्री से अधिक"), which want checking too, and
+before a Korean particle written against it ("200 초과이면"). A value the rules do not know to be longer ends at its first
+word, and the words follow that. The words are one fixed
+form each: nothing agrees them with a noun.
 
 ### Handing a sentence back: `pass_on`
 
@@ -1145,6 +1251,52 @@ except ImportError:  # a kit before 0.38, still loaded on a hub that upgraded in
 ```
 
 A skill that requires 0.38 (`thalovant-skillkit>=0.38.2` in its dependencies) imports them plainly.
+
+#### The guard for `lang` (0.41)
+
+`speakable` has existed since 0.37, so the import succeeds on an older kit and passing `lang=` to it raises `TypeError`.
+Ask the loaded function, once, at import:
+
+```python
+import inspect
+import re
+
+try:
+    from thalovant_skillkit.safety import speakable
+except ImportError:  # a kit before 0.37 has no cleaner: the skill's own fallback
+    speakable = None
+
+#: The 0.41 cleaner is loaded: it says comparisons in words and needs no wrapper.
+KIT_CLEANS = speakable is not None and "lang" in inspect.signature(speakable).parameters
+
+
+def words(value, limit, lang):
+    if KIT_CLEANS:
+        return speakable(value, limit, lang=lang)
+    # An older kit, still loaded until the pod restarts. Its cleaner lets raw phonemes through,
+    # and U+FFFE/U+FFFF, which the SSML escaper deletes: both are closed here. It also drops
+    # comparison signs and folds some writing, which ends with the restart.
+    said = speakable(value, limit).replace("\ufffe", " ").replace("\uffff", " ")
+    return re.sub(r"([\[\]])(?=\1)", r"\1 ", said)  # every "[[" and "]]", overlapping ones too
+```
+
+Test the signature, not `kit_version()` or `kit_at_least`: they report the package that was imported first, and the
+signature is that of the function the skill will call. Import no new name for this: there is none. `strip_markup` and
+`ssml.strip_tags` take `lang` from the same release, under the same test. A skill with a floor of
+`thalovant-skillkit>=0.41.0` still needs the guard, because a floor says what is installed, not what is loaded. A skill
+whose floor is below 0.37 keeps its own stand-in for `speakable is None`.
+
+#### Where the hub's cleaner differs
+
+The home router speaks a relayed answer through `thalovant_connector_spec.speech.clean_speech` (spec 0.6.0) and keeps no
+copy of its own. Since 0.41 the two differ; the hub's:
+
+- drops comparison signs ("temp > limit" is "temp limit", "x < -5" is "x -5");
+- lets `[[ ... ]]` through (also from `&#91;&#91;`), and U+FFFE/U+FFFF inside `[[` or `://`;
+- folds the whole text with NFKC and turns joiners and soft hyphens into spaces;
+- reads entities once, so cleaning twice can differ;
+- says `www.` addresses and the names inside `<|...|>`;
+- swallows bare words with an attribute list ("p < alpha level = 0.05 ..." becomes "p"), and removes `<!Danger>`.
 
 ## Shared runtime plumbing
 

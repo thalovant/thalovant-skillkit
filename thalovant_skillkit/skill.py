@@ -73,6 +73,9 @@ from .speech import speak_to as _speak_to
 from .ssml import SpeechStyle, auto_twin, carries_markup, render_line, speech_parts
 from .text import fold
 
+# A hub may still hold an `ssml` from before 0.38 when it reads this module: its `speech_parts`
+# takes no `lang`.
+_PARTS_TAKE_LANG = "lang" in inspect.signature(speech_parts).parameters
 # OVOS's renderer turns `{{name}}` into `{name}` before formatting a dialog.
 _MUSTACHE = re.compile(r"\{\{+\s*(.*?)\s*\}\}+")
 # `(a|b)` and `[optional]`: OVOS expands these after formatting and picks one
@@ -414,7 +417,8 @@ class _SkillPlumbing:
         never turns it into markup.
         """
         meta = display_module.attach(meta, display_module.pending())
-        text, ssml = speech_parts(utterance, getattr(self, "skill_id", None))
+        spoken_in = {"lang": self._own_lang()} if _PARTS_TAKE_LANG else {}
+        text, ssml = speech_parts(utterance, getattr(self, "skill_id", None), **spoken_in)
         if ssml is None:
             return super().speak(text, expect_response, wait, meta)
         return emit_speech(self, dig_for_message(), text, lang=self.lang,

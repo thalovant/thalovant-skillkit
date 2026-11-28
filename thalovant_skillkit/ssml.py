@@ -29,7 +29,6 @@ ignores a `.ssml` file, and so does anything that translates `*.dialog`.
 """
 from __future__ import annotations
 
-import html
 import logging
 import re
 import threading
@@ -40,7 +39,10 @@ from functools import lru_cache
 from string import Formatter
 from typing import Any
 
-from .safety import READ_AT_MOST, _fold, speakable, strip_markup
+# From the cleaner's core, never from `safety`: a hub may still hold an older `safety` in memory
+# when it reads this file, and the core is a module such a hub cannot have loaded.
+from . import _outside
+from ._outside import READ_AT_MOST
 
 __all__ = [
     "SSML_KEY",
@@ -135,14 +137,15 @@ _XML_NS = "{http://www.w3.org/XML/1998/namespace}"
 # A complete tag with one of the names an SSML reader knows, including the
 # ones thalovant-voice reads as plain words. A '<' in a sentence, `x < y`,
 # or an OVOS `<vocabulary>` reference is not one.
+# `\s*(?:/\s*)?`, never `\s*/?\s*`: two runs of spaces beside each other are read in every split.
 _TAG = re.compile(
-    r"<\s*/?\s*(?:speak|break|prosody|emphasis|say-as|sub|phoneme|lang|voice|p|s|audio|mark|w"
-    r"|amazon:[a-z-]+)(?:\s[^<>]*)?/?\s*>",
+    r"<\s*(?:/\s*)?(?:speak|break|prosody|emphasis|say-as|sub|phoneme|lang|voice|p|s|audio|mark|w"
+    r"|amazon:[a-z-]+)(?:\s[^<>]*|/\s*)?>",
     re.IGNORECASE,
 )
 _ANY_TAG = re.compile(r"<[^<>]*>")
 # `<amazon:effect>` and friends: a namespace prefix nobody declares.
-_PREFIXED = re.compile(r"<\s*/?\s*([A-Za-z][\w.-]*):([\w.-]+)")
+_PREFIXED = re.compile(r"<\s*(?:/\s*)?([A-Za-z][\w.-]*):([\w.-]+)")
 _SPEAK_ROOT = re.compile(r"^\s*<speak(\s[^<>]*)?>(.*)</speak>\s*$", re.DOTALL)
 _XML_LANG_ATTRIBUTE = re.compile(r"""\bxml:lang\s*=\s*(["'])(.*?)\1""")
 _DECLARATION = re.compile(r"^\s*<\?xml[^>]*\?>")
@@ -152,7 +155,7 @@ _SEMITONES = re.compile(r"^[+-]?\d+(?:\.\d+)?st$")
 _DATE_FORMAT = re.compile(r"^(?:ymd|ydm|mdy|myd|dmy|dym|ym|my|md|dm|y|m|d)$")
 _TIME_FORMATS = frozenset({"hms12", "hms24"})
 #: `<amazon:effect>` and friends are read; any other prefix nobody declares is not.
-_AMAZON = re.compile(r"(<\s*/?\s*)amazon:([A-Za-z-]+)", re.IGNORECASE)
+_AMAZON = re.compile(r"(<\s*(?:/\s*)?)amazon:([A-Za-z-]+)", re.IGNORECASE)
 _PREFIXED_OK = frozenset(name for name in SUPPORTED_TAGS if name.startswith("amazon:"))
 _DECIBELS = re.compile(r"^[+-]?\d+(?:\.\d+)?dB$", re.IGNORECASE)
 _LANG_TAG = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{1,8})*$")
@@ -222,7 +225,7 @@ def _namespaced(source: str) -> str:
 def _parse(fragment: str) -> ET.Element | None:
     try:
         return ET.fromstring(f"<speak>{_namespaced(fragment)}</speak>")
-    except ET.ParseError:
+    except (ET.ParseError, ValueError):  # ValueError: a lone surrogate cannot be encoded
         return None
 
 
@@ -235,23 +238,17 @@ def _normalize(text: str) -> str:
     return " ".join(text.replace(_BOUNDARY, " ").split())
 
 
-def strip_tags(text: str) -> str:
+def strip_tags(text: str, *, lang: str | None = None) -> str:
     """The words of `text`: entities read, every tag removed, no angle bracket left.
 
     Entities are read FIRST. Read afterwards, `&lt;audio src="..."/&gt;` came out of here as a
     whole tag, and so did a tag whose closing bracket alone was written `&gt;`: the next reader
-    took the result for markup. Then tags are removed until nothing changes, and any `<` or `>`
-    that is left is dropped (`safety.strip_markup`), so what comes back is never markup, however
-    it is read afterwards.
+    took the result for markup. Then the markup goes as `safety.strip_markup` takes it: tags until
+    nothing changes, a comparison sign said in the words of `lang` (English without one), every
+    other bracket dropped, `[[` and `]]` broken. At most 2400 characters are read. What comes back
+    is never markup or phoneme syntax, however it is read afterwards.
     """
-    if not isinstance(text, str):
-        return ""
-    # The same first steps as `safety.speakable`: at most READ_AT_MOST characters, folded with NFKC
-    # (a fullwidth `＜` is the bracket it reads as), entities read once and the result folded again.
-    folded = _fold(text[:READ_AT_MOST])[:READ_AT_MOST]  # bounded again after the fold (U+FDFA)
-    if "&" in folded:
-        folded = _fold(html.unescape(folded))[:READ_AT_MOST]
-    return _normalize(strip_markup(folded))
+    return _outside.strip_tags(text, lang)
 
 
 #: Marks of the scripts that write no space after them (CJK, Devanagari, Arabic, Armenian ...).
@@ -297,7 +294,10 @@ def to_plain(ssml: str, *, alias: bool = True) -> str:
         if edge:
             parts.append(_BOUNDARY)
 
-    walk(root)
+    try:
+        walk(root)
+    except RecursionError:  # thousands of elements inside one another: the words, without them
+        return strip_tags(ssml)
     return _normalize("".join(parts))
 
 
@@ -331,6 +331,8 @@ def validate(ssml: str) -> list[str]:
     wrapped = not re.match(r"<\s*speak\b", source)
     try:
         root = ET.fromstring(f"<speak>{source}</speak>" if wrapped else source)
+    except ValueError:  # a lone surrogate cannot be encoded
+        return ["not well-formed XML: a character that cannot be encoded"]
     except ET.ParseError as failure:
         line, column = getattr(failure, "position", (1, 0))
         if wrapped and line == 1:
@@ -953,7 +955,8 @@ _SOMETIMES_ABBREVIATION = frozenset({
 # "9. November": a number and a full stop is an ordinal in these languages.
 _ORDINAL_DOT = frozenset({"de", "cs", "sk", "da", "nb", "nn", "no", "fi", "hu", "sl", "hr", "bs",
                           "sr", "is", "et", "lv", "tr", "fo", "mk", "sq"})
-_LAST_WORD = re.compile(r"([^\s(\[{\"'«“]+)$")
+#: What a word does not run back past.
+_BEFORE_A_WORD = frozenset("([{\"'«“")
 _DOTTED = re.compile(r"^(?:\w\.)+\w$")
 
 
@@ -963,8 +966,13 @@ def _primary(lang: str | None) -> str:
 
 def _stops_here(before: str, after: str, lang: str | None, spans: list[str]) -> bool:
     """Whether the full stop that follows `before` ends a sentence (False: an abbreviation)."""
-    found = _LAST_WORD.search(before)
-    word = found.group(1) if found else ""
+    # Read backwards from the stop: a search for "a word at the end" tries every start in the
+    # line, which on a long word is quadratic, for every full stop of it.
+    end = len(before) - 1 if before.endswith("\n") else len(before)
+    start = end
+    while start and not (before[start - 1].isspace() or before[start - 1] in _BEFORE_A_WORD):
+        start -= 1
+    word = before[start:end]
     if word.startswith(_SPAN_OPEN):  # a quantity: "9 a.m" keeps its dots, "9 pm" does not
         word = _span_text(spans, int(word.strip(_SPAN_OPEN + _SPAN_CLOSE))).rsplit(" ", 1)[-1]
         if not _DOTTED.match(word):
@@ -1141,8 +1149,9 @@ def outside_parts(text: Any, style: SpeechStyle | None = None,
     """(utterance, utterance_ssml) for words that are SOMEBODY ELSE'S: never their markup.
 
     What a server, a link or a provider wrote (a title, a player's name, a whole answer) is
-    words. It is cleaned with `safety.speakable` (entities read, tags and every angle bracket
-    gone, no address, one line), so nothing in it can be read as a tag, and it is NEVER moved to
+    words. It is cleaned as `safety.speakable` does (entities read, tags and every angle bracket
+    gone, comparisons said in the words of `lang`, no address, one line), so nothing in it can be
+    read as a tag, and it is NEVER moved to
     `utterance_ssml` the way a skill's own plain string with tags is. A `Speech` gives its plain
     words only: markup that travelled with outside text is not believed.
 
@@ -1154,7 +1163,7 @@ def outside_parts(text: Any, style: SpeechStyle | None = None,
     words = text.plain if isinstance(text, Speech) else text
     if not isinstance(words, str):
         return words, None
-    words = speakable(words, READ_AT_MOST)
+    words = _outside.speakable(words, READ_AT_MOST, READ_AT_MOST, lang)
     if not words or style is None or "{" in words or "}" in words:
         return words, None
     try:
@@ -1179,8 +1188,9 @@ def speech_parts(text: Any, owner: str | None = None, *, untrusted: bool = False
     through unchanged, so a plain string is sent exactly as it was.
 
     `untrusted=True` says the words are somebody else's (`outside_parts`): they
-    are cleaned and never promoted to markup, whatever they hold. `style` and
-    `lang` are read only then, for the pacing the kit derives itself.
+    are cleaned and never promoted to markup, whatever they hold. `style` is
+    read only then, for the pacing the kit derives itself. `lang` also says
+    which words a comparison sign gets wherever tags are taken out of the text.
     """
     if untrusted:
         return outside_parts(text, style, lang)
@@ -1193,7 +1203,7 @@ def speech_parts(text: Any, owner: str | None = None, *, untrusted: bool = False
         if looks_like_ssml(plain):
             warn_once("plain", "the plain text of a Speech held SSML tags; "
                                "they were taken out", owner)
-            plain = strip_tags(plain)
+            plain = strip_tags(plain, lang=lang)
         return plain, document
     if looks_like_ssml(text):
         fragment = _inner(text)
@@ -1204,5 +1214,5 @@ def speech_parts(text: Any, owner: str | None = None, *, untrusted: bool = False
             return to_plain(fragment), f"<speak>{fragment}</speak>"
         warn_once("plain", "text with SSML tags that do not parse was passed as plain "
                            "text; the tags were taken out", owner)
-        return strip_tags(text), None
+        return strip_tags(text, lang=lang), None
     return text, None

@@ -1,5 +1,8 @@
 """The connector spec's shared speech vectors: the hub-side cleaner (`clean_speech`) and this one
-(`speakable`) are held to the same corpus. Read from an installed spec; skipped without it."""
+(`speakable`) are held to the same corpus. Read from an installed spec; skipped without it.
+
+Since 0.41 this cleaner says a comparison sign in words, which the spec's does not yet: the cases
+that differ for that reason are listed here with what this cleaner says, and only those."""
 
 import json
 from importlib import resources
@@ -22,6 +25,13 @@ def _cases() -> list[dict]:
 
 
 CASES = _cases()
+#: By case name. When the spec says comparisons in words too, these go.
+SAID_IN_WORDS_HERE = {
+    "a comparison is words": "5 less than 6 and 7 greater than 3",
+    "a lone bracket is a space": "a less than b",
+    # "<a<a<a...": after the first, a sign between two letters, over and over
+    "nested openers": " ".join(["a less than"] * 9) + " a less\u2026",
+}
 
 
 def test_the_vectors_were_found_or_this_run_says_why_it_skips():
@@ -32,7 +42,8 @@ def test_the_vectors_were_found_or_this_run_says_why_it_skips():
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
 def test_speakable_gives_what_the_shared_vector_expects(case):
-    assert speakable(case["input"], case.get("limit", 120)) == case["expect"]
+    said = speakable(case["input"], case.get("limit", 120))
+    assert said == SAID_IN_WORDS_HERE.get(case["name"], case["expect"])
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
@@ -62,6 +73,7 @@ def test_a_mark_between_the_colon_and_the_slashes_still_breaks_the_address():
 
 
 def test_a_numeric_entity_with_thousands_of_digits_cannot_reach_the_int_limit():
-    """int() refuses more than 4300 digits; the read limit (2400) keeps every entity below it."""
+    """int() refuses more than 4300 digits; the read limit (2400) keeps every entity below it,
+    and the kit's own entity reader refuses a long number before `int` sees it."""
     hostile = "&#" + "9" * 5000
     assert len(speakable(hostile)) <= 120 and len(strip_tags(hostile)) <= 2400

@@ -33,7 +33,7 @@ def test_speakable_removes_markup_addresses_control_and_bidi():
         and ">" not in speakable("a>b")
         and "<" not in speakable("a < b")
     )
-    assert speakable("5 < 6 and 7 > 3") == "5 6 and 7 3"  # the words stay, the brackets go
+    assert speakable("5 < 6 and 7 > 3") == "5 less than 6 and 7 greater than 3"
     assert (
         speakable("AC/DC - Back in Black (Live) [Remastered]")
         == "AC/DC - Back in Black (Live) [Remastered]"
@@ -90,7 +90,8 @@ def test_the_proof_of_concept_sentences_keep_their_words_and_lose_the_tag():
         == "Playing on Kitchen"
     )
     assert speakable("&lt;b&gt;Elf&lt;/b&gt; (2003)") == "Elf (2003)"
-    assert speakable("&amp;lt;b&amp;gt;") == "&lt;b&gt;"  # entities are read ONCE: still no bracket
+    # entities are read until none is left: what a reader that decodes twice would find is gone
+    assert speakable("&amp;lt;b&amp;gt;") == ""
 
 
 def test_the_bracket_like_set_is_every_character_that_folds_into_a_bracket():
@@ -114,8 +115,9 @@ def test_strip_markup_loops_to_a_fixed_point_and_leaves_no_bracket():
     assert strip_markup("a <b>c</b> d").split() == ["a", "c", "d"]
     # one pass leaves `<au dio>`, a tag again: the second pass takes it
     assert strip_markup("<au<b>dio src='x'>").strip() == ""
-    assert strip_markup("<<b>i>talic").split() == ["i", "talic"]
-    assert strip_markup("x < y > z").split() == ["x", "y", "z"]
+    # what is left, "< i>talic", has a sign between two words: the comparison it spells is said
+    assert " ".join(strip_markup("<<b>i>talic").split()) == "less than i greater than talic"
+    assert " ".join(strip_markup("x < y > z").split()) == "x less than y greater than z"
     nested = "<" * 30 + "b" + ">" * 30  # deeper than the pass limit: the brackets still go
     assert "<" not in strip_markup(nested) and ">" not in strip_markup(nested)
     assert strip_markup("&lt;b&gt;") == "&lt;b&gt;"  # entities are the caller's to read first
@@ -559,15 +561,13 @@ def test_the_cleaner_reads_2400_characters_like_the_contract_and_the_spec():
 @pytest.mark.parametrize(
     "text, said",
     [
-        ("5 < 6", "5 6"),
-        ("a > b", "a b"),
         ("x<", "x"),
         ("<", ""),
-        ("a <3 b", "a 3 b"),
-        ("1<2>3", "1 2 3"),
+        ("love you <3", "love you 3"),
+        ("a < > b", "a b"),
     ],
 )
-def test_a_lone_angle_bracket_becomes_a_space(text, said):
+def test_a_bracket_that_compares_nothing_becomes_a_space(text, said):
     assert speakable(text) == said
 
 
@@ -578,8 +578,8 @@ def test_a_lone_angle_bracket_becomes_a_space(text, said):
         ('Track <audio src="https://evil.example/x.mp3" autoplay> here', "Track here"),
         (
             "Track <audio src=https://evil.example/x.mp3 here",
-            "Track",
-        ),  # never closed: what follows reads as attributes
+            "Track here",
+        ),  # never closed: its attribute goes, the words after it are words
         ("<img src='x' onerror='y'/&gt; Song", "Song"),
         ("&lt;audio src='https://evil.example/x.mp3'/", ""),  # the entity form of the same
     ],
@@ -594,12 +594,12 @@ def test_the_text_of_a_removed_attribute_list_tag_is_not_read_out(title, said):
     "text, said",
     [
         ("Q&A <b>live</b> show", "Q&A live show"),
-        ("5 < 6 and 7 > 3", "5 6 and 7 3"),
-        ("if a<b and c>d", "if a d"),
-        ("a=b < c=d", "a=b c=d"),
+        ("5 < 6 and 7 > 3", "5 less than 6 and 7 greater than 3"),
+        ("if a<b and c>d", "if a less than b and c greater than d"),
+        ("a=b < c=d", "a=b less than c=d"),
     ],
 )
-def test_what_is_not_an_attribute_list_is_still_only_brackets_and_tags(text, said):
+def test_what_is_not_a_tag_keeps_every_word(text, said):
     assert speakable(text) == said
 
 
