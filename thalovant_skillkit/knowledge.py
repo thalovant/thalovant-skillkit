@@ -27,6 +27,7 @@ from typing import TypeVar
 import requests
 
 from .locale import SkillResources
+from .safety import speakable
 from .service import request_headers as request_headers
 from .service_auth import retry_headers, with_service_token
 
@@ -260,15 +261,25 @@ PROVIDER_NAMES = {
 #: The service says "web-search" for DuckDuckGo's HTML fallback.
 _SAME_SOURCE = {"web-search": "duckduckgo", "wolframalpha": "wolfram"}
 
+#: The longest name said for a provider id the kit does not know.
+MAX_PROVIDER_NAME = 60
+
 T = TypeVar("T")
 _LOG = logging.getLogger(__name__)
 
 
 def provider_name(provider: str) -> str:
-    """The name a visitor knows a provider id by."""
+    """The name a visitor knows a provider id by; "" when there are no words in it.
+
+    An id the kit does not know comes from the service's stream and is said aloud, so it is
+    cleaned as any outside words are (`safety.speakable`): a skill's notice callback may send
+    it where a tag would be read as markup.
+    """
     key = provider.casefold()
-    return PROVIDER_NAMES.get(key) or " ".join(
-        part.capitalize() for part in key.replace("_", "-").split("-") if part)
+    if key in PROVIDER_NAMES:
+        return PROVIDER_NAMES[key]
+    words = speakable(key.replace("_", "-"), MAX_PROVIDER_NAME)
+    return " ".join(part.capitalize() for part in words.split("-") if part).strip()
 
 
 @dataclass
@@ -455,6 +466,8 @@ def _wait_and_tell(events: queue.Queue, notice: LookupNotice, lang: str | None) 
 def _tell_source(notice: LookupNotice, source: dict, lang: str | None) -> None:
     if notice.named:
         return
+    if not provider_name(source["provider"]):
+        return  # nothing to name: "From …" with no source tells the visitor nothing
     key = source["provider"].casefold()
     notice.named = frozenset({_SAME_SOURCE.get(key, key)})
     _say(notice, notice_text(lang, source["provider"]))

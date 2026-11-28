@@ -249,6 +249,28 @@ def test_a_provider_is_named_the_way_a_visitor_knows_it():
     assert provider_name("some-new-provider") == "Some New Provider"
 
 
+@pytest.mark.parametrize("provider", [
+    '<speak><break time="9s"/></speak>',
+    '<audio src="https://evil.example/x.mp3"/>',
+    'wiki<prosody volume="silent">pedia',
+    '&lt;audio src=x&gt;',
+    '\uff1cbreak time="9s"/\uff1e',
+    "new\x00\x1b\u202eprovider",
+    "x" * 100_000,
+])
+def test_a_provider_id_is_never_markup(provider):
+    name = provider_name(provider)
+    assert not any(c in name for c in "<>\uff1c\uff1e\x00\x1b\u202e") and "://" not in name
+    assert len(name) <= 60
+
+
+def test_a_source_with_no_words_in_its_name_is_not_announced():
+    said = []
+    notice = knowledge.LookupNotice(said.append)
+    knowledge._tell_source(notice, {"provider": '<audio src="x"/>'}, "en-US")
+    assert said == [] and notice.named == frozenset()
+
+
 def test_the_service_name_for_a_source_counts_as_the_same_source():
     with lookup_notice([].append) as notice:
         notice.named = frozenset({"duckduckgo"})
