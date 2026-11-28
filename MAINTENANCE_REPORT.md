@@ -1,6 +1,6 @@
 ## 2026-11-28 — what `mark` and `phoneme` do on Thalovant voices
 
-Documentation and two docstrings only; no code changed. `mark` said the voice reports when its audio reaches it: no Thalovant voice, satellite or app reports a mark (thalovant-voice, the Android and iOS apps, thalovant-devices and the SDKs were searched). `phoneme` did not say that the default voice, SuperTonic, has no phoneme input and reads the written word. Measured for the second on a local copy of the speech server with a phoneme recogniser, twenty English and French words, two takes each: the pronunciation a skill would ask was heard in 21 of 40 clips of the written word (cases where the default was already that one included) and in 38 of 40 of a respelling given through `sub`.
+Documentation and two docstrings only; no code changed. `mark` said the voice reports when its audio reaches it: no Thalovant voice, satellite or app reports a mark (thalovant-voice, the Android and iOS apps, thalovant-devices and the SDKs were searched). `phoneme` did not say that the default voice, SuperTonic, has no phoneme input and reads the written word. Measured for the second on a local copy of the speech server with a phoneme recogniser, twenty English and French words, two takes each: the pronunciation a skill would ask was heard in 21 of 40 clips of the written word (cases where the default was already that one included) and in 38 of 40 of a respelling given through `sub` (20 and 36 when the word must also appear in the phonemes the recogniser wrote).
 
 ### Transparency Report
 
