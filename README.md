@@ -124,7 +124,8 @@ stamp, so a client could forge it: keep the one-server route off a shared hub.
 **Words that are somebody else's.** `thalovant_skillkit.safety.speakable` is the one cleaner for text a skill did not
 write (a title, a player's name, an answer a home relayed): entities read, tags and every angle bracket gone,
 comparison signs said in words (`speakable(value, lang=lang)`, 0.41: check the signature on a hub that may hold an older
-kit), no phoneme syntax or address, no control or bidi character, cut at a word, and ordinary writing left as it was.
+kit), no phoneme syntax, no `://` or `www.` address, no control or bidi character, cut at a word, and ordinary writing
+left as it was.
 Clean a value before it goes into a dialog, and say a whole relayed answer with
 `self.speak_to(message, text, untrusted=True)`: it is never promoted to `utterance_ssml`.
 `self.pass_on(message)` hands a sentence the skill must not answer back to the other skills, silently, once.
