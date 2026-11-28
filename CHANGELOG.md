@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.40.1
+
+- **A source notice never speaks markup.** `knowledge.provider_name` cleans a provider id it does not know with `safety.speakable` (at most 60 characters): the id comes from the knowledge service's stream and reaches the skill's notice callback, where a tag was kept and could be sent as SSML. An id with no words in it is not announced.
+
 ## 0.40.0
 
 - **New: `thalovant_skillkit.owner`**, whose items a message reaches: `owner_of` reads only what hivemind-core stamps (`context["peer"]`, and the session id for the public preview bridge), never what a device says (`site_id`, a claimed name). Also `LOCAL`, `hub_client`, `limit_group`, `owns`, `asked_by`, `recorded_owner`, `migrate`, `SCHEME`. It is the one copy of the `owner.py` the alarm, reminder, timer, stopwatch and lists skills each carried (identical, docstrings aside); those skills import it from here from their next release.

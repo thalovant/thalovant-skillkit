@@ -1,3 +1,15 @@
+## 2026-11-28 — 0.40.1 a provider id is outside words
+
+`provider_name` re-capitalised an unknown provider id and kept any tag in it; the "From …" line goes to a skill's callback, often `speak_to` without `untrusted`. It is cleaned now, and an id with no words is not announced. `knowledge_reply` still returns the service's answer as sent: the caller cleans it, as `docs/reference.md` says of outside words.
+
+Verification: `ruff check thalovant_skillkit test scripts` and `pytest -q` (see the pull request for counts). Not verified: no live service or hub.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
+- **Actions Taken**: found the path while reviewing the knowledge skills; made the change, the tests, the version pins and this entry.
+- **Oversight**: none by a person before the pull request.
+
 ## 2026-11-21 — 0.39.0 records through thalovant-api
 
 `RecordStore` gains `ApiBackend`, the store of a tenant's runtime, which never gets a login to the shared hub Redis (a tenant's code could fill a `noeviction` Redis every hub writes to). It is chosen only when no Redis and no PostgreSQL are configured and the platform set `THALOVANT_RECORDS_API_URL`; the token is the runtime group's skill-index token from its netrc, sent only as a Bearer header, never followed through a redirect, never logged. thalovant-api decides the workspace, the skill (a Skill Studio skill attached to the runtime's own skill set) and the owners (the connections its hubs serve). Reads that fail answer None, so a skill keeps its settings; failures and refusals pause the calls so a dead API does not cost every turn its timeout. The whole record suite runs on the new backend against a stand-in of the API, beside 22 tests of its own (selection, token handling, pauses, refusals, batching). Not released or tagged here.
