@@ -730,9 +730,10 @@ def phoneme(text: Any, ph: str, alphabet: str = "ipa") -> Speech:
     """Say `text` with the pronunciation `ph`, written in IPA or X-SAMPA (`alphabet="x-sampa"`).
 
     Whether it is heard depends on the voice. The Piper voices of a default Thalovant Voice
-    install say IPA (X-SAMPA reads the written word there). SuperTonic, the default voice of a
-    phoonnx speech server, and the phone apps say `text` as written; `sub` can give them a
-    spelling that sounds right, which is then also the plain text a screen shows.
+    install say the IPA in `ph` (not where the word opens a sentence); X-SAMPA is read as the
+    written word there. SuperTonic, the default voice of a phoonnx speech server, and the phone
+    apps say `text` as written; `sub` can give them a spelling that sounds right, which is then
+    also the plain text a screen shows.
     """
     plain, fragment = _part(text)
     return _checked(plain, f'<phoneme alphabet="{escape(alphabet)}" ph="{escape(ph)}">'
