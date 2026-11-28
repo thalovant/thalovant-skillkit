@@ -249,6 +249,28 @@ def test_a_provider_is_named_the_way_a_visitor_knows_it():
     assert provider_name("some-new-provider") == "Some New Provider"
 
 
+@pytest.mark.parametrize("provider", [
+    '<speak><break time="9s"/></speak>',
+    '<audio src="https://evil.example/x.mp3"/>',
+    'wiki<prosody volume="silent">pedia',
+    '&lt;audio src=x&gt;',
+    '\uff1cbreak time="9s"/\uff1e',
+    "new\x00\x1b\u202eprovider",
+    "x" * 100_000,
+])
+def test_a_provider_id_is_never_markup(provider):
+    name = provider_name(provider)
+    assert not any(c in name for c in "<>\uff1c\uff1e\x00\x1b\u202e") and "://" not in name
+    assert len(name) <= 60
+
+
+def test_a_source_with_no_words_in_its_name_is_not_announced():
+    said = []
+    notice = knowledge.LookupNotice(said.append)
+    knowledge._tell_source(notice, {"provider": '<audio src="x"/>'}, "en-US")
+    assert said == [] and notice.named == frozenset()
+
+
 def test_the_service_name_for_a_source_counts_as_the_same_source():
     with lookup_notice([].append) as notice:
         notice.named = frozenset({"duckduckgo"})
@@ -460,3 +482,34 @@ def test_a_pending_that_is_not_a_flag_is_a_failed_request(served, pending):
 ])
 def test_the_running_line_exists_in_the_official_hub_languages(lang, line):
     assert knowledge.working_text(lang) == line
+
+
+def test_a_name_that_grows_when_capitalised_stays_within_the_longest_name():
+    # U+0390 becomes three code points as a capital.
+    name = provider_name("\u0390" * knowledge.MAX_PROVIDER_NAME)
+    assert name and len(name) <= knowledge.MAX_PROVIDER_NAME
+
+
+def test_a_source_with_no_name_is_considered_once_while_the_answer_is_written(served, monkeypatch):
+    tried = []
+    tell = knowledge._tell_source
+    monkeypatch.setattr(knowledge, "_tell_source",
+                        lambda *args: (tried.append(args[1]["provider"]), tell(*args)))
+    served(Streamed([{"event": "source", "provider": "<>"}, {"event": "answer", "answer": ANSWER}],
+                    [0, 0.4]))
+    said = []
+    with lookup_notice(said.append) as notice:
+        assert ask() == ANSWER
+    # Once, when its delay ends: not again and again until the answer is there.
+    assert tried == ["<>"]
+    assert said == [] and not notice.named
+
+
+def test_a_source_that_can_be_named_is_still_told_after_one_that_cannot(served):
+    served(Streamed([{"event": "source", "provider": "<>"}, SOURCE,
+                     {"event": "answer", "answer": ANSWER}], [0, 0.25, 0.4]))
+    said = []
+    with lookup_notice(said.append) as notice:
+        assert ask() == ANSWER
+    assert said == ["From Wikipedia…"] and notice.names("wikipedia")
+

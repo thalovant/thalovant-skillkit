@@ -729,8 +729,10 @@ def as_time(text: Any, format: str | None = None) -> Speech:  # noqa: A002
 def phoneme(text: Any, ph: str, alphabet: str = "ipa") -> Speech:
     """Say `text` with the pronunciation `ph`, written in IPA or X-SAMPA (`alphabet="x-sampa"`).
 
-    Only a voice that takes phonemes does so. Thalovant's default voice (SuperTonic) reads written
-    words and says `text` as it is written; `sub` can give it a spelling that sounds right.
+    Whether it is heard depends on the voice. The Piper voices of a default Thalovant Voice
+    install say IPA (X-SAMPA reads the written word there). SuperTonic, the default voice of a
+    phoonnx speech server, and the phone apps say `text` as written; `sub` can give them a
+    spelling that sounds right, which is then also the plain text a screen shows.
     """
     plain, fragment = _part(text)
     return _checked(plain, f'<phoneme alphabet="{escape(alphabet)}" ph="{escape(ph)}">'

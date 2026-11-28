@@ -428,12 +428,16 @@ not read. Never pass text from a user or a service as the template.
 
 `pause` refuses a number without a unit, since SSML has none by default.
 
-`phoneme` needs a voice that takes phonemes. Thalovant's default voice, SuperTonic,
-reads written words only: it says `text` as it is written, whatever `ph` holds. To
-change how such a voice says a word, give it a spelling that sounds right,
-`sub("lead", "led")`, and listen to it: nothing checks a respelling, and the plain
-text then holds it too. `<w role>` and `<amazon:domain>` change nothing on any
-Thalovant voice.
+Whether `phoneme` is heard depends on the voice that speaks. A default Thalovant Voice
+install speaks through its own speech server with Piper voices, which say the IPA in
+`ph` (not where the word opens a sentence); X-SAMPA (`alphabet="x-sampa"`) is read as
+the written word there. SuperTonic, the default voice of a phoonnx speech server, reads
+written words only, and the Android and iOS apps speak with the phone's voice: both say
+`text` as it is written. To change how such a voice says a word, give it a spelling that
+sounds right, `sub("lead", "led")`, and listen to it: nothing checks a respelling, and
+every voice is given it, one that would have taken the phonemes too. With `sub`, the
+plain text, and so the screen, holds the respelling instead of what was written.
+`<w role>` and `<amazon:domain>` change nothing on any Thalovant voice.
 
 ### The plain words
 
@@ -721,7 +725,7 @@ callbacks or produce replies for `wait_for_response`. `spoken()` and
 `spoken_ssml()` read back each sentence and its markup. Use it for small unit
 tests, and the following optional helpers for framework integration.
 
-Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.40.0"`;
+Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.40.1"`;
 this selects the OVOScope prerelease test stack. The old `[skill]` and `[fleet]`
 extras are empty compatibility
 names: their dependencies are already included in the base install.

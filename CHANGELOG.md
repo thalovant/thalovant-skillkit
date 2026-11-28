@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-- Documentation only: `mark` no longer says that a voice reports when its audio reaches a mark (nothing does), and `phoneme` says that Thalovant's default voice reads the written word, with `sub` as the way to change how it is said.
+- Documentation only: `mark` no longer says that a voice reports when its audio reaches a mark (nothing does). `phoneme` says which voices hear it: the Piper voices of a default Thalovant Voice install say IPA (X-SAMPA reads the written word there); SuperTonic, the default voice of a phoonnx speech server, and the phone apps say the written word, where `sub` can give them a spelling that sounds right, which a screen then shows too.
+
+## 0.40.1
+
+- **A source notice never speaks markup.** `knowledge.provider_name` cleans a provider id it does not know with `safety.speakable` (at most 60 characters): the id comes from the knowledge service's stream and reaches the skill's notice callback, where a tag was kept and could be sent as SSML. An id with no words in it is not announced.
 
 ## 0.40.0
 
