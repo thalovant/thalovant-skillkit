@@ -21,6 +21,7 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
+from bisect import bisect_right
 from collections.abc import Callable, Sequence
 from functools import lru_cache
 
@@ -64,14 +65,15 @@ def _noncharacter_at_a_plane_end(char: str) -> bool:
 
 def _seen(char: str) -> bool:
     category = unicodedata.category(char)
-    return not (category[0] == "M" or category in ("Cf", "Cs") or unicodedata.combining(char)
+    # "Cn", unassigned: also a mark or a format character newer than this Python's tables.
+    return not (category[0] == "M" or category in ("Cf", "Cs", "Cn") or unicodedata.combining(char)
                 or _IGNORABLE.match(char) or _noncharacter_at_a_plane_end(char))
 
 
 @lru_cache(maxsize=8192)
 def _plain(char: str) -> str:
-    """How one character reads once folded (NFKD), without marks and characters that show
-    nothing."""
+    """How one character reads once folded (NFKD), without marks, characters that show nothing
+    and unassigned code points."""
     if not _seen(char):
         return ""
     return "".join(filter(_seen, unicodedata.normalize("NFKD", char)))
@@ -1243,8 +1245,19 @@ def _settle(text: str) -> str:
 # A label holds ASCII, or letters of any script. A match stops before a "www." that follows such a
 # letter: that is the next address, written onto the end of this one.
 # (Not IGNORECASE: without re.ASCII it would take the dotless i and the like for ASCII letters.)
+#
+# An address does not begin right after an ASCII letter or digit: that is another word ("awww.so")
+# or name. Nor right after the "@" of a mail address. Unless the letter or digit ends a backslash
+# sequence as text writes one ("Morning\nwww.example.com", "\u000Awww..."): a later reader may
+# turn it into a break.
+_WRITTEN_ESCAPE_ENDS = (  # any one letter or digit: "\\n", "\\t", "\\N", "\\0"
+    "[A-Za-z0-9]", "[0-9]{2}", "[0-9]{3}", "c[A-Za-z]", "x[0-9A-Fa-f]", "x[0-9A-Fa-f]{2}",
+    "u[0-9A-Fa-f]{4}", "U[0-9A-Fa-f]{8}",
+)
 _WWW = re.compile(
-    r"(?<![A-Za-z0-9_@\-])(?<![A-Za-z0-9_\-]\.)[Ww]{3}[0-9]{0,3}"
+    r"(?=[Ww]{3})(?<!\S@)(?:(?<![A-Za-z0-9])|"
+    + "|".join(rf"(?<=\\{end})" for end in _WRITTEN_ESCAPE_ENDS)
+    + r")[Ww]{3}[0-9]{0,3}"
     r"(?:\.(?:(?!(?<=[^\x00-\x7f])[Ww]{3}[0-9]{0,3}\.)[A-Za-z0-9_\-]|[^\x00-\x7f\W])++)++"
 )
 _TOP_LEVEL = re.compile(r"xn--[a-z0-9\-]{2,59}|[a-z]{2,63}", re.IGNORECASE | re.ASCII)
@@ -1258,6 +1271,15 @@ _NATIVE_TOP_LEVELS = (
     "한국", "닷컴", "ไทย", "コム", "みんな", "भारत", "বাংলা", "இந்தியா",
     "مصر", "السعودية", "امارات", "ישראל",
 )
+# The letters of a top-level domain, before whatever is written against them.
+_LETTERS = re.compile(r"[a-z]{2,63}", re.IGNORECASE | re.ASCII)
+# What a browser reads as "//" after these schemes: "https:\\host", and as JSON writes it,
+# "https:\/\/host". The group is what separates the scheme from the host. At least one backslash:
+# "://" is every scheme's, and handled apart.
+_BACKSLASHED = r"(?i:https?|ftps?|wss?|file)(:(?=/*+\\)[/\\]{2,})"
+_BACKSLASHED_SCHEME = re.compile(_BACKSLASHED)
+_BACKSLASHED_BEFORE = re.compile(_BACKSLASHED + r"\Z")
+_BEFORE_A_W = re.compile(r"[A-Za-z0-9](?=[Ww])")
 _PORT_AND_PATH = re.compile(r"(?::[0-9]{1,5})?(?:[/?#][!-~]*)?")
 _SCHEME_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789+.-")
 _AFTER_AN_ADDRESS = ".,;:!?)]}'\""
@@ -1297,35 +1319,109 @@ def _host(labels: list[str]) -> str:
     return ""  # "www.example": not safely an address
 
 
+def _sign(char: str) -> bool:
+    """A character that is no letter and no digit of a name, though it folds into some: "℅",
+    "™", "¹", "①". (Not one that stands for a "w": "ⓦⓦⓦ." is an address in disguise.)"""
+    if char.isascii():
+        return False
+    category = unicodedata.category(char)
+    return category[0] != "L" and category != "Nd" and _plain(char) not in ("w", "W")
+
+
+def _signs_apart(text: str, seen: str, source: Sequence[int]) -> str:
+    """`seen` with a space for the last letter or digit a sign folds into, where a "w" follows:
+    in "℅www." the "o" before the address is no part of a name."""
+    if text.isascii():
+        return seen
+    chars: list[str] = []
+    for match in _BEFORE_A_W.finditer(seen):
+        at = match.start()
+        if source[at] != source[at + 1] and _sign(text[source[at]]):
+            chars = chars or list(seen)
+            chars[at] = " "
+    return "".join(chars) if chars else seen
+
+
+# The host of a mail address, or what looks like one: found once, in one pass.
+_MAIL_HOST = re.compile(r"(?<=\S@)[A-Za-z0-9._\-]++")
+
+
+def _in_a_mail_address(seen: str, start: int, end: int, hosts: list[tuple[int, int]]) -> bool:
+    """Whether the "www." run `seen[start:end]`, joined to what is before it by ".", "-" or "_",
+    belongs to a mail address: it is in its host ("john@mail.www.example.com"; `hosts` holds
+    where each begins and ends) or its local part ("john.www.smith.jr@example.com"). A mail
+    address is kept whole, never left in pieces."""
+    if not start or seen[start - 1] not in "._-":
+        return False
+    if seen[end:end + 1] == "@" and seen[end + 1:end + 2].isalnum():
+        return True
+    at = bisect_right(hosts, (start, len(seen))) - 1
+    return at >= 0 and start < hosts[at][1]
+
+
+def _host_before_a_tail(labels: list[str], sign_at: Callable[[int], bool]) -> str:
+    """The host of a run that is none as a whole, or "": what is written against its end is no
+    part of it (".1", "-", "_x", "-Konto", "¹"). The last place it can end is taken. `sign_at`
+    says whether the character at that place of the run was folded from a sign."""
+    begins = sum(map(len, labels)) + len(labels)
+    for end in range(len(labels), 2, -1):
+        label = labels[end - 1]
+        begins -= len(label) + 1
+        if end < len(labels) and _TOP_LEVEL.fullmatch(label):
+            return ".".join(labels[:end])
+        letters = _LETTERS.match(label)
+        if letters and letters.end() < len(label) \
+                and (label[letters.end()] in "-_" or sign_at(begins + letters.end())):
+            return ".".join(labels[:end - 1] + [letters.group()])
+    return ""
+
+
 def _remove_www(text: str) -> str:
     """A `www.` address with a host and a domain goes whole, with the scheme before it."""
     seen, source = view(text)
+    seen = _signs_apart(text, seen, source)
     edits = []
     done = 0
+    hosts = [found.span() for found in _MAIL_HOST.finditer(seen)] if "@" in seen else []
     for match in _WWW.finditer(seen):
         start = match.start()
         if start < done:
             continue  # inside the last address's path
-        host = _host(match.group().split("."))
+        if _in_a_mail_address(seen, start, match.end(), hosts):
+            continue
+        labels = match.group().split(".")
+        host = _host(labels) or _host_before_a_tail(
+            labels, lambda at, first=start: _sign(text[source[first + at]]))
         if not host:
             continue
         done = _PORT_AND_PATH.match(seen, start + len(host)).end()  # type: ignore[union-attr]
         end = start + len(seen[start:done].rstrip(_AFTER_AN_ADDRESS))
-        if seen[max(0, start - 3):start] == "://":
-            scheme = start - 3
+        colon = start - 3 if seen[max(0, start - 3):start] == "://" else -1
+        if colon < 0:
+            backslashed = _BACKSLASHED_BEFORE.search(seen, max(0, start - 24), start)
+            colon = backslashed.start(1) if backslashed else -1
+        if colon >= 0:
+            scheme = colon
             while scheme > 0 and start - scheme < 43 \
                     and seen[scheme - 1].lower() in _SCHEME_CHARACTERS:
                 scheme -= 1
-            if any(c.isalpha() for c in seen[scheme:start - 3]):
+            if any(c.isalpha() for c in seen[scheme:colon]):
                 start = scheme
         edits.append((source[start], source[end - 1] + 1, " "))
     return _apply(text, edits)
 
 
 def _break_schemes(text: str) -> str:
-    """Every `://` becomes a space. One hidden behind marks or invisible characters takes every
-    colon and slash of the text with it."""
+    """Every `://` becomes a space, and so does a web or file scheme's colon with backslashes
+    after it. A `://` hidden behind marks or invisible characters takes every colon and slash of
+    the text with it."""
     seen, source = view(text)
+    if "\\" in seen:
+        edits = [(source[match.start(1)], source[match.end(1) - 1] + 1, " ")
+                 for match in _BACKSLASHED_SCHEME.finditer(seen)]
+        if edits:
+            text = _apply(text, edits)
+            seen, source = view(text)
     found = [match.start() for match in re.finditer("://", seen)]
     if not found:
         return text
@@ -1333,6 +1429,61 @@ def _break_schemes(text: str) -> str:
         return _apply(text, [(source[at], source[at] + 3, " ") for at in found])
     return _apply(text, [(source[at], source[at] + 1, " ")
                          for at, char in enumerate(seen) if char in ":/"])
+
+
+# -- what a later reader would still decode ----------------------------------------------------
+# A name run into a word is left as written ("&ampltx"), as an HTML attribute reads it, and a
+# reference can be nested around such a one. The next reader may be less careful: a skill on an
+# older kit folds and decodes the words again, and "&amplbrack;&amplbrack;" comes back as "[[".
+# (The hub's cleaner does the same beside its copy of this core: thalovant-connector-spec.)
+
+#: How a reader may see a text before it decodes it: as written; in any normalisation form
+#: (folded, a wide ampersand and its digits are a reference; decomposed, a mark that follows ends
+#: one); or as a view holds it (marks between a reference's characters left out).
+_READERS: tuple[Callable[[str], str], ...] = (
+    str,
+    *(lambda text, form=form: unicodedata.normalize(form, text)
+      for form in ("NFC", "NFD", "NFKC", "NFKD")),
+    lambda text: view(text)[0],
+)
+
+
+def _holds_an_ampersand(text: str) -> bool:
+    return "&" in unicodedata.normalize("NFKD", text)
+
+
+# What a reader that cuts the words short before it decodes them could read as something else: a
+# number cut to fewer digits is another character ("&#912" cut to "&#91" is "["), and a name that
+# begins with "lt" or "gt" cut there is that bracket ("&ltimes;" cut to "&lt"). No other name
+# gives a bracket when cut: it needs its ";".
+_CUTTABLE = re.compile(r"&(?:#(?:[0-9]|[xX][0-9a-fA-F])|(?:lt|LT|gt|GT)[A-Za-z0-9])")
+
+
+def _decodes_to(text: str, found: Callable[[str], bool]) -> bool:
+    """Whether a reader that decodes entities wherever one can be read, also without its `;`,
+    and as often as there are any, comes to a text `found` says yes to, or to one holding a
+    reference that would be another once cut."""
+    if not _holds_an_ampersand(text):
+        return False
+    for reader in _READERS:
+        read = text
+        for _ in range(MAX_ENTITY_PASSES):
+            seen = reader(read)
+            if _CUTTABLE.search(seen):
+                return True
+            read = _ENTITY.sub(lambda match: _entity(match.group()), seen)
+            if read == seen:
+                break
+            if found(read):
+                return True
+        else:
+            return True  # nested deeper than any honest text
+    return False
+
+
+def _break_references(text: str) -> str:
+    """A space after every `&`, also a wide or small one: no reader then finds a reference."""
+    return "".join(char + " " if _holds_an_ampersand(char) else char for char in text)
 
 
 # -- the cleaner ------------------------------------------------------------------------------
@@ -1425,9 +1576,19 @@ def _clean_once(text: str, lang: object) -> str:
     return " ".join(text.split())
 
 
+def _marked_up(text: str) -> bool:
+    """Whether `text` holds what a voice could read as markup or phonemes."""
+    seen = view(text)[0]
+    return any(needle in seen for needle in ("<", ">", "[[", "]]"))
+
+
 def _unsafe(text: str) -> bool:
     seen = view(text)[0]
-    return any(needle in seen for needle in ("<", ">", "://", "[[", "]]"))
+    return _marked_up(text) or "://" in seen or bool(_BACKSLASHED_SCHEME.search(seen))
+
+
+def _addressed(text: str) -> bool:
+    return _unsafe(text) or _remove_www(text) != text
 
 
 def speakable(value: object, limit: object, default_limit: int, lang: object = None) -> str:
@@ -1440,6 +1601,14 @@ def speakable(value: object, limit: object, default_limit: int, lang: object = N
     except (TypeError, ValueError, OverflowError):
         limit = default_limit
     limit = max(0, min(limit, READ_AT_MOST))
+    said = _settled(value, limit, lang)
+    if _decodes_to(said, _addressed):
+        said = _settled(_break_references(said), limit, lang)
+    return said
+
+
+def _settled(value: str, limit: int, lang: object) -> str:
+    """`value` cleaned and cut until that changes nothing."""
     said = _cut(_clean_once(value, lang), limit)
     # Until cleaning what came out changes nothing: a cut can end an address that was not one
     # whole, and removing one thing can bring two others together.
@@ -1458,7 +1627,15 @@ def strip_tags(text: object, lang: object = None) -> str:
     """The work of `ssml.strip_tags`, which documents it."""
     if not isinstance(text, str):
         return ""
-    said = _strip_tags_and_entities(str.__str__(text), lang)
+    said = _settled_tags(str.__str__(text), lang)
+    # Addresses are left here, so only markup and phonemes count.
+    if _decodes_to(said, _marked_up):
+        said = _settled_tags(_break_references(said), lang)
+    return said
+
+
+def _settled_tags(text: str, lang: object) -> str:
+    said = _strip_tags_and_entities(text, lang)
     # Until another call would change nothing.
     for _ in range(4):
         again = _strip_tags_and_entities(said, lang)

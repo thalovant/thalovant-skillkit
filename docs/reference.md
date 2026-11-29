@@ -725,7 +725,7 @@ callbacks or produce replies for `wait_for_response`. `spoken()` and
 `spoken_ssml()` read back each sentence and its markup. Use it for small unit
 tests, and the following optional helpers for framework integration.
 
-Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.41.0"`;
+Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.41.1"`;
 this selects the OVOScope prerelease test stack. The old `[skill]` and `[fleet]`
 extras are empty compatibility
 names: their dependencies are already included in the base install.
@@ -1089,7 +1089,7 @@ that is shared: say so in the skill's settings help.
 | Name | Returns |
 |---|---|
 | `speakable(value, limit=120, *, lang=None)` | Somebody else's text as words only, never longer than `limit` (at most 2400); `""` for anything that is not text; never raises. The result holds no angle bracket in any form a fold makes one, no `[[` or `]]`, no `://`, and no control, bidirectional, surrogate or private-use character, so nothing can read it as SSML, phonemes or a scheme address. `lang` (0.41) is the language of the reply, which a comparison sign is said in. Details below. |
-| `strip_markup(text, *, lang=None)` | The markup step alone, on text of any length: tags removed, comparisons said, every other bracket dropped, `[[` and `]]` broken, characters XML cannot carry turned into spaces. Entities are not read, addresses and other invisible characters are left. |
+| `strip_markup(text, *, lang=None)` | The markup step alone, on text of any length: tags removed, comparisons said, every other bracket dropped, `[[` and `]]` broken, characters XML cannot carry turned into spaces. Entities are not read (so it says nothing about what a later reader decodes), addresses and other invisible characters are left. |
 | `contains_url(value)` | Whether text carries something address-like. |
 | `normalize_base_url(raw)` | `scheme://host:port/prefix` for what an owner typed (a bare `host:port` is http; credentials, query and fragment are dropped), or `""`. |
 | `url_problem(url, loopback=False)` | Why a URL must not be dialled, or `""`. The host is read as the resolver reads it (`canonical_host`: Unicode full stops and IDNA labels folded to ASCII, a numbers-and-dots host such as `134744072` or `2852039166` as the address it means; a host that cannot be encoded is refused). Refused: an address that is never a household server's (loopback: on a hub that is the hub's own bus; link-local and the other metadata addresses; unspecified; multicast; an IPv4-mapped IPv6 judged as its IPv4), `localhost`, the names a cluster or host gives only to itself (`*.svc`, `*.cluster.local`, `*.internal`, `metadata.google.internal`), a name of a single label (`nas`, `secrets`: the resolver completes it from its search list, and in a cluster that is a Service beside the hub), and a plain `http://` or `ws://` to a public address or name (the token would cross the internet in clear). |
@@ -1166,9 +1166,21 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
 5. A `www.` address (host and domain) goes whole with its scheme, also with a name or a top-level domain in its own
    script (`www.пример.рф`; a top-level domain in its own script only where it is one listed in `_outside.py`); writing
    that runs on after it stays. Every
-   other `://` becomes a space (one hidden behind marks takes every colon and slash of the text with it).
+   other `://` becomes a space (one hidden behind marks takes every colon and slash of the text with it), and so do the
+   colon and slashes of `http`, `https`, `ftp`, `ftps`, `ws`, `wss` and `file` written with a backslash
+   (`https:\\host`, JSON's `https:\/\/host`).
+   - **Where an address may begin** (0.41.1): anywhere but right after an ASCII letter or digit, which makes it part of
+     another word or name ("awww.so", "9www.example.com" stay). So "visit-www…", "_www…_" and "cdn.www…" lose the
+     address and keep what is before it. After a backslash sequence as text writes one (`\n`, `\t`, `\x0A`, `\u000A`,
+     `\012`) it begins too, since a later reader may turn the sequence into a break; the sequence itself stays as
+     written. A sign that only folds into letters is no letter ("℅www…", "www.example.shop¹").
+   - **Where it ends**: what is written against a domain stays ("-", "_", ".1", "-Konto", "¹").
+   - **A mail address stays whole** ("name@www.example.com", "name@mail.www.example.com").
 6. `[[` and `]]` are broken by a space.
-7. Whitespace is collapsed to one line, a longer text is cut at a word and closed with an ellipsis, and the steps are
+7. Where a reader that decodes entities wherever one can be read, also without its `;`, would still find markup, `[[`,
+   `://` or an address in what is left ("&amplbrack;" twice), or where cutting the words short would make such a
+   reference ("[&ampamp;#912;" cut before its "2" is "[["), every `&` gets a space after it (0.41.1).
+8. Whitespace is collapsed to one line, a longer text is cut at a word and closed with an ellipsis, and the steps are
    repeated until they change nothing. Neither this cut nor the read limit leaves part of a figure: the number a cut
    comes right after is left out with whatever is written against it ("1 | 000", "10 | 万", "1万 | 5000", "10^ | 6",
    "5- | 10mg"), unless its sentence ends there. A figure that is whole is sometimes left out too.
@@ -1325,9 +1337,12 @@ def words(value, limit, lang):
         return ""
     if speakable is None:
         # Nothing else cleans: only letters, marks, digits and plain punctuation are kept.
+        # A written "\n" first, or dropping its backslash would join its "n" to what follows.
+        unwritten = re.sub(r"\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|[0-7]{3}|[A-Za-z0-9])", " ",
+                           value[:2400])
         said = "".join(
             c if c in " .,;:!?'\"()%\u00b0+-" or unicodedata.category(c)[0] in "LMN" else " "
-            for c in value[:2400]
+            for c in unwritten
         )
     else:
         # An older kit, still loaded until the pod restarts. Its cleaner lets raw phonemes
@@ -1336,11 +1351,17 @@ def words(value, limit, lang):
         said = speakable(value, limit).replace("\ufffe", " ").replace("\uffff", " ")
     # An older cleaner reads entities once, and `speak_to` reads them again: none is left to read.
     said = re.sub(r"&(?=[#A-Za-z])", "& ", said).replace("://", " ")
-    said = re.sub(r"(?i)(?<![a-z0-9])www[0-9]{0,3}\.\S+", " ", said)  # an address an older kit says
+    said = re.sub(r"(?i)(https?|ftps?|wss?|file):(?=/*\\)[/\\]{2,}", r"\1 ", said)  # "https:\\host"
+    # An address an older kit says, also behind a written "\n" or "\u000A".
+    said = re.sub(r"(?i)(?:(?<![a-z0-9])|(?<=\\[a-z0-9])|(?<=\\[0-7]{3})|(?<=\\x[0-9a-f]{2})"
+                  r"|(?<=\\u[0-9a-f]{4}))www[0-9]{0,3}\.\S+", " ", said)
     said = " ".join(said.split())
     said = re.sub(r"([\[\]])(?=\1)", r"\1 ", said)  # every "[[" and "]]", overlapping ones too
     return said[: max(limit, 0)]
 ```
+
+A loaded 0.41.0 passes the test above and keeps what 0.41.1 closes (a written `\n` before `www.` among it) until the
+restart. Test nothing new for it: it is a patch, and the restart ends it.
 
 On an older kit the stand-in breaks what could make a voice read phonemes or markup, drops `www.` addresses, never
 exceeds `limit`, and with no cleaner at all (before 0.37) keeps only letters, digits and plain punctuation.

@@ -50,9 +50,11 @@ def unsafe(said: str, *, addresses: bool = True, controls: bool = True) -> str:
         folded = unicodedata.normalize(form, text_in)
         bare = "".join(
             c for c in folded
-            if unicodedata.category(c)[0] != "M" and unicodedata.category(c) != "Cf"
+            if unicodedata.category(c)[0] != "M" and unicodedata.category(c) not in ("Cf", "Cn")
         )
         for text in (folded, bare):
+            if addresses and re.search(r"(?i)(https?|ftps?|wss?|file):(?=/*\\)[/\\]{2}", text):
+                return f"{form}: a scheme with backslashes"
             for needle in ("<", ">", "[[", "]]", "://")[: 5 if addresses else 4]:
                 if needle in text:
                     return f"{form}: {needle!r}"
@@ -744,7 +746,10 @@ def test_the_documented_guard_for_an_older_kit_lets_no_phonemes_through():
              "<audio src='http://e/x'> [[a]]", "[" * 200, "see www.evil.example/x now",
              "WWW.a.example",
              "\uff3b\uff3bx", "&#91;&#91;x", "&amp;#91;&amp;#91;a&amp;#93;&amp;#93;",
-             "[&amp;#65535;[a", "www&amp;#46;example.com", "http\uffff://x")
+             "[&amp;#65535;[a", "www&amp;#46;example.com", "http\uffff://x",
+             "Morning\\nwww.evil.example", "a\\u000Awww.evil.example", "\\012www.evil.example",
+             "visit-www.evil.example _www.evil.example", "https:\\\\evil.example",
+             "http:\\/\\/evil.example", "[&ampamp;#912;", "&ampltimes;audio")
 
     def reads_once(value, limit=120):  # as the cleaners before 0.41 do
         return html.unescape(value)[:limit]
@@ -756,6 +761,9 @@ def test_the_documented_guard_for_an_older_kit_lets_no_phonemes_through():
                 said = names["words"](text, limit, "en")
                 assert len(said) <= limit, ascii(said)
                 assert "www." not in said.lower(), ascii(said)
+                slashed = re.search("(?i)(https?|ftps?|wss?|file):[/\\\\]{2}", said)
+                assert not slashed, ascii(said)
+                assert not cut_anywhere(said).endswith("[["), ascii(said)
                 if cleaner is None:  # nothing else cleans: nothing that could matter is left
                     assert not set(said) & set("<>[]&/\\"), ascii(said)
                 said = said.replace("\uffff", "").replace("\ufffe", "")
@@ -889,7 +897,7 @@ def test_the_stand_in_for_markup_keeps_a_comparison(template):
         ("see www.\u4f8b\u5b50.\u4e2d\u56fd\u4e86\u89e3", "see \u4e86\u89e3"),
         ("www.\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444\u0438\u044f",
          "www.\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444\u0438\u044f"),
-        ("see www.example.com.1 now", "see www.example.com.1 now"),
+        ("see www.example.com.1 now", "see .1 now"),  # since 0.41.1
         # the ASCII address a longer run begins with still goes
         ("see www.example.com.\u4f8b\u5b50.1 now", "see .\u4f8b\u5b50.1 now"),
         ("\u0131www.example.com", "\u0131"),
@@ -1742,3 +1750,291 @@ def test_a_fresh_skill_module_beside_an_older_ssml_passes_nothing_it_cannot_take
 
     Demo.__new__(Demo).speak("hello")
     assert seen == [("hello", "demo")]
+
+
+# -- 0.41.1: addresses and phonemes that came through ---------------------------------------
+
+BS = "\\"
+#: Backslash sequences as text writes them, which a later caller may turn into the character.
+WRITTEN_ESCAPES = [BS + tail for tail in
+                   ("n", "r", "t", "f", "v", "b", "a", "e", "s", "0", "12", "012", "xA", "x0a",
+                    "x0A", "u000a", "u000A", "u2028", "U0000000A", "N", "R", "h", "cJ")]
+#: The same backslash, spelled otherwise.
+BACKSLASHES = [BS, "&#92;", "&#x5c;", "&bsol;", "&amp;#92;", "&amp;amp;bsol;", "\uff3c", "\ufe68",
+               BS + BS, BS + "\u200b", BS + "\u0301"]
+
+
+@pytest.mark.parametrize("escape", WRITTEN_ESCAPES, ids=ascii)
+def test_a_written_escape_before_www_hides_no_address(escape):
+    said = speakable(f"Morning{escape}www.evil.example now", 1000)
+    assert said == f"Morning{escape} now"
+    assert speakable(said, 1000) == said
+
+
+@pytest.mark.parametrize("backslash", BACKSLASHES, ids=ascii)
+def test_however_the_backslash_of_a_written_escape_is_spelled(backslash):
+    said = speakable(f"Morning{backslash}nwww.evil.example", 1000)
+    assert "www" not in said and "evil" not in said, ascii(said)
+    assert said.startswith("Morning")
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("visit-www.evil.example now", "visit- now"),
+        ("see _www.evil.example_ now", "see _ _ now"),
+        ("ask @www.evil.example now", "ask @ now"),
+        ("visit-www.evil.example@ now", "visit- @ now"),
+        ("foo.www.evil.example@", "foo. @"),
+        ("\u33baww.evil.example", "\u33baww.evil.example"),
+        ("\u33bawww.evil.example", "\u33ba"),
+        ("@www.evil.example", "@"),
+        ("foo.www.evil.example now", "foo. now"),
+        ("https://cdn.www.evil.example/a", "https cdn."),
+        # a sign that folds into letters or digits is no letter of the name
+        ("\u2105www.evil.example now", "\u2105 now"),
+        ("\u2122www.evil.example", "\u2122"),
+        ("\u00b9www.evil.example", "\u00b9"),
+        ("\u2460www.evil.example", "\u2460"),
+        ("www.evil.example\u00b9", "\u00b9"),
+        ("www.evil.example\u00b2 now", "\u00b2 now"),
+        ("www.evil.example\u2460", "\u2460"),
+        # what may be written against the end of an address stays
+        ("www.evil.example- now", "- now"),
+        ("www.evil.example_", "_"),
+        ("www.evil.example--", "--"),
+        ("Ihr www.evil.example-Konto", "Ihr -Konto"),
+        ("see www.evil.example.1 now", "see .1 now"),
+        ("see www.evil.example.com.1 now", "see .1 now"),
+        ("www.evil.example.x", ".x"),
+        ("www.evil.example.1.2", ".1.2"),
+        ("www.evil.example_1", "_1"),
+    ],
+)
+def test_what_is_written_against_an_address_does_not_hide_it(text, said):
+    assert speakable(text, 600) == said
+    assert speakable(said, 600) == said
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # no address of the "www." kind: another name that only holds the letters
+        "Awww.That.was.nice", "awww.so cute", "9www.evil.example", "xwww.evil.example",
+        "\u00e9www.evil.example",
+        "see www.example.c1 now", "www.example", "-www.example", "_www.1.2", "a.www.b",
+        "the file index_www.txt", "www.v2.0", BS + "nwww.example", "C:" + BS + "www" + BS + "site",
+        "settings.www.root", "2\u00b9 www and 3\u2122",
+        # a mail address stays whole, wherever the letters stand in it
+        "a@www.evil.example", "john@www.evil.example.com", "john@mail.www.example.com",
+        "john@a-www.example.com", "john.www.example.org@example.com",
+        "x_www.example.net@example.com", "https://user@www.evil.example/a".replace("://", " "),
+    ],
+    ids=ascii,
+)
+def test_what_is_no_www_address_stays(text):
+    assert speakable(text, 600) == text
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        # Chinese and Japanese write straight on, around an address too
+        ("\u8be6\u89c1www.evil.example\u00b9\u4e86\u89e3",
+         "\u8be6\u89c1 \u00b9\u4e86\u89e3"),
+        ("\u8be6\u89c1" + BS + "nwww.evil.example\u4e86\u89e3",
+         "\u8be6\u89c1" + BS + "n \u4e86\u89e3"),
+        ("\u8a73\u3057\u304f\u306fwww.evil.example-\u3092\u3054\u89a7",
+         "\u8a73\u3057\u304f\u306f -\u3092\u3054\u89a7"),
+    ],
+    ids=ascii,
+)
+def test_writing_without_spaces_keeps_its_words(text, said):
+    assert speakable(text, 600) == said
+
+
+@pytest.mark.parametrize(
+    "separator",
+    [BS + BS, BS + "/", "/" + BS, BS + "/" + BS + "/", BS * 4, "&#92;&#92;", "&bsol;&bsol;",
+     "\uff3c\uff3c", BS + "\u200b" + BS],
+    ids=ascii,
+)
+@pytest.mark.parametrize("scheme", ["http", "https", "HTTPS", "ftp", "ws", "wss", "file"])
+def test_a_scheme_with_backslashes_is_broken_too(scheme, separator):
+    said = speakable(f"Go to {scheme}:{separator}evil.example now", 600)
+    assert said == f"Go to {scheme} evil.example now"
+    assert speakable(f"Go to {scheme}:{separator}www.evil.example now", 600) == "Go to now"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "C:" + BS + "Users" + BS + "me", "C:" + BS + BS + "Users" + BS + BS + "me",
+        "Error:" + BS + "n", "note:" + BS + BS + "server" + BS + "share", "a face :" + BS,
+        "path: " + BS + BS + "server" + BS + "share", "https:" + BS + "n", "1:/2",
+    ],
+    ids=ascii,
+)
+def test_backslashes_that_are_no_scheme_stay(text):
+    assert speakable(text, 600) == text
+
+
+#: A mark Unicode 16 added, unassigned to an older Python, and code points nobody has.
+UNASSIGNED = ["\u0378", "\u0897", "\U000e0080", "\u0378\u0378", "\u0378\u0301", "\U000abcde"]
+
+
+@pytest.mark.parametrize("hidden", UNASSIGNED, ids=ascii)
+def test_an_unassigned_code_point_hides_nothing(hidden):
+    assert unicodedata.category("\u0378") == "Cn"
+    for text in (f"Say [{hidden}[hElo]{hidden}] now", f"Go to http:{hidden}//evil.example",
+                 f"w{hidden}ww.evil.example", f"www{hidden}.evil{hidden}.example",
+                 f"<{hidden}break time='9s'/>", f"https:{BS}{hidden}{BS}evil.example"):
+        for said in (speakable(text, 600), strip_tags(text), strip_markup(text)):
+            bare = "".join(c for c in said if c not in hidden)
+            assert "[[" not in bare and "]]" not in bare and "<" not in bare, (ascii(text), said)
+        said = "".join(c for c in speakable(text, 600) if c not in hidden)
+        assert not unsafe(said) and "www." not in said and "break time" not in said, ascii(said)
+
+
+def test_an_unassigned_code_point_in_ordinary_writing_comes_back():
+    text = "a\u0378b and \U000abcde, [\u0378] 5\u0378"
+    assert speakable(text, 600) == text
+
+
+def older_reader(text: str, addresses: bool = True) -> str:
+    """How kit 0.40.0 and other readers that decode wherever they can read a text."""
+    for form in ("NFC", "NFKC", "NFD", "NFKD"):
+        seen = text
+        for _ in range(12):
+            seen = html.unescape(unicodedata.normalize(form, seen))
+            bare = "".join(c for c in seen if unicodedata.category(c)[0] != "M")
+            for needle in ("[[", "]]", "<", "://")[: 4 if addresses else 3]:
+                if needle in bare:
+                    return f"{form}: {needle}"
+    return ""
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "&amp;amp;lbrack;&amp;amp;lbrack;a]]", "&amp;amplbrack;&amp;amplbrack;",
+        "&amplbrack;&amplbrack;hElo", "&amp;amp;amp;lbrack;&amp;amp;amp;lbrack;",
+        "&ampltaudio src=x&ampgt", "&ampamp;lt;b&ampamp;gt;", "&ampcolon;&ampsol;&ampsol;",
+        "http&ampcolon;&ampsol;&ampsol;evil.example", "\uff06amplbrack;\uff06amplbrack;",
+        "&amp\u0301lbrack;&amp\u0301lbrack;", "&amp#91;&amp#91;x", "www&ampperiod;evil.example",
+        "&ampnbsp;&amp;amplbrack;&amplbrack;", "&amprsqb;&amprsqb;",
+    ],
+    ids=ascii,
+)
+def test_nothing_a_later_reader_decodes_is_left(text):
+    for said in (speakable(text, 600), speech_parts(text, untrusted=True)[0]):
+        assert not older_reader(said), (older_reader(said), ascii(said))
+        assert "www." not in html.unescape(html.unescape(said)), ascii(said)
+    markup = older_reader(strip_tags(text), addresses=False)  # strip_tags keeps addresses
+    assert not markup, (markup, ascii(strip_tags(text)))
+    said = speakable(text, 600)
+    assert speakable(said, 600) == said
+    assert strip_tags(strip_tags(text)) == strip_tags(text)
+    for limit in (1, 5, 13, 30):
+        cut = speakable(text, limit)
+        assert len(cut) <= limit and not older_reader(cut), ascii(cut)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["AT&T, R&D, M&M's and Q&A", "a=1&b=2&copy=3", "5 &euro or fish &chips", "&ampersand",
+     "Tom & Jerry &co"],
+)
+def test_an_ampersand_that_makes_no_markup_is_left_as_it_was(text):
+    # as 0.41.0 said them
+    assert speakable(text, 600) == text
+
+
+def test_strip_tags_keeps_the_address_it_has_always_kept():
+    text = "see https://a.example/?x=1&ampy=2 [www.a.example]"
+    assert strip_tags(text) == text
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [BS + "nwww.", BS + "nwww.a.example ", "-www.a.com-", "www.a.com.1.", "www.a.b1-", "_www.",
+     "\u2105www.", "www.a.com\u00b9", "http:" + BS, "https:" + BS * 2, "&amplbrack;",
+     "\u0378[", "www.a.\u0378", "a.www.b.", "\u00b9", "&amp "],
+    ids=ascii,
+)
+def test_the_new_rules_stay_linear_on_64_kb(unit):
+    text = unit * (65536 // len(unit) + 1)
+    from thalovant_skillkit import _outside
+
+    started = time.perf_counter()
+    speakable(text, 600)
+    strip_tags(text)
+    strip_markup(text)
+    _outside._remove_www(text)
+    _outside._break_schemes(text)
+    assert time.perf_counter() - started < 8
+
+
+def cut_anywhere(said: str) -> str:
+    """What a later reader that cuts `said` anywhere, and then decodes it, could read as markup
+    or phonemes; "" when nothing is."""
+    first = min((at for at, c in enumerate(said) if "&" in unicodedata.normalize("NFKD", c)),
+                default=len(said))
+    for end in range(first + 1, len(said) + 1):
+        for form in ("NFC", "NFKC", "NFD", "NFKD"):
+            seen = said[:end]
+            for _ in range(12):
+                read = html.unescape(unicodedata.normalize(form, seen))
+                if read == seen:
+                    break
+                seen = read
+                bare = "".join(c for c in seen if unicodedata.category(c)[0] != "M")
+                for needle in ("<", ">", "[[", "]]"):
+                    if needle in bare:
+                        return f"cut at {end}: {needle}"
+    return ""
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # harmless whole; cut inside the number or the name, it is a bracket
+        "[&ampamp;#912;", "[&ampamp;#x5b0;", "[&ampamp;#X5D0;", "]&ampamp;#930;", "&ampamp;#600;b",
+        "&ampamp;#x3c0;audio", "&ampamp;#620;", "[&amp#38;#912;", "[&ampamp;amp;#912;",
+        "[[&ampamp;#912;", "&ampltimes;audio src=x", "&ampgtdot;", "&ampampltdot;b",
+        "[&amp;amp;#912;", "[&amp\u0301amp;#912;", "[\uff06ampamp;#912;", "[&ampamp\u0301;#912;",
+        "a" * 114 + "[&amp;amp;#912; and more words here",
+        "a" * 114 + "[&ampamp;#912; and more words here",
+    ],
+    ids=lambda text: ascii(text[-30:]),
+)
+def test_nothing_becomes_markup_when_a_later_reader_cuts_it(text):
+    for said in (speakable(text, 120), speakable(text, 600), strip_tags(text),
+                 speech_parts(text, untrusted=True)[0]):
+        assert not cut_anywhere(said), (cut_anywhere(said), ascii(said))
+        assert speakable(said, 2400) == speakable(speakable(said, 2400), 2400)
+
+
+def test_no_named_reference_becomes_markup_when_a_later_reader_cuts_it():
+    """Every HTML name, nested once and twice, behind a bracket and before a tag's name."""
+    from html.entities import html5
+
+    for name in html5:
+        for text in (f"[&ampamp;{name}[", f"[&amp{name}", f"&ampamp;{name}audio x",
+                     f"[&ampampamp;{name}"):
+            said = speakable(text, 600)
+            assert not cut_anywhere(said), (cut_anywhere(said), ascii(said), ascii(text))
+            said = strip_tags(text)
+            assert not cut_anywhere(said), (cut_anywhere(said), ascii(said), ascii(text))
+
+
+@pytest.mark.parametrize(
+    "unit", ["www.a..", "x_www.a.b1..", "-www.a.com..", ".www.a.._"], ids=ascii)
+@pytest.mark.parametrize("head", ["", "a@x."])
+def test_looking_for_a_mail_address_stays_linear(head, unit):
+    from thalovant_skillkit import _outside
+
+    text = head + unit * (400_000 // len(unit))
+    started = time.perf_counter()
+    _outside._remove_www(text)
+    assert time.perf_counter() - started < 3
