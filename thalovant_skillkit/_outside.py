@@ -537,6 +537,13 @@ _BOUNDS = frozenset("<>≤≥=;|([{\uff08\"“‘„‚«‹「『【〔《〈")
 _LONGEST_WORD = 40
 
 
+_LINE_BREAK = re.compile("[\r\n\u2028\u2029]")
+# A title in angle brackets, said as it is: its number is part of its name, not a value compared.
+_TITLE_PAIR = re.compile(
+    r"<(?![\s=<>])(?=[^<>\r\n]{0,80}?[^\W\d_])[^<>\r\n]{1,80}(?<![\s=])>(?![=>]|\s*[.,]?\d)"
+)
+
+
 def _back_over_spaces(seen: str, at: int) -> int:
     while at and seen[at - 1].isspace():
         at -= 1
@@ -604,8 +611,10 @@ def _is_a_number(word: str, units: tuple[str, ...]) -> bool:
 
 
 def _number_before(seen: str, first: int, units: tuple[str, ...]) -> bool:
-    """Whether a number, with its unit, stands right before `seen[first]`."""
+    """Whether a number, with its unit, stands right before `seen[first]`, on its line."""
     at = _back_over_spaces(seen, first)
+    if _LINE_BREAK.search(seen, at, first):
+        return False  # "> at most 4 g\n> per day": a quote mark, not a comparison with "4 g"
     enclosed = False
     for _ in range(_MOST_BETWEEN):
         if not at or seen[at - 1] not in _MARKDOWN + _CLOSING_MARKS:
@@ -655,6 +664,12 @@ _NEUTRALISED = re.compile(
 def _neutralised(seen: str) -> set[int]:
     """The `>` that closes a neutralised tag."""
     return {match.end() - 1 for match in _NEUTRALISED.finditer(seen)}
+
+
+def _titles(seen: str) -> set[int]:
+    """Both brackets of a title that starts with or holds a number: "<7번방의 선물>",
+    "<3 idiots>". Words inside, no space against either bracket, and no number after."""
+    return {at for match in _TITLE_PAIR.finditer(seen) for at in (match.start(), match.end() - 1)}
 
 
 def _before(seen: str, index: int) -> int:
@@ -1005,7 +1020,7 @@ def _say_brackets(text: str, row: str) -> str:
     signs = [match.start() for match in _BRACKET.finditer(seen)]
     if not signs:
         return text
-    silent = _neutralised(seen)
+    silent = _neutralised(seen) | _titles(seen)
     units = _unit_words(row)
     words = _comparisons.WORDS[row]
     said = {"<": words.less, ">": words.greater, "<=": words.at_most, ">=": words.at_least}

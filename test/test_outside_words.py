@@ -200,3 +200,41 @@ def test_the_skill_base_passes_the_mark_on(monkeypatch):
     assert "audio" not in sent.data.get("utterance_ssml", "")
     live = skill.speak_to(message("x"), "One <break/> two.")  # the skill's own markup still is
     assert live.data["utterance_ssml"] == "<speak>One <break/> two.</speak>"
+
+
+@pytest.mark.parametrize(("text", "lang", "word"), [
+    ("> Adults must not exceed 4 g\n> per day", "en", "greater"),
+    ("> Do not give more than 2\n> tablets to a child.", "en", "greater"),
+    ("höchstens 4 g\n> pro Tag", "de", "größer"),
+])
+def test_a_quote_mark_under_a_line_that_ends_in_a_number_says_nothing(text, lang, word):
+    said = speakable(text, 600, lang=lang)
+    assert word not in said and ">" not in said
+
+
+@pytest.mark.parametrize(("text", "lang", "word"), [
+    ("영화 <7번방의 선물>", "ko", "미만"),
+    ("<1박 2일>", "ko", "미만"),
+    ("<3 इडियट्स>", "hi", "से कम"),
+    ("<2001太空漫游>", "zh", "小于"),
+    ("watch <3 idiots> tonight", "en", "less than"),
+])
+def test_a_title_that_starts_with_a_number_is_not_a_comparison(text, lang, word):
+    said = speakable(text, 600, lang=lang)
+    assert word not in said and "<" not in said and ">" not in said
+
+
+def test_a_number_alone_in_brackets_is_still_said():
+    assert "less than" in speakable("press <1> key", 600, lang="en")
+
+
+@pytest.mark.parametrize(("text", "lang", "word", "end"), [
+    ("> 1년 6개월", "ko", "초과", "6개월"),
+    ("> 1일 12시간", "ko", "초과", "12시간"),
+    ("> 2시 30분", "ko", "초과", "30분"),
+    ("> 1 साल 6 महीने", "hi", "से अधिक", "महीने"),
+])
+def test_a_value_in_two_parts_is_not_split_by_the_words_that_follow_it(text, lang, word, end):
+    said = speakable(text, 600, lang=lang)
+    assert word in said and said.index(word) > said.index(end), said
+

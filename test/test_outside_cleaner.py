@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 import time
 import unicodedata
@@ -742,8 +743,13 @@ def test_the_documented_guard_for_an_older_kit_lets_no_phonemes_through():
     texts = ("[[[x]]]", "a [[[hElo]]] b", "[\uffff[hElo]\uffff]", "[\ufffe[x",
              "<audio src='http://e/x'> [[a]]", "[" * 200, "see www.evil.example/x now",
              "WWW.a.example",
-             "\uff3b\uff3bx", "&#91;&#91;x")
-    for cleaner in (lambda value, limit=120: value[:limit], None):
+             "\uff3b\uff3bx", "&#91;&#91;x", "&amp;#91;&amp;#91;a&amp;#93;&amp;#93;",
+             "[&amp;#65535;[a", "www&amp;#46;example.com", "http\uffff://x")
+
+    def reads_once(value, limit=120):  # as the cleaners before 0.41 do
+        return html.unescape(value)[:limit]
+
+    for cleaner in (lambda value, limit=120: value[:limit], reads_once, None):
         names["speakable"] = cleaner
         for text in texts:
             for limit in (0, 7, 600):
@@ -754,6 +760,9 @@ def test_the_documented_guard_for_an_older_kit_lets_no_phonemes_through():
                     assert not set(said) & set("<>[]&/\\"), ascii(said)
                 said = said.replace("\uffff", "").replace("\ufffe", "")
                 assert "[[" not in said and "]]" not in said, ascii(said)
+                if cleaner is reads_once:  # an older `speak_to` reads entities once more
+                    again = html.unescape(said).replace("\uffff", "")
+                    assert not any(mark in again for mark in ("[[", "www.", "://")), ascii(again)
         assert names["words"](None, 600, "en") == ""
 
 

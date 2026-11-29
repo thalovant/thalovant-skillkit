@@ -1334,6 +1334,8 @@ def words(value, limit, lang):
         # through, and U+FFFE/U+FFFF, which the SSML escaper deletes: both are closed here. It
         # also drops comparison signs and folds some writing, which ends with the restart.
         said = speakable(value, limit).replace("\ufffe", " ").replace("\uffff", " ")
+    # An older cleaner reads entities once, and `speak_to` reads them again: none is left to read.
+    said = re.sub(r"&(?=[#A-Za-z])", "& ", said).replace("://", " ")
     said = re.sub(r"(?i)(?<![a-z0-9])www[0-9]{0,3}\.\S+", " ", said)  # an address an older kit says
     said = " ".join(said.split())
     said = re.sub(r"([\[\]])(?=\1)", r"\1 ", said)  # every "[[" and "]]", overlapping ones too
