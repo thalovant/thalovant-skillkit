@@ -1376,21 +1376,30 @@ def _set_apart(text: str, seen: str, source: Sequence[int]) -> str:
     return "".join(chars) if chars else seen
 
 
-# The host of a mail address, or what looks like one: found once, in one pass.
+# The host and the local part of a mail address, or what looks like one: each found once, in one
+# pass.
 _MAIL_HOST = re.compile(r"(?<=\S@)[A-Za-z0-9._\-]++")
+_MAIL_LOCAL = re.compile(r"(?<![A-Za-z0-9._%+=\-])[A-Za-z0-9._%+=\-]++(?=@[^\W_])")
 
 
-def _in_a_mail_address(seen: str, start: int, end: int, hosts: list[tuple[int, int]]) -> bool:
-    """Whether the "www." run `seen[start:end]`, joined to what is before it by ".", "-" or "_",
-    belongs to a mail address: it is in its host ("john@mail.www.example.com"; `hosts` holds
-    where each begins and ends) or its local part ("john.www.smith.jr@example.com"). A mail
+def _mail_parts(seen: str) -> list[tuple[int, int]]:
+    """Where each host and local part of a mail address in `seen` begins and ends, in order."""
+    if "@" not in seen:
+        return []
+    return sorted(found.span() for pattern in (_MAIL_HOST, _MAIL_LOCAL)
+                  for found in pattern.finditer(seen))
+
+
+def _in_a_mail_address(seen: str, start: int, parts: list[tuple[int, int]]) -> bool:
+    """Whether the "www." run at `seen[start]`, joined to what is before it by ".", "-" or "_",
+    belongs to a mail address: it is in its host ("john@mail.www.example.com") or its local part
+    ("john.www.example.com+tag@example.com"), whose beginnings and ends `parts` holds. A mail
     address is kept whole, never left in pieces."""
     if not start or seen[start - 1] not in "._-":
         return False
-    if seen[end:end + 1] == "@" and seen[end + 1:end + 2].isalnum():
-        return True
-    at = bisect_right(hosts, (start, len(seen))) - 1
-    return at >= 0 and start < hosts[at][1]
+    # A host and a local part may overlap ("a@b.www.c.de@x"): the two nearest are enough.
+    at = bisect_right(parts, (start, len(seen)))
+    return any(start < end for _, end in parts[max(0, at - 2):at])
 
 
 def _host_before_a_tail(labels: list[str], sign_at: Callable[[int], bool]) -> str:
@@ -1417,13 +1426,12 @@ def _addresses(text: str, starts: str, seen: str, source: Sequence[int],
     spans = []
     done = 0
     against = pattern is _WWW_AGAINST
-    hosts = [found.span() for found in _MAIL_HOST.finditer(starts)] \
-        if against and "@" in starts else []
+    mail = _mail_parts(starts) if against else []
     for match in pattern.finditer(starts):
         start = match.start()
         if start < done:
             continue  # inside the last address's path
-        if against and _in_a_mail_address(starts, start, match.end(), hosts):
+        if against and _in_a_mail_address(starts, start, mail):
             continue
         labels = match.group().split(".")
         host = _host(labels) or _host_before_a_tail(

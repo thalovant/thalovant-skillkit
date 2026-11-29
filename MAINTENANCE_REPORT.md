@@ -4,6 +4,8 @@
 
 Kept on purpose: mail addresses; `www.` right after a letter or digit; written escapes that spell a character (`\x5b`) are not decoded. Found while writing it and fixed before the pull request: a quadratic walk in the new mail-address check; the documented older-kit guard having the written-escape gap too; and, by the differential fuzz, four ways the first version kept what 0.41.0 removed (the mail exemption, the sign rule splitting a run, and unassigned code points dropped from the view, which joined a letter to the address after it). The detection of 0.41.0 now runs unchanged and the new rules only add to it.
 
+CodeRabbit's review of ec710518 found: the cut-anywhere test oracle not looking past unassigned and format characters (fixed); a mail address with more after the `www.` part of its local part ("john.www.example.com+tag@...") cut in two (fixed); and "www.example.com™" losing the "™" with the address, which is what 0.41.0 does and is left, the reference now saying so.
+
 Verification: `ruff check thalovant_skillkit test scripts`, `pytest -q`, the installed-wheel check, and a differential fuzz against the released 0.41.0 in which every difference is attributed to one of the new rules and, with them off, the output is 0.41.0's (see the pull request for counts). Not verified: no speech engine heard the output; no skill or live hub ran it.
 
 ### Transparency Report

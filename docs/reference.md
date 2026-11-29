@@ -1176,7 +1176,8 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
      `\012`) it begins too, since a later reader may turn the sequence into a break; the sequence itself stays as
      written. A sign that only folds into letters is no letter ("℅www…", "www.example.shop¹"), and a letter
      parted from the address by a Hangul filler or an unassigned code point is not part of it.
-   - **Where it ends**: what is written against a domain stays ("-", "_", ".1", "-Konto", "¹").
+   - **Where it ends**: what is written against a domain stays ("-", "_", ".1", "-Konto", "¹"). A sign that folds
+     into letters and still reads as a top-level domain goes with it, as before ("www.example.com™").
    - **A mail address stays whole** ("name@www.example.com", "name@mail.www.example.com").
 6. `[[` and `]]` are broken by a space. For this, `://` and `www.`, unassigned code points are looked past as marks
    are: a later reader may drop them (and one may be a mark newer than this Python's tables).

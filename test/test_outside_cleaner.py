@@ -1831,7 +1831,9 @@ def test_what_is_written_against_an_address_does_not_hide_it(text, said):
         # a mail address stays whole, wherever the letters stand in it
         "a@www.evil.example", "john@www.evil.example.com", "john@mail.www.example.com",
         "john@a-www.example.com", "john.www.example.org@example.com",
-        "x_www.example.net@example.com", "https://user@www.evil.example/a".replace("://", " "),
+        "x_www.example.net@example.com",
+        "john.www.example.com+tag@example.com", "a-www.example.com+x.y=z%1@example.com",
+        "https://user@www.evil.example/a".replace("://", " "),
     ],
     ids=ascii,
 )
@@ -1991,7 +1993,8 @@ def cut_anywhere(said: str) -> str:
                 if read == seen:
                     break
                 seen = read
-                bare = "".join(c for c in seen if unicodedata.category(c)[0] != "M")
+                bare = "".join(c for c in seen if unicodedata.category(c)[0] != "M"
+                               and unicodedata.category(c) not in ("Cf", "Cn"))
                 for needle in ("<", ">", "[[", "]]"):
                     if needle in bare:
                         return f"cut at {end}: {needle}"
@@ -2231,4 +2234,22 @@ def test_looking_for_a_network_path_stays_linear(unit):
     text = unit * (400_000 // len(unit)) + " " + chr(92) * 2 + "a." * 100_000
     started = time.perf_counter()
     _outside._break_schemes(text)
+    assert time.perf_counter() - started < 3
+
+
+def test_the_cut_oracle_looks_past_what_a_later_reader_may_drop():
+    for hidden in ("", "\u0378", "\u200d", "\u0301"):
+        assert cut_anywhere(f"[{hidden}&#91;"), ascii(hidden)
+    assert not cut_anywhere("[ & #91;")
+
+
+@pytest.mark.parametrize(
+    "unit", ["x.www.a+", "x.www.a.com+", "-www.a.com%", "_www.a.b="], ids=ascii)
+@pytest.mark.parametrize("tail", ["", "@x"])
+def test_looking_for_a_local_part_stays_linear(unit, tail):
+    from thalovant_skillkit import _outside
+
+    text = unit * (400_000 // len(unit)) + tail
+    started = time.perf_counter()
+    _outside._remove_www(text)
     assert time.perf_counter() - started < 3
