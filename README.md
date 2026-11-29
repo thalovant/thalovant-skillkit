@@ -27,7 +27,7 @@ already exist:
 ```bash
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install --pre "thalovant-skillkit==0.41.0"
+python -m pip install --pre "thalovant-skillkit==0.41.1"
 thalovant-skillkit new garden-watering
 cd thalovant-skill-garden-watering
 python -m pip install --pre -e ".[test]" build
@@ -35,7 +35,7 @@ thalovant-skillkit check
 python -m pytest -q
 ```
 
-This example pins SkillKit 0.41.0. `--pre` allows the current OVOS prerelease
+This example pins SkillKit 0.41.1. `--pre` allows the current OVOS prerelease
 stack; see the [reference](docs/reference.md#tested-ovos-environments) for legacy
 Workshop 8 compatibility.
 
@@ -124,7 +124,7 @@ stamp, so a client could forge it: keep the one-server route off a shared hub.
 **Words that are somebody else's.** `thalovant_skillkit.safety.speakable` is the one cleaner for text a skill did not
 write (a title, a player's name, an answer a home relayed): entities read, tags and every angle bracket gone,
 comparison signs beside a number said in words (`speakable(value, lang=lang)`, 0.41: check the signature on a hub that may hold an older
-kit), no phoneme syntax, no `://` or `www.` address, no control or bidi character, cut at a word, and ordinary writing
+kit), no phoneme syntax, no `://` or `www.` address (mail addresses stay), no control or bidi character, cut at a word, and ordinary writing
 left as it was.
 Clean a value before it goes into a dialog, and say a whole relayed answer with
 `self.speak_to(message, text, untrusted=True)`: it is never promoted to `utterance_ssml`.

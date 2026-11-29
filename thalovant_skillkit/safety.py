@@ -95,8 +95,11 @@ def speakable(value: Any, limit: int = MAX_SPOKEN_NAME, *, lang: str | None = No
        brackets, also spelled with fullwidth or look-alike characters); a comparison sign with a
        number right next to it is said in words ("x < 5" is "x less than 5"); every other angle
        bracket is dropped (`strip_markup`);
-    4. a `www.` address goes whole, and every other `://` becomes a space;
-    5. `[[` and `]]` are broken by a space;
+    4. a `www.` address goes whole (also behind a written "\\n" or a "-"; a mail address stays),
+       and every other `://` becomes a space, as do a web scheme's colon before backslashes and
+       the backslashes of a network path to a host name;
+    5. `[[` and `]]` are broken by a space; where a reader that decodes again, also after cutting
+       the words short, would still find markup or an address, every `&` gets a space after it;
     6. whitespace is collapsed to one line, and a text longer than `limit` (never more than
        `READ_AT_MOST`) is cut at a word and closed with an ellipsis. The result is never longer
        than `limit`.

@@ -1,11 +1,11 @@
 # Quick facts: thalovant-skillkit
 
-Read from the package source and metadata for 0.40.0, owner and sync (2026-11-25); the version and the cleaner rows for 0.41.0 (2026-11-28).
+Read from the package source and metadata for 0.40.0, owner and sync (2026-11-25); the cleaner rows for 0.41.0 (2026-11-28); the version and the address and reference rules for 0.41.1 (2026-11-29).
 
 | Fact | Value |
 | :--- | :--- |
 | Package | `thalovant-skillkit` |
-| Version | 0.41.0 (`thalovant_skillkit/version.py`, `pyproject.toml`) |
+| Version | 0.41.1 (`thalovant_skillkit/version.py`, `pyproject.toml`) |
 | Python | 3.11 or newer (classifiers 3.11 to 3.14) |
 | Licence | Apache-2.0 |
 | Build backend | `setuptools>=68` |

@@ -1,3 +1,19 @@
+## 2026-11-29 — 0.41.1 what still came through the cleaner
+
+`speakable("Morning\\nwww.evil.example")` returned its input on 0.40.0 and 0.41.0: the letter of a written `\n` made the address look like part of a word, and a caller that turns the sequence into a break was left with a clean address. The same family: backslashes in place of `//` after a web scheme, an address with "-", "_", "." or a folding sign written against it, an unassigned code point between `[` and `[`, and references left as written that a later reader, or a later cut, turns into markup (the cut case came from a review of the hub router; a list of exact inputs from the skill work added the network path `\\\\host.example\\share`, kept by 0.41.0, and is a test of its own). All are in [_outside.py](thalovant_skillkit/_outside.py), with tests written first in [test_outside_cleaner.py](test/test_outside_cleaner.py) and [test_outside_fuzz.py](test/test_outside_fuzz.py). The reference breaking follows the hub's (`thalovant-connector-spec`, `_references.py`) and adds the cut-short rule.
+
+Kept on purpose: mail addresses; `www.` right after a letter or digit; written escapes that spell a character (`\x5b`) are not decoded. Found while writing it and fixed before the pull request: a quadratic walk in the new mail-address check; the documented older-kit guard having the written-escape gap too; and, by the differential fuzz, four ways the first version kept what 0.41.0 removed (the mail exemption, the sign rule splitting a run, and unassigned code points dropped from the view, which joined a letter to the address after it). The detection of 0.41.0 now runs unchanged and the new rules only add to it.
+
+CodeRabbit's review of ec710518 found: the cut-anywhere test oracle not looking past unassigned and format characters (fixed); a mail address with more after the `www.` part of its local part ("john.www.example.com+tag@...") cut in two (fixed); and "www.example.com™" losing the "™" with the address, which is what 0.41.0 does and is left, the reference now saying so.
+
+Verification: `ruff check thalovant_skillkit test scripts`, `pytest -q`, the installed-wheel check, and a differential fuzz against the released 0.41.0 in which every difference is attributed to one of the new rules and, with them off, the output is 0.41.0's (see the pull request for counts). Not verified: no speech engine heard the output; no skill or live hub ran it.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
+- **Actions Taken**: wrote the change, tests, version and documentation in a worktree; opened the pull request. No merge, tag, release or publication.
+- **Oversight**: none by a person before the pull request; an independent review comes before merging.
+
 ## 2026-11-28 — 0.41.0 one cleaner for outside text
 
 The cleaner dropped comparison signs (changing what a safety answer said), rewrote Thai, CJK and Persian writing, was not idempotent, let `[[ ... ]]` phonemes and `www.` addresses through, and about thirty skills had wrapped it to work around this. The core moved to [_outside.py](thalovant_skillkit/_outside.py) with [_comparisons.py](thalovant_skillkit/_comparisons.py); `speakable`, `strip_markup` and `ssml.strip_tags` take `lang`. Tests: [test_outside_cleaner.py](test/test_outside_cleaner.py) and the seeded [test_outside_fuzz.py](test/test_outside_fuzz.py).

@@ -9,7 +9,7 @@ import unicodedata
 from collections import Counter
 
 import pytest
-from test_outside_cleaner import unsafe
+from test_outside_cleaner import cut_anywhere, unsafe
 
 from thalovant_skillkit import _comparisons
 from thalovant_skillkit.safety import READ_AT_MOST, speakable, strip_markup
@@ -41,6 +41,11 @@ PIECES = [
     "例子", ".例子", ".com", ".рф", "пример", ".中国", ".한국", "www.例", "了解", "\u0131", "WWW.",
     "万", "亿", "만", "1万", "5000", "元", "-x-", "<p>", "</p>",
     "≥", "≰", "&le;", "&ge", "‹br", "p‹", "5 ", "5", " mg", "mg/dL", "USD", "pH", "이면", "डिग्री",
+    # 0.41.1
+    " \\\\", "\\\\a.com", "(\\\\", "10.0.0.1",
+    "\\n", "\\t", "\\u000a", "\\x0a", "\\\\", "\\/", "https:", "www.a.com", ".1", "_", "-www.",
+    "x@", "&#92;", "&bsol;", "&ampamp;", "#912;", "&ampltimes;", "\u0378", "\u0897", "\U000e0080",
+    "\u2105", "\u00b9", "\u2122", "a.b", "..", "&amplbrack;",
     "H2O", "≤ ", "°C", "million", "分钟", "5‑10", "“", "”", "**5**", "(5)", "|>", "<-", "x=",
 ]
 LANGS = [None, "en-US", "fr-FR", "ko-KR", "ja-JP", "zh-TW", "hi-IN", "th-TH", "bn-BD", "eu-ES",
@@ -110,6 +115,7 @@ def check(text: str, limit: int, lang: str | None, other: str | None) -> None:
     said = speakable(text, limit, lang=lang)
     context = (ascii(text), limit, lang)
     assert not unsafe(said), (unsafe(said), ascii(said), context)
+    assert not cut_anywhere(said), (cut_anywhere(said), ascii(said), context)
     assert len(said) <= min(limit, READ_AT_MOST), context
     assert speakable(said, limit, lang=lang) == said, (ascii(said), context)
     # A "\u2264" or "\u2265" left as written may be said by a later cleaning in another
@@ -284,3 +290,23 @@ def test_a_disguised_tag_is_still_removed_whole():
     for _ in range(ROUNDS):
         text = f"left {disguised(rng, rng.choice(tags), hide=False)} right"
         assert speakable(text, 600) == "left right", ascii(text)
+
+
+#: References and the pieces of them, left as written or nested, that a cut could shorten.
+_REFERENCES = [
+    "&", "amp", "amp;", "&amp;", "&amp", "#", "9", "1", "2", "3", "0", "6", "x", "5", "b", "d",
+    "c", ";", "[", "]", "lt", "gt", "ltimes;", "gtdot;", "lbrack;", "num;", "#912;", "#x5b0;",
+    "#600;", "&ampamp;", " ", "a", "\u0301", "\uff06", "\uff03", "\uff19", "audio",
+]
+
+
+def test_nothing_that_comes_out_is_markup_when_cut_anywhere():
+    rng = random.Random(SEED * 1000 + 104)
+    for _ in range(ROUNDS * 2):
+        if rng.random() < 0.7:
+            text = "".join(rng.choice(_REFERENCES) for _ in range(rng.randint(1, 14)))
+        else:
+            text = hostile(rng)
+        limit, lang = rng.choice(LIMITS), rng.choice(LANGS)
+        for said in (speakable(text, limit, lang=lang), strip_tags(text, lang=lang)[:300]):
+            assert not cut_anywhere(said), (cut_anywhere(said), ascii(said), ascii(text), limit)
