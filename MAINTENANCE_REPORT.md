@@ -16,6 +16,16 @@ Open: comparisons between words are no longer said. A tag-shaped run with a quot
 - **Actions Taken**: wrote the change, tests, translations and documentation in a worktree.
 - **Oversight**: none by a person before the pull request.
 
+## 2026-11-28 — what `mark` and `phoneme` do on Thalovant voices
+
+Documentation and two docstrings only; no code changed. `mark` said the voice reports when its audio reaches it: no Thalovant voice, satellite or app reports a mark (thalovant-voice, the Android and iOS apps, thalovant-devices and the SDKs were searched). `phoneme` did not say which voices hear it. Checked in the code: a default Thalovant Voice install speaks through its local thalovant-tts (0.1.10, phoonnx 1.94.7a1) with Piper voices, and its satellite sends IPA as phonemes and the written word for X-SAMPA; that server refuses phonemes that open a text. The Android and iOS apps read the written word. Measured on a local copy of a phoonnx speech server, whose default voice is SuperTonic, with a phoneme recogniser, twenty English and French words, two takes each: the pronunciation a skill would ask was heard in 21 of 40 clips of the written word (cases where the default was already that one included) and in 38 of 40 of a respelling given through `sub` (20 and 36 when the word must also appear in the phonemes the recogniser wrote). The Piper voices of the default install were not measured here.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (Claude Code).
+- **Actions Taken**: searched the clients for mark and phoneme handling, measured SuperTonic, edited the reference page and docstrings; ran the SSML and packaging tests and Ruff. A first version of this text called SuperTonic the default voice; an independent review corrected it.
+- **Oversight**: requested by the owner (SSML gaps); reviewed by a second agent, not by a person yet.
+
 ## 2026-11-28 — 0.40.1 a provider id is outside words
 
 `provider_name` re-capitalised an unknown provider id and kept any tag in it; the "From …" line goes to a skill's callback, often `speak_to` without `untrusted`. It is cleaned now, and an id with no words is not announced. `knowledge_reply` still returns the service's answer as sent: the caller cleans it, as `docs/reference.md` says of outside words.

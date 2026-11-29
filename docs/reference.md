@@ -415,7 +415,7 @@ It goes wherever a string goes. `+` keeps the markup on either side; f-strings,
 | `prosody(text, rate=, pitch=, volume=)`, `pitch(text, "+2st")` | `<prosody>` | `text` |
 | `whisper(text)`, `soft(text)`, `compress(text)`, `vocal_tract(text, "+20%")` | `<amazon:effect>` (`name="whispered"`, `phonation="soft"`, `name="drc"`, `vocal-tract-length`) | `text` |
 | `auto_breaths(text, frequency="medium")`, `breath("short")` | `<amazon:auto-breaths>`, `<amazon:breath/>` | `text`, nothing |
-| `mark("name")` | `<mark name>`: the voice reports when its audio reaches it | Nothing |
+| `mark("name")` | `<mark name>`: a named point. It makes no sound, and no Thalovant voice or app reports when it is reached | Nothing |
 | `markup(template, **values)` | The template, values escaped | Read from the SSML |
 
 A `Speech` passed as a dialog value marks up that value even when the dialog has
@@ -427,6 +427,17 @@ a `Speech` value keeps its markup. It raises `ValueError` for markup a voice doe
 not read. Never pass text from a user or a service as the template.
 
 `pause` refuses a number without a unit, since SSML has none by default.
+
+Whether `phoneme` is heard depends on the voice that speaks. A default Thalovant Voice
+install speaks through its own speech server with Piper voices, which say the IPA in
+`ph` (not where the word opens a sentence); X-SAMPA (`alphabet="x-sampa"`) is read as
+the written word there. SuperTonic, the default voice of a phoonnx speech server, reads
+written words only, and the Android and iOS apps speak with the phone's voice: both say
+`text` as it is written. To change how such a voice says a word, give it a spelling that
+sounds right, `sub("lead", "led")`, and listen to it: nothing checks a respelling, and
+every voice is given it, one that would have taken the phonemes too. With `sub`, the
+plain text, and so the screen, holds the respelling instead of what was written.
+`<w role>` and `<amazon:domain>` change nothing on any Thalovant voice.
 
 ### The plain words
 
