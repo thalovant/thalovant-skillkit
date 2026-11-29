@@ -65,15 +65,14 @@ def _noncharacter_at_a_plane_end(char: str) -> bool:
 
 def _seen(char: str) -> bool:
     category = unicodedata.category(char)
-    # "Cn", unassigned: also a mark or a format character newer than this Python's tables.
-    return not (category[0] == "M" or category in ("Cf", "Cs", "Cn") or unicodedata.combining(char)
+    return not (category[0] == "M" or category in ("Cf", "Cs") or unicodedata.combining(char)
                 or _IGNORABLE.match(char) or _noncharacter_at_a_plane_end(char))
 
 
 @lru_cache(maxsize=8192)
 def _plain(char: str) -> str:
-    """How one character reads once folded (NFKD), without marks, characters that show nothing
-    and unassigned code points."""
+    """How one character reads once folded (NFKD), without marks and characters that show
+    nothing."""
     if not _seen(char):
         return ""
     return "".join(filter(_seen, unicodedata.normalize("NFKD", char)))
@@ -110,6 +109,21 @@ _recent_view = lru_cache(maxsize=32)(_view)
 def _viewed(words: tuple[str, ...]) -> tuple[str, ...]:
     """Fixed words as a view holds them, to be looked for in one."""
     return tuple("".join(map(_plain, word)) for word in words)
+
+
+def _views(text: str) -> list[tuple[str, Sequence[int]]]:
+    """`view(text)`, and after it, when it holds unassigned code points, the view without them:
+    what a later reader that drops them would see (a mark or a format character newer than this
+    Python's tables is one). Only what must never come out is looked for in the second, and
+    always in both or in the second alone when that finds all the first would."""
+    seen, source = view(text)
+    if seen.isascii():
+        return [(seen, source)]
+    kept = [at for at, char in enumerate(seen)
+            if char < "\x80" or unicodedata.category(char) != "Cn"]
+    if len(kept) == len(seen):
+        return [(seen, source)]
+    return [(seen, source), ("".join(seen[at] for at in kept), [source[at] for at in kept])]
 
 
 def _apply(text: str, edits: list[tuple[int, int, str]]) -> str:
@@ -1146,7 +1160,7 @@ _DOUBLED = re.compile(r"\[(?=\[)|\](?=\])")
 
 
 def _break_phonemes(text: str) -> str:
-    seen, source = view(text)
+    seen, source = _views(text)[-1]
     edits = []
     for match in _DOUBLED.finditer(seen):
         first, second = source[match.start()], source[match.start() + 1]
@@ -1245,20 +1259,25 @@ def _settle(text: str) -> str:
 # A label holds ASCII, or letters of any script. A match stops before a "www." that follows such a
 # letter: that is the next address, written onto the end of this one.
 # (Not IGNORECASE: without re.ASCII it would take the dotless i and the like for ASCII letters.)
-#
-# An address does not begin right after an ASCII letter or digit: that is another word ("awww.so")
-# or name. Nor right after the "@" of a mail address. Unless the letter or digit ends a backslash
-# sequence as text writes one ("Morning\nwww.example.com", "\u000Awww..."): a later reader may
-# turn it into a break.
+_WWW_AND_HOST = (
+    r"[Ww]{3}[0-9]{0,3}"
+    r"(?:\.(?:(?!(?<=[^\x00-\x7f])[Ww]{3}[0-9]{0,3}\.)[A-Za-z0-9_\-]|[^\x00-\x7f\W])++)++"
+)
+# An address that is a word of its own.
+_WWW = re.compile(r"(?<![A-Za-z0-9_@\-])(?<![A-Za-z0-9_\-]\.)" + _WWW_AND_HOST)
+# And one with something written against its start. Never right after an ASCII letter or digit,
+# which is another word ("awww.so") or name, nor after the "@" of a mail address; unless that
+# letter or digit ends a backslash sequence as text writes one ("Morning\nwww.example.com",
+# "\u000Awww..."): a later reader may turn it into a break. Both patterns are looked for and what
+# either finds goes, so this one never keeps what the other removes.
 _WRITTEN_ESCAPE_ENDS = (  # any one letter or digit: "\\n", "\\t", "\\N", "\\0"
     "[A-Za-z0-9]", "[0-9]{2}", "[0-9]{3}", "c[A-Za-z]", "x[0-9A-Fa-f]", "x[0-9A-Fa-f]{2}",
     "u[0-9A-Fa-f]{4}", "U[0-9A-Fa-f]{8}",
 )
-_WWW = re.compile(
+_WWW_AGAINST = re.compile(
     r"(?=[Ww]{3})(?<!\S@)(?:(?<![A-Za-z0-9])|"
     + "|".join(rf"(?<=\\{end})" for end in _WRITTEN_ESCAPE_ENDS)
-    + r")[Ww]{3}[0-9]{0,3}"
-    r"(?:\.(?:(?!(?<=[^\x00-\x7f])[Ww]{3}[0-9]{0,3}\.)[A-Za-z0-9_\-]|[^\x00-\x7f\W])++)++"
+    + ")" + _WWW_AND_HOST
 )
 _TOP_LEVEL = re.compile(r"xn--[a-z0-9\-]{2,59}|[a-z]{2,63}", re.IGNORECASE | re.ASCII)
 _ASCII_HEAD = re.compile(r"[a-z0-9_\-]*", re.IGNORECASE | re.ASCII)
@@ -1279,6 +1298,15 @@ _LETTERS = re.compile(r"[a-z]{2,63}", re.IGNORECASE | re.ASCII)
 _BACKSLASHED = r"(?i:https?|ftps?|wss?|file)(:(?=/*+\\)[/\\]{2,})"
 _BACKSLASHED_SCHEME = re.compile(_BACKSLASHED)
 _BACKSLASHED_BEFORE = re.compile(_BACKSLASHED + r"\Z")
+# A network path to a host name ("\\files.example.com\share"), which a browser opens as "//": two
+# or more backslashes, then a dotted name or an IPv4 address. "\\server\share" stays.
+_NETWORK_PATH = re.compile(
+    r"(?<!\\)\\{2,}+(?=(?:(?:[A-Za-z0-9_\-]|[^\x00-\x7f\W])++\.)+[A-Za-z]{2}"
+    r"|(?:[0-9]{1,3}\.){3}[0-9])"
+)
+# What the backslashes of a network path do not come right after: a word, a drive ("C:\\"), a path
+# or the end of a line of code.
+_INSIDE_A_PATH = re.compile(r"[A-Za-z0-9_:./]")
 _BEFORE_A_W = re.compile(r"[A-Za-z0-9](?=[Ww])")
 _PORT_AND_PATH = re.compile(r"(?::[0-9]{1,5})?(?:[/?#][!-~]*)?")
 _SCHEME_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789+.-")
@@ -1328,15 +1356,21 @@ def _sign(char: str) -> bool:
     return category[0] != "L" and category != "Nd" and _plain(char) not in ("w", "W")
 
 
-def _signs_apart(text: str, seen: str, source: Sequence[int]) -> str:
-    """`seen` with a space for the last letter or digit a sign folds into, where a "w" follows:
-    in "℅www." the "o" before the address is no part of a name."""
+def _set_apart(text: str, seen: str, source: Sequence[int]) -> str:
+    """`seen` with a space for a letter or digit before a "w" that is no part of one word with
+    it: it is folded from a sign ("℅www."), or something stands between them that shows as a
+    blank or is nothing assigned (a Hangul filler, U+2065)."""
     if text.isascii():
         return seen
     chars: list[str] = []
     for match in _BEFORE_A_W.finditer(seen):
         at = match.start()
-        if source[at] != source[at + 1] and _sign(text[source[at]]):
+        first, second = source[at], source[at + 1]
+        if first == second:
+            continue
+        if _sign(text[first]) or any(
+                _IGNORABLE.match(char) or unicodedata.category(char) == "Cn"
+                for char in text[first + 1:second]):
             chars = chars or list(seen)
             chars[at] = " "
     return "".join(chars) if chars else seen
@@ -1376,18 +1410,20 @@ def _host_before_a_tail(labels: list[str], sign_at: Callable[[int], bool]) -> st
     return ""
 
 
-def _remove_www(text: str) -> str:
-    """A `www.` address with a host and a domain goes whole, with the scheme before it."""
-    seen, source = view(text)
-    seen = _signs_apart(text, seen, source)
-    edits = []
+def _addresses(text: str, starts: str, seen: str, source: Sequence[int],
+               pattern: re.Pattern[str]) -> list[tuple[int, int]]:
+    """Where in `text` each `www.` address is that `pattern` finds in `starts`, which is `seen`
+    or `seen` with some characters set apart."""
+    spans = []
     done = 0
-    hosts = [found.span() for found in _MAIL_HOST.finditer(seen)] if "@" in seen else []
-    for match in _WWW.finditer(seen):
+    against = pattern is _WWW_AGAINST
+    hosts = [found.span() for found in _MAIL_HOST.finditer(starts)] \
+        if against and "@" in starts else []
+    for match in pattern.finditer(starts):
         start = match.start()
         if start < done:
             continue  # inside the last address's path
-        if _in_a_mail_address(seen, start, match.end(), hosts):
+        if against and _in_a_mail_address(starts, start, match.end(), hosts):
             continue
         labels = match.group().split(".")
         host = _host(labels) or _host_before_a_tail(
@@ -1407,21 +1443,52 @@ def _remove_www(text: str) -> str:
                 scheme -= 1
             if any(c.isalpha() for c in seen[scheme:colon]):
                 start = scheme
-        edits.append((source[start], source[end - 1] + 1, " "))
+        spans.append((source[start], source[end - 1] + 1))
+    return spans
+
+
+def _remove_www(text: str) -> str:
+    """A `www.` address with a host and a domain goes whole, with the scheme before it."""
+    spans: list[tuple[int, int]] = []
+    for seen, source in _views(text):
+        spans += _addresses(text, seen, seen, source, _WWW)
+        spans += _addresses(text, seen, seen, source, _WWW_AGAINST)
+        apart = _set_apart(text, seen, source)
+        if apart != seen:
+            spans += _addresses(text, apart, seen, source, _WWW_AGAINST)
+    edits: list[tuple[int, int, str]] = []
+    for start, end in sorted(spans):
+        if edits and start < edits[-1][1]:
+            edits[-1] = (edits[-1][0], max(end, edits[-1][1]), " ")
+        else:
+            edits.append((start, end, " "))
     return _apply(text, edits)
 
 
+def _network_paths(text: str) -> list[tuple[int, int, str]]:
+    """The edits that take away the backslashes beginning a network path to a host name. What
+    stands before them is judged as written: a sign that only folds into a letter hides none."""
+    seen, source = _views(text)[-1]
+    if "\\" not in seen:
+        return []
+    return [(source[match.start()], source[match.end() - 1] + 1, " ")
+            for match in _NETWORK_PATH.finditer(seen)
+            if not _INSIDE_A_PATH.match(text, max(0, source[match.start()] - 1),
+                                        source[match.start()])]
+
+
 def _break_schemes(text: str) -> str:
-    """Every `://` becomes a space, and so does a web or file scheme's colon with backslashes
-    after it. A `://` hidden behind marks or invisible characters takes every colon and slash of
-    the text with it."""
-    seen, source = view(text)
+    """Every `://` becomes a space, and so do a web or file scheme's colon with backslashes
+    after it and the backslashes that begin a network path to a host name. A `://` hidden behind
+    marks or invisible characters takes every colon and slash of the text with it."""
+    seen, source = _views(text)[-1]
     if "\\" in seen:
         edits = [(source[match.start(1)], source[match.end(1) - 1] + 1, " ")
                  for match in _BACKSLASHED_SCHEME.finditer(seen)]
+        edits += _network_paths(text)
         if edits:
             text = _apply(text, edits)
-            seen, source = view(text)
+            seen, source = _views(text)[-1]
     found = [match.start() for match in re.finditer("://", seen)]
     if not found:
         return text
@@ -1439,12 +1506,14 @@ def _break_schemes(text: str) -> str:
 
 #: How a reader may see a text before it decodes it: as written; in any normalisation form
 #: (folded, a wide ampersand and its digits are a reference; decomposed, a mark that follows ends
-#: one); or as a view holds it (marks between a reference's characters left out).
+#: one); or as a view holds it (marks between a reference's characters left out, also unassigned
+#: code points).
 _READERS: tuple[Callable[[str], str], ...] = (
     str,
     *(lambda text, form=form: unicodedata.normalize(form, text)
       for form in ("NFC", "NFD", "NFKC", "NFKD")),
     lambda text: view(text)[0],
+    lambda text: _views(text)[-1][0],
 )
 
 
@@ -1578,13 +1647,14 @@ def _clean_once(text: str, lang: object) -> str:
 
 def _marked_up(text: str) -> bool:
     """Whether `text` holds what a voice could read as markup or phonemes."""
-    seen = view(text)[0]
+    seen = _views(text)[-1][0]
     return any(needle in seen for needle in ("<", ">", "[[", "]]"))
 
 
 def _unsafe(text: str) -> bool:
-    seen = view(text)[0]
-    return _marked_up(text) or "://" in seen or bool(_BACKSLASHED_SCHEME.search(seen))
+    seen = _views(text)[-1][0]
+    return _marked_up(text) or "://" in seen or bool(
+        _BACKSLASHED_SCHEME.search(seen)) or bool(_network_paths(text))
 
 
 def _addressed(text: str) -> bool:

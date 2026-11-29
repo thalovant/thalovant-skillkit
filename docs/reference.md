@@ -1168,15 +1168,18 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
    that runs on after it stays. Every
    other `://` becomes a space (one hidden behind marks takes every colon and slash of the text with it), and so do the
    colon and slashes of `http`, `https`, `ftp`, `ftps`, `ws`, `wss` and `file` written with a backslash
-   (`https:\\host`, JSON's `https:\/\/host`).
+   (`https:\\host`, JSON's `https:\/\/host`), and the backslashes of a network path to a dotted name or an IPv4
+   address (`\\files.example.com\share`; `\\server\share` and `C:\\Users` stay).
    - **Where an address may begin** (0.41.1): anywhere but right after an ASCII letter or digit, which makes it part of
      another word or name ("awww.so", "9www.example.com" stay). So "visit-www…", "_www…_" and "cdn.www…" lose the
      address and keep what is before it. After a backslash sequence as text writes one (`\n`, `\t`, `\x0A`, `\u000A`,
      `\012`) it begins too, since a later reader may turn the sequence into a break; the sequence itself stays as
-     written. A sign that only folds into letters is no letter ("℅www…", "www.example.shop¹").
+     written. A sign that only folds into letters is no letter ("℅www…", "www.example.shop¹"), and a letter
+     parted from the address by a Hangul filler or an unassigned code point is not part of it.
    - **Where it ends**: what is written against a domain stays ("-", "_", ".1", "-Konto", "¹").
    - **A mail address stays whole** ("name@www.example.com", "name@mail.www.example.com").
-6. `[[` and `]]` are broken by a space.
+6. `[[` and `]]` are broken by a space. For this, `://` and `www.`, unassigned code points are looked past as marks
+   are: a later reader may drop them (and one may be a mark newer than this Python's tables).
 7. Where a reader that decodes entities wherever one can be read, also without its `;`, would still find markup, `[[`,
    `://` or an address in what is left ("&amplbrack;" twice), or where cutting the words short would make such a
    reference ("[&ampamp;#912;" cut before its "2" is "[["), every `&` gets a space after it (0.41.1).

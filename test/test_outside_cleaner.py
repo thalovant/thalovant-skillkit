@@ -53,6 +53,9 @@ def unsafe(said: str, *, addresses: bool = True, controls: bool = True) -> str:
             if unicodedata.category(c)[0] != "M" and unicodedata.category(c) not in ("Cf", "Cn")
         )
         for text in (folded, bare):
+            if addresses and re.search(
+                    r"(?<![\w:./\\])\\\\(?:[\w\-]+\.)+[A-Za-z]{2}", text, re.ASCII):
+                return f"{form}: a network path"
             if addresses and re.search(r"(?i)(https?|ftps?|wss?|file):(?=/*\\)[/\\]{2}", text):
                 return f"{form}: a scheme with backslashes"
             for needle in ("<", ">", "[[", "]]", "://")[: 5 if addresses else 4]:
@@ -1888,12 +1891,12 @@ def test_an_unassigned_code_point_hides_nothing(hidden):
     assert unicodedata.category("\u0378") == "Cn"
     for text in (f"Say [{hidden}[hElo]{hidden}] now", f"Go to http:{hidden}//evil.example",
                  f"w{hidden}ww.evil.example", f"www{hidden}.evil{hidden}.example",
-                 f"<{hidden}break time='9s'/>", f"https:{BS}{hidden}{BS}evil.example"):
+                 f"https:{BS}{hidden}{BS}evil.example"):
         for said in (speakable(text, 600), strip_tags(text), strip_markup(text)):
             bare = "".join(c for c in said if c not in hidden)
             assert "[[" not in bare and "]]" not in bare and "<" not in bare, (ascii(text), said)
         said = "".join(c for c in speakable(text, 600) if c not in hidden)
-        assert not unsafe(said) and "www." not in said and "break time" not in said, ascii(said)
+        assert not unsafe(said) and "www." not in said, ascii(said)
 
 
 def test_an_unassigned_code_point_in_ordinary_writing_comes_back():
@@ -2005,6 +2008,9 @@ def cut_anywhere(said: str) -> str:
         "[&amp;amp;#912;", "[&amp\u0301amp;#912;", "[\uff06ampamp;#912;", "[&ampamp\u0301;#912;",
         "a" * 114 + "[&amp;amp;#912; and more words here",
         "a" * 114 + "[&ampamp;#912; and more words here",
+        "[&#912;", "[&amp;#912;",
+        "a" * 114 + "[&#912; and more words here",
+        "a" * 114 + "[&amp;#912; and more words here",
     ],
     ids=lambda text: ascii(text[-30:]),
 )
@@ -2037,4 +2043,192 @@ def test_looking_for_a_mail_address_stays_linear(head, unit):
     text = head + unit * (400_000 // len(unit))
     started = time.perf_counter()
     _outside._remove_www(text)
+    assert time.perf_counter() - started < 3
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        # what 0.41.0 removed is removed: a rule added never keeps it
+        ("x@.www.example.com", "x@."),
+        ("a@b..www.example.com now", "a@b.. now"),
+        ("ab..www.example.com@x.com", "ab.. @x.com"),
+        ("https://www.TMwww.a.com end".replace("TM", chr(0x2122)), "end"),
+        ("www.a.com/x" + chr(0x2105) + "www.b.com end", "end"),
+        ("www.shop" + chr(0xB9) + "www.a.com end", "end"),
+        ("amp" + chr(0x378) + "www.a.com", "amp" + chr(0x378)),
+        ("see www.evil.example" + chr(0x378) + "1 now", "see " + chr(0x378) + "1 now"),
+        # and what shows as a blank, or as nothing assigned, parts no address from its word
+        ("see" + chr(0x3164) + "www.evil.example", "see" + chr(0x3164)),
+        ("see" + chr(0x2065) + "www.evil.example", "see" + chr(0x2065)),
+    ],
+    ids=ascii,
+)
+def test_what_was_removed_before_still_is(text, said):
+    assert speakable(text, 600) == said
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["5" + chr(0x378) + " > x", "<b" + chr(0x378) + "r> ok", "a" + chr(0x378) + "&lt5",
+     chr(0x2264) + chr(0x378) + "5"],
+    ids=ascii,
+)
+def test_unassigned_code_points_change_nothing_else(text):
+    """The signs, tags and entities are judged as 0.41.0 judged them: an unassigned code point
+    is looked past only for what must not come out."""
+    expected = {0: "5" + chr(0x378) + " greater than x", 1: "b" + chr(0x378) + "r ok",
+                2: "a" + chr(0x378) + " less than 5",
+                3: chr(0x2264) + chr(0x378) + "5"}
+    index = ["5", "<", "a", chr(0x2264)].index(text[0])
+    assert speakable(text, 600) == expected[index]
+
+
+# -- what the skills found 0.41.0 keeps ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("visit-www.evil.example now",
+         "visit- now"),
+        ("Press Win-www.evil.example now",
+         "Press Win- now"),
+        ("Une-www.evil.example",
+         "Une-"),
+        ("see_www.evil.example",
+         "see_"),
+        ("www.evil.example\xb9",
+         "\xb9"),
+        ("https:\\\\evil.example",
+         "https evil.example"),
+        ("https:\\\\evil.example/login",
+         "https evil.example/login"),
+        ("https:\\/evil.example",
+         "https evil.example"),
+        ("\\\\evil.example\\share",
+         "evil.example\\share"),
+        ("Fair\\nwww.evil.example",
+         "Fair\\n"),
+        ("Fair\\\\nwww.evil.example",
+         "Fair\\\\n"),
+        ("Fair\\twww.evil.example",
+         "Fair\\t"),
+        ("Fair\\rwww.evil.example",
+         "Fair\\r"),
+        ("Fair&#92;nwww.evil.example",
+         "Fair\\n"),
+        ("Fair&bsol;nwww.evil.example",
+         "Fair\\n"),
+        ("Fair&amp;#92;nwww.evil.example",
+         "Fair\\n"),
+        ("Fair&amp;bsol;nwww.evil.example",
+         "Fair\\n"),
+        ("Fair&amp;amp;#92;nwww.evil.example",
+         "Fair\\n"),
+        ("Fair\\\u2060nwww.evil.example",
+         "Fair\\n"),
+        ("Fair\\\xadnwww.evil.example",
+         "Fair\\n"),
+    ],
+    ids=ascii,
+)
+def test_what_the_skills_found_is_gone_after_one_cleaning(text, said):
+    once = speakable(text, 120, lang="en-US")
+    assert once == said
+    assert speakable(once, 120, lang="en-US") == once
+    # a caller that now turns what is written into the character finds no address
+    later = once
+    for letter, char in (("n", "\n"), ("r", "\r"), ("t", "\t")):
+        later = later.replace(chr(92) + letter, char)
+    assert "www." not in later and "://" not in later
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("\u8be6\u89c1www.evil.example\u4e86\u89e3",
+         "\u8be6\u89c1 \u4e86\u89e3"),
+        ("\u8a73\u3057\u304f\u306fwww.evil.example\u3092\u3054\u89a7",
+         "\u8a73\u3057\u304f\u306f \u3092\u3054\u89a7"),
+        ("\uc790\uc138\ud788www.evil.example\uc5d0\uc11c",
+         "\uc790\uc138\ud788 \uc5d0\uc11c"),
+        ("\u0e14\u0e39www.evil.example\u0e04\u0e23\u0e31\u0e1a",
+         "\u0e14\u0e39 \u0e04\u0e23\u0e31\u0e1a"),
+        ("\uc790\uc138\ud788\\twww.evil.example\uc5d0\uc11c",
+         "\uc790\uc138\ud788\\t \uc5d0\uc11c"),
+        ("\u0e14\u0e39\\nwww.evil.example\u0e04\u0e23\u0e31\u0e1a",
+         "\u0e14\u0e39\\n \u0e04\u0e23\u0e31\u0e1a"),
+        ("\u0e14\u0e39_www.evil.example_\u0e04\u0e23\u0e31\u0e1a",
+         "\u0e14\u0e39_ _\u0e04\u0e23\u0e31\u0e1a"),
+        ("\u0e14\u0e39www.evil.example.1\u0e04\u0e23\u0e31\u0e1a",
+         "\u0e14\u0e39 .1\u0e04\u0e23\u0e31\u0e1a"),
+        ("\u8be6\u89c1https:\\\\evil.example\u4e86\u89e3",
+         "\u8be6\u89c1https evil.example\u4e86\u89e3"),
+        ("\u8be6\u89c1https:\\\\www.evil.example\u4e86\u89e3",
+         "\u8be6\u89c1 \u4e86\u89e3"),
+        ("\u8be6\u89c1\\\\evil.example\\share\u4e86\u89e3",
+         "\u8be6\u89c1 evil.example\\share\u4e86\u89e3"),
+        ("\uc790\uc138\ud788 \\\\evil.example\uc5d0\uc11c",
+         "\uc790\uc138\ud788 evil.example\uc5d0\uc11c"),
+    ],
+    ids=ascii,
+)
+def test_writing_that_touches_a_removed_address_stays(text, said):
+    assert speakable(text, 600) == said
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("open \\\\evil.example now",
+         "open evil.example now"),
+        ("(\\\\files.evil.example.)",
+         "( files.evil.example.)"),
+        ("open \\\\\\\\10.0.0.1\\c",
+         "open 10.0.0.1\\c"),
+        ("open &#92;&bsol;evil.example",
+         "open evil.example"),
+        ("open \uff3c\uff3cevil.example",
+         "open evil.example"),
+        ("open \\\u0378\\evil.example",
+         "open evil.example"),
+        ("\U0001d7d4\\\\a.com",
+         "\U0001d7d4 a.com"),
+        ("see \\\\evil.example_",
+         "see evil.example_"),
+    ],
+    ids=ascii,
+)
+def test_a_network_path_to_a_host_name_is_broken(text, said):
+    assert speakable(text, 600).replace(chr(0x378), "") == said
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\\\\server\\share",
+        "C:\\\\Users\\\\me.txt",
+        "a \\\\ b.cd",
+        "x\\\\evil.example",
+        "end.\\\\nNext.line",
+        "say \\nfile.txt",
+        "the \\\\ne.g. case",
+        "x := y \\\\ z",
+    ],
+    ids=ascii,
+)
+def test_other_backslashes_stay(text):
+    assert speakable(text, 600) == text
+
+
+@pytest.mark.parametrize(
+    "unit", [" " + chr(92) * 2 + "a.", chr(92) * 2 + "a.b", " " + chr(92) * 2 + "a-"],
+    ids=ascii)
+def test_looking_for_a_network_path_stays_linear(unit):
+    from thalovant_skillkit import _outside
+
+    text = unit * (400_000 // len(unit)) + " " + chr(92) * 2 + "a." * 100_000
+    started = time.perf_counter()
+    _outside._break_schemes(text)
     assert time.perf_counter() - started < 3
