@@ -1124,8 +1124,8 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
 
 1. At most 2400 characters are read. HTML entities are read until none is left. A name without its `;` before an ASCII
    letter, digit or `=` is left as written, as in an attribute (`&copycat`, `?a=1&sect=2`); where that name is `&lt` or
-   `&gt` it is still read when it spells a tag (`&ltbreak`), and is otherwise broken after its `&`, so no words appear
-   from `R&ltd.` or `?x&gtm=1`.
+   `&gt` it is still read before a digit ("&lt5") and when it spells a tag (`&ltbreak`), and is otherwise broken after
+   its `&`, so no words appear from `R&ltd.` or `?x&gtm=1`.
 2. Control, bidirectional and other format characters, surrogates, private-use characters and U+FFFE/U+FFFF become
    spaces. Soft hyphens and word joiners are deleted. A zero-width joiner or non-joiner stays after a character outside
    ASCII or before one; a zero-width space stays beside Thai, Lao, Myanmar or Khmer; tag characters stay in a flag.
@@ -1133,24 +1133,25 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
    `<name/>`; `<name attributes>` with a quoted value, an attribute of the tag's own, or (known tags) only values and
    boolean words, also left unclosed when that clear; links and addresses in brackets. After "< " only a known tag with
    an attribute of its own, `< br />` or `< /speak >`. Wide and look-alike brackets count.
-4. A `<`, `>`, `<=`, `>=` that compares something is said in words ("Comparison words"). That is a sign with a value
-   after it: a number, a word, a currency or math symbol, also behind quotes, brackets, markdown marks or its own sign
-   ("< **60**", "< -5", "> „60“", "> |x|"); also `< =` written apart, `=<` (at most), `<<` and `>>` (said once), `≮`
-   and `≯` (at least, at most) before a number or between two words, a range written "25-<30" and a sign after a long
-   dash ("5 mg—>10 mg"). `!>` after a space is "not greater than" (at most); in French, which spaces its "!", only with
-   a space after the sign too. A **menu path** is said as a pause ("Settings, Display"): a `>` whose step before is
-   where a menu starts (`settings`, `preferences`, `menu`, `file`, `configuration` and their like in the fleet's
-   languages, with a capital where the script has capitals), and each further step of the same path. Other chains
-   ("LDL > HDL", "Gold > Silver > Bronze") are comparisons. In French, Italian, Portuguese and Occitan a preposition
-   that ends the words joins the article after it ("supérieur au seuil", "maggiore del limite", "igual à média").
-   Not said: arrows and runs (`->`, `=>`, `<>`, `>>>`), faces (`>_<`, "love you <3"; a lone "<3" is "less than 3"), a
-   `>` that closes a `‹` (how a service shows a tag it neutralised: "‹br>"), a line quoted with `>` (before a
-   capitalised word), a tag that was cut off (a space, then `<` against a known tag name, as in "a word <b"), brackets
-   around a label, a title or a phrase, and brackets with no value after them. A **label** is a tight pair that holds
-   no digit, no sentence punctuation and no word that joins two comparisons (`and`, `or`, `but`, 且, 而, 和, 或, 时, で,
-   かつ, 이면, 이고, 거나, และ, หรือ ...), and is Chinese, Japanese, Korean or Thai at both ends and short
-   (`按<确定>键`, `<저장>버튼`), or stands apart from the words around it (`<Le Monde>`, `Press <any key>`,
-   `＜お知らせ＞`). Every other bracket becomes a space.
+4. A comparison sign is said in words ("Comparison words") **only where a number stands right next to it**. The signs:
+   `<`, `>`, `<=`, `>=` (also wide, as entities, `</=`, `>/=`, `< =`, `=<` for at most, `<<` and `>>` said once),
+   "≤", "≥", "≮" (at least), "≯" (at most), and `!>`, `!<` after a space (at most, at least; in French, which spaces its
+   "!", only with a space after the sign too).
+   - **A number after the sign.** Between them: spaces and, at most four, a sign of the number's own (`+`, `±`, "−"; a
+     hyphen or en dash only when written against what follows), "about" (`~ ≈ ∼ 〜 ⁓ ≃ ≅ ≒`), a currency (`$`, `US$`,
+     `USD`, `Rs.`), `pH`, a quote, a bracket or a markdown mark ("never > **60** °C", "x < -5", "≥ $5").
+   - **A number before the sign**, alone or with its unit ("5 mg <", "100% >", "5 million euros >", "(5) >",
+     "超过5分钟>"), and something after the sign for it to compare with. A name that holds digits is no number ("H2O",
+     "v1.2", "COVID-19"), nor is one a full stop follows, nor one at the end of a longer remark in brackets
+     ("(see page 5) >"). A unit written apart is one of the symbols or unit words the kit lists.
+   - **Everywhere else** an angle bracket is dropped (a space, as 0.40.1 did), and "≤", "≥" and "≰" are left as written.
+     Nothing is guessed from words, labels or layout: "p < alpha", "LDL > HDL", "Settings > Display" and "按<确定>键"
+     lose the sign.
+   - Not said beside a number either: arrows and runs (`->`, `<-`, `=>`, `<>`, `>>>`), faces (`>_<`, `>:(`, "love you
+     <3"; a lone "<3" is "less than 3"), a `>` that closes a tag-shaped span a service neutralised (`‹br>`,
+     `‹audio src='x'>`; a `‹` in running text silences nothing), and a tag that was cut off ("a word <b").
+   - In French, Italian, Portuguese and Occitan a preposition that ends the words joins the article after it
+     ("5 supérieur au seuil", "5 maggiore del limite").
 5. A `www.` address (host and domain) goes whole with its scheme, also with a name or a top-level domain in its own
    script (`www.пример.рф`; the known ones are listed in `_outside.py`); writing that runs on after it stays. Every
    other `://` becomes a space (one hidden behind marks takes every colon and slash of the text with it).
@@ -1160,13 +1161,10 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
    comes right after is left out with whatever is written against it ("1 | 000", "10 | 万", "1万 | 5000", "10^ | 6",
    "5- | 10mg"), unless its sentence ends there. A figure that is whole is sometimes left out too.
 
-These are rules about writing, not a parser of meaning, and some writing reads both ways. Where it does:
-
-- A label in angle brackets and two comparisons look alike in Chinese, Japanese, Korean and Thai. A short pair with no
-  digit and no joining word is taken as a label, so "血圧<下限の脈拍>もう一方" loses both signs.
-- A quoted line and "more than" look alike: before a capitalised word a line's first `>` is the quote.
-- A menu path that does not start at one of the listed roots is said as comparisons.
-- A comparison whose first step is one of those roots, with a word after the sign ("Settings > defaults"), is a pause.
+What this costs, by design: a comparison between two words loses its sign ("revenue > target" is "revenue target"),
+and so does one whose number stands behind a word ("value > about 60"). The other way round, whatever stands beside a
+number is said: "press <1> key" is "press less than 1 greater than key", and a line quoted with `>` that begins with a
+number starts "greater than".
 
 Nothing else is rewritten: the text is **not** NFKC-folded. The rules look at a folded view of it and change only what
 they find.
@@ -1241,12 +1239,20 @@ weakest evidence here) and `ru` (gramota.ru 252837, 246327 and 316456, which are
 
 The words are one fixed form each: nothing agrees them with a noun.
 
-In `bn`, `eu`, `hi` and `ko` the words follow the whole value they compare with: up to three words that lead to its
-number ("영하 5도 초과", "लगभग 5 डिग्री से अधिक"), the number, its currency and units, the number and unit words listed in
-`_comparisons.UNIT_WORDS` ("10 만원 초과"), which want checking too, and they stand before a Korean particle written
-against it ("200 초과이면"). A value with no number takes the next word only; and where the number is before the sign
-instead ("5분 < 대기") the words are said of it, turned round ("5분 초과 대기"). A value the rules do not know to be
-longer ends at its first word, and the words follow that.
+Japanese, Turkish and the other rows read a sign as a symbol, where it stands. In `bn`, `eu`, `hi` and `ko` the words
+**follow the value**, and are written only when the number stands after the sign ("शुगर 200 से अधिक", "200 초과이면").
+The value is the figure ("1,000", "5-10", "5 × 10^9/L"), what is written against it, the marks around it, its currency
+and units (`_comparisons.UNIT_WORDS`, which want checking), a second part that belongs to it ("1시간 30분",
+`_comparisons.COMPOUND_UNITS`), and the words stand before a Korean particle written against it. They never pass
+another word, a spaced dash, a full stop or another quantity. The sign is dropped (and "≤", "≥" left) where:
+
+- the number is only before the sign ("5분 < 대기"): words said of that number, turned round, would read to a listener
+  as the opposite of what was written;
+- a number is written against the value ("5kg당2알");
+- three digits stand a space after the figure ("200 100mg"): one number or two.
+
+A "≤" or "≥" left as written for one of these reasons can be said by a later cleaning that names a language of the other
+word order, since there its number before the sign counts.
 
 ### Handing a sentence back: `pass_on`
 
@@ -1296,7 +1302,7 @@ try:
 except ImportError:  # a kit before 0.37 has no cleaner
     speakable = None
 
-#: The 0.41 cleaner is loaded: it says comparisons in words and needs no wrapper.
+#: The 0.41 cleaner is loaded: it says a comparison beside a number in words and needs no wrapper.
 KIT_CLEANS = speakable is not None and "lang" in inspect.signature(speakable).parameters
 
 
@@ -1348,8 +1354,9 @@ whose floor is below 0.37 keeps its own stand-in for `speakable is None`.
 
 The home router speaks a relayed answer through `thalovant_connector_spec.speech.clean_speech` and keeps no copy of its
 own. Spec 0.7.0 (thalovant-connector-spec#17, open at this writing) brings it a copy of this kit's core; the copy was
-taken before the changes of the review of 0.41.0, so labels, menu paths, `=>`, neutralised tags, the postposed words and
-the contractions may still differ until it is updated. With spec 0.6.0 the two differ more; the 0.6.0 cleaner:
+taken before the reviews of 0.41.0 narrowed the comparison rule, so until it is updated it still says comparisons
+between words, treats labels differently and says none of "≤" and "≥".
+With spec 0.6.0 the two differ more; the 0.6.0 cleaner:
 
 - drops comparison signs ("temp > limit" is "temp limit", "x < -5" is "x -5");
 - lets `[[ ... ]]` through (also from `&#91;&#91;`), and U+FFFE/U+FFFF inside `[[` or `://`;

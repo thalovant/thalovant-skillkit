@@ -68,84 +68,162 @@ def unsafe(said: str, *, addresses: bool = True) -> str:
 @pytest.mark.parametrize(
     "text, said",
     [
+        # the number after the sign, also behind its sign, a currency, "about" or a mark
         ("never > 60 °C", "never greater than 60 °C"),
         ("never >60°C", "never greater than 60°C"),
         ("< 5 minutes", "less than 5 minutes"),
         ("keep it <= 4 and >= 2", "keep it less than or equal to 4 and greater than or equal to 2"),
-        ("5 < 6 and 7 > 3", "5 less than 6 and 7 greater than 3"),
-        ("a<b with c>d", "a less than b with c greater than d"),
-        ("if a<b and c>d", "if a less than b and c greater than d"),
-        ("x < y > z", "x less than y greater than z"),
-        ("1<2>3", "1 less than 2 greater than 3"),
         ("x < -5", "x less than -5"),
+        ("x < -$5", "x less than -$5"),
+        ("x < \u2212 5", "x less than \u2212 5"),
+        ("-5 > x", "-5 greater than x"),
         ("x<-5", "x less than -5"),
-        ("a=b < c=d", "a=b less than c=d"),
-        ("(<5%)", "(less than 5%)"),
-        ("~<5 ms", "~ less than 5 ms"),
-        ("Temp: >60", "Temp: greater than 60"),
-        ("&gt;= 3 days", "greater than or equal to 3 days"),
-        ("costs < $5", "costs less than $5"),
-        (
-            "p < alpha level = 0.05 means the result is significant",
-            "p less than alpha level = 0.05 means the result is significant",
-        ),
-        (
-            "p<alpha level = 0.05 and p>0.1",
-            "p less than alpha level = 0.05 and p greater than 0.1",
-        ),
-        ("x < s squared = 4 here", "x less than s squared = 4 here"),
-        ("x < a = 3", "x less than a = 3"),
-        ("x<y and y>z", "x less than y and y greater than z"),
-        ("a <3 b", "a less than 3 b"),
-        ("taxi  <3", "taxi less than 3"),
-        ("Tumor stage I <3 cm", "Tumor stage I less than 3 cm"),
-        ("keep the dose <3.", "keep the dose less than 3."),
-        ("LDL > HDL", "LDL greater than HDL"),
-        ("Treatment > Placebo", "Treatment greater than Placebo"),
-        ("revenue > target\nprofit > goal",
-         "revenue greater than target profit greater than goal"),
-        ("smokers > former smokers > never smokers",
-         "smokers greater than former smokers greater than never smokers"),
-        ("ALT > normal AST > normal", "ALT greater than normal AST greater than normal"),
-        ("Home > Settings", "Home greater than Settings"),
+        ("x < \u22125", "x less than \u22125"),
         ("temperature < \u201320 °C", "temperature less than \u201320 °C"),
-        ("temperature < \u201120 °C", "temperature less than \u201120 °C"),
+        ("x > +5", "x greater than +5"),
+        ("x < \u00b15", "x less than \u00b15"),
+        ("< \u223c60", "less than \u223c60"),
+        ("< \u301c60", "less than \u301c60"),
+        ("~<5 ms", "~ less than 5 ms"),
+        ("\u2265 $5", "greater than or equal to $5"),
+        ("costs < $5", "costs less than $5"),
+        ("< \u00a3 5", "less than \u00a3 5"),
+        ("> US$5", "greater than US$5"),
+        ("> USD 100 is expensive", "greater than USD 100 is expensive"),
+        ("> Rs. 500", "greater than Rs. 500"),
+        ("> pH 7", "greater than pH 7"),
+        ("> .5", "greater than .5"),
+        ("(<5%)", "(less than 5%)"),
+        ("> (60)", "greater than (60)"),
         ("keep it < **60** °C", "keep it less than **60** °C"),
-        ("**LDL** < **HDL**", "**LDL** less than **HDL**"),
+        ("> \u201e60\u201c", "greater than \u201e60\u201c"),
+        ("> \u301060\u3011", "greater than \u301060\u3011"),
+        ("> \u201c60\u201d", "greater than \u201c60\u201d"),
+        ("|>60|", "| greater than 60|"),
+        ("> 3 people", "greater than 3 people"),
+        ("> \u221e", "greater than \u221e"),
+        ("Temp: >60", "Temp: greater than 60"),
+        # the number before the sign, also with its unit
+        ("5 > x", "5 greater than x"),
+        ("5 mg < dose", "5 mg less than dose"),
+        ("100% > x", "100% greater than x"),
+        ("60 \u00b0C > limit", "60 \u00b0C greater than limit"),
+        ("5 million euros > budget", "5 million euros greater than budget"),
+        ("US$5 > x", "US$5 greater than x"),
+        ("5 USD < price", "5 USD less than price"),
+        ("(5) > x", "(5) greater than x"),
+        ("**5** > x", "**5** greater than x"),
+        ("\u201c60\u201d > x", "\u201c60\u201d greater than x"),
+        ("1,000 > x", "1,000 greater than x"),
+        ("time 10:30 > x", "time 10:30 greater than x"),
+        ("ratio:5 > x", "ratio:5 greater than x"),
+        ("x=5 > y", "x=5 greater than y"),
+        ("5-10 > x", "5-10 greater than x"),
+        ("3D > x", "3D greater than x"),
+        # both
+        ("5 < 6 and 7 > 3", "5 less than 6 and 7 greater than 3"),
+        ("1<2>3", "1 less than 2 greater than 3"),
+        ("5 < x < 10", "5 less than x less than 10"),
+        ("iOS 17 > iOS 16", "iOS 17 greater than iOS 16"),
+        # forms of the signs
+        ("&gt;= 3 days", "greater than or equal to 3 days"),
+        ("x &lt;= 5", "x less than or equal to 5"),
+        ("&lt5 x &gt100", "less than 5 x greater than 100"),
+        ("5 &lt 6", "5 less than 6"),
+        ("\uff1c5 \ufe65 6", "less than 5 greater than 6"),
+        ("x \u2264 5 \u2265 2", "x less than or equal to 5 greater than or equal to 2"),
+        ("&le;5 &ge; 7", "less than or equal to 5 greater than or equal to 7"),
+        ("5 \u2264 x", "5 less than or equal to x"),
         ("p << 0.05", "p less than 0.05"),
         ("risk >> 10%", "risk greater than 10%"),
         ("dose >/= 5 mg", "dose greater than or equal to 5 mg"),
         ("age </= 65", "age less than or equal to 65"),
+        ("x < = 5", "x less than or equal to 5"),
         ("value =< 65", "value less than or equal to 65"),
         ("value !> 65", "value less than or equal to 65"),
         ("score \u226f 5", "score less than or equal to 5"),
         ("score \u226e 5", "score greater than or equal to 5"),
+        ("5 \u226e x", "5 greater than or equal to x"),
         ("x <\u0338 5", "x greater than or equal to 5"),
-        ("|>60|", "| greater than 60|"),
-        ("Result (< detection limit)", "Result (less than detection limit)"),
-        ("Lead level: < detection limit", "Lead level: less than detection limit"),
-        ("Wait: < one hour", "Wait: less than one hour"),
-        ("> double the dose is toxic", "greater than double the dose is toxic"),
-        ("ALT >ULN", "ALT greater than ULN"),
-        ("Temp. > max", "Temp. greater than max"),
-        ("Na+ < normal", "Na+ less than normal"),
-        ("x > \u221a2", "x greater than \u221a2"),
-        ("[K+] > [Na+]", "[K+] greater than [Na+]"),
-        ("value > \u00d7 3 ULN", "value greater than \u00d7 3 ULN"),
-        ("keep x < b limit=\"10\" always", "keep x less than b limit=\"10\" always"),
-        ("x<a id=1 and y>2 is required",
-         "x less than a id=1 and y greater than 2 is required"),
-        ("if n<q p=0.05 holds", "if n less than q p=0.05 holds"),
-        ("when t<s s=2 and more words follow", "when t less than s s=2 and more words follow"),
-        ("keep x<a and y >ULN", "keep x less than a and y greater than ULN"),
-        ("ALT <LLN", "ALT less than LLN"),
-        ("x<“y” and z>w", "x less than “y” and z greater than w"),
+        ("&nlt; 3", "greater than or equal to 3"),
+        ("a <3 b", "a less than 3 b"),
+        ("keep the dose <3.", "keep the dose less than 3."),
+        ("Tumor stage I <3 cm", "Tumor stage I less than 3 cm"),
     ],
 )
 def test_a_comparison_is_said_in_words(text, said):
     assert speakable(text, 600, lang="en-US") == said
     assert strip_tags(text, lang="en-US") == said
-    assert " ".join(strip_markup(text.replace("&gt;", ">"), lang="en-US").split()) == said
+    assert speakable(said, 600, lang="en-US") == said
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        # no number next to the sign: dropped, as 0.40.1 dropped it
+        ("p < alpha level = 0.05 means the result is significant",
+         "p alpha level = 0.05 means the result is significant"),
+        ("x < y > z", "x y z"),
+        ("a<b with c>d", "a b with c d"),
+        ("if a<b and c>d", "if a b and c d"),
+        ("a=b < c=d", "a=b c=d"),
+        ("x < a = 3", "x a = 3"),
+        ("LDL > HDL", "LDL HDL"),
+        ("Treatment > Placebo", "Treatment Placebo"),
+        ("Gold > Silver > Bronze", "Gold Silver Bronze"),
+        ("Settings > Display", "Settings Display"),
+        ("ALT >ULN", "ALT ULN"),
+        ("x > \u221a2", "x \u221a2"),
+        ("x <= y >= z", "x = y = z"),
+        ("x \u226e y", "x y"),
+        ("Wait: < one hour", "Wait: one hour"),
+        # a number that is not next to the sign
+        ("BP <Target and HR high", "BP Target and HR high"),
+        ("value > about 60", "value about 60"),
+        ("value > \u00d7 3 ULN", "value \u00d7 3 ULN"),
+        ("5 pills > x", "5 pills x"),
+        ("5. > x", "5. x"),
+        ("(see page 5) > next", "(see page 5) next"),
+        ("\u201cpage 5\u201d > next", "\u201cpage 5\u201d next"),
+        # not a number: part of a name
+        ("H2O > x", "H2O x"),
+        ("v1.2 > v1.1", "v1.2 v1.1"),
+        ("COVID-19 > flu", "COVID-19 flu"),
+        ("[K+] > [Na+]", "[K+] [Na+]"),
+        ("x < v2", "x v2"),
+        ("x > LDL 100", "x LDL 100"),
+        # arrows, runs and faces, also beside a number
+        # a dash with a space after it is punctuation, not the number's sign
+        ("x < - 5", "x - 5"),
+        ("x > \u2014 5 pills", "x \u2014 5 pills"),
+        ("x > \u20145 pills", "x \u20145 pills"),
+        ("x > \u2013 5", "x \u2013 5"),
+        ("x -> 5", "x - 5"),
+        ("x <- 5", "x - 5"),
+        ("x => 5", "x = 5"),
+        ("5 -> y", "5 - y"),
+        ("x <<< 5", "x 5"),
+        ("x < > 5", "x 5"),
+        ("5 >:( x", "5 :( x"),
+        (">_< 5", "_ 5"),
+        ("love you <3", "love you 3"),
+        ("a word <b", "a word b"),
+    ],
+)
+def test_a_sign_with_no_number_next_to_it_is_dropped(text, said):
+    assert speakable(text, 600, lang="en") == said
+    assert speakable(said, 600, lang="en") == said
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["x \u2264 y", "x \u2265 y", "5 pills \u2264 x", "x \u2270 5", "x \u2271 5", "x \u2264\u0338 5",
+     "a \u2264 b \u2265 c", "\u2264 about 5"],
+)
+def test_the_one_character_signs_stay_as_written_without_a_number(text):
+    assert speakable(speakable(text, 600), 600) == text
+    assert speakable(text, 600, lang="en") == text
+    assert strip_markup(text, lang="en") == text
 
 
 @pytest.mark.parametrize(
@@ -233,8 +311,10 @@ def test_the_rows_corrected_against_written_sources(lang, said):
 
 
 def test_a_script_without_spaces_gets_none_added():
-    assert speakable("温度<60度", 600, lang="zh-CN") == "温度小于60度"
-    assert speakable("温度 < 60", 600, lang="ja-JP") == "温度 小なり 60"
+    chinese = speakable("\u6e29\u5ea6<60\u5ea6", 600, lang="zh-CN")
+    assert chinese == "\u6e29\u5ea6\u5c0f\u4e8e60\u5ea6"
+    japanese = speakable("\u6e29\u5ea6 < 60", 600, lang="ja-JP")
+    assert japanese == "\u6e29\u5ea6 \u5c0f\u306a\u308a 60"
 
 
 @pytest.mark.parametrize("lang", [None, "", "kab-DZ", "tlh", "x", 7, "../..", "\udcff"])
@@ -243,47 +323,126 @@ def test_an_unknown_or_missing_language_gets_english_words(lang):
 
 
 @pytest.mark.parametrize(
-    "text",
+    "lang, text, said",
     [
-        "湿度<阈值而温度>60度",
-        "血糖<目标值时无需用药，血糖>上限时就医",
-        "温度<上限且>下限",
-        "血圧<基準値かつ脈拍>100の場合",
-        "혈압<기준치 이상이면 맥박>100",
-        "当体温>正常值且心率>上限时请就医",
-        "血压＜目标值且心率＞上限",
-        "ความดัน<ค่าปกติและชีพจร>ค่าสูงสุด",
-        "الحرارة <الحد والضغط> الحد",
-        "（<检出限）",
+        # the review's blocker: the sign before 100 is kept, the other is dropped
+        ("zh", "\u8840\u538b<\u6b63\u5e38\u503c\u4f46\u5fc3\u7387>100\u6b21",
+         "\u8840\u538b \u6b63\u5e38\u503c\u4f46\u5fc3\u7387\u5927\u4e8e100\u6b21"),
+        ("zh", "\u6e7f\u5ea6<\u9608\u503c\u800c\u6e29\u5ea6>60\u5ea6",
+         "\u6e7f\u5ea6 \u9608\u503c\u800c\u6e29\u5ea6\u5927\u4e8e60\u5ea6"),
+        (
+            "zh",
+            "\u8d85\u8fc75\u5206\u949f>\u9608\u503c",
+            "\u8d85\u8fc75\u5206\u949f\u5927\u4e8e\u9608\u503c",
+        ),
+        ("zh", "\u4ef7\u683c5\u5143>\u9884\u7b97", "\u4ef7\u683c5\u5143\u5927\u4e8e\u9884\u7b97"),
+        # words written on after the number: it is not next to the sign
+        ("zh", "\u67095\u4e2a\u82f9\u679c\u548c\u5f88\u591a\u68a8>\u9999\u8549",
+         "\u67095\u4e2a\u82f9\u679c\u548c\u5f88\u591a\u68a8 \u9999\u8549"),
+        ("zh", "\u6309<\u786e\u5b9a>\u952e", "\u6309 \u786e\u5b9a \u952e"),
+        ("zh", "\u6309<\u786e\u5b9a>3\u6b21", "\u6309 \u786e\u5b9a\u5927\u4e8e3\u6b21"),
+        (
+            "th",
+            "\u0e04\u0e27\u0e32\u0e21\u0e14\u0e31\u0e19<\u0e04\u0e48\u0e32\u0e1b\u0e01\u0e15\u0e34",
+            "\u0e04\u0e27\u0e32\u0e21\u0e14\u0e31\u0e19 \u0e04\u0e48\u0e32\u0e1b\u0e01\u0e15\u0e34",
+        ),
     ],
 )
-def test_no_comparison_is_lost_in_a_script_without_capitals_or_spaces(text):
-    said = speakable(text, 600, lang="en")
-    assert said.count(" than") == sum(text.count(sign) for sign in "<>＜＞"), said
+def test_only_the_sign_beside_a_number_is_said_in_writing_without_spaces(lang, text, said):
+    assert speakable(text, 600, lang=lang) == said
+    assert speakable(said, 600, lang=lang) == said
+
+
+@pytest.mark.parametrize(
+    "lang, text",
+    [
+        # the review's blockers: "if sugar is above normal, take 2 pills" is never "above 2 pills"
+        (
+            "hi",
+            "\u0936\u0941\u0917\u0930 > \u0938\u093e\u092e\u093e\u0928\u094d\u092f \u0939\u094b"
+            " \u0924\u094b 2 \u0917\u094b\u0932\u0940 \u0932\u0947\u0902",
+        ),
+        ("ko", "\ud608\ub2f9 > \uc815\uc0c1\uc774\uba74 2\uc54c \ubcf5\uc6a9"),
+        ("eu", "Glukosa > normala bada, hartu 2 pilula"),
+        (
+            "bn",
+            "\u09b8\u09c1\u0997\u09be\u09b0 > \u09b8\u09cd\u09ac\u09be\u09ad\u09be\u09ac\u09bf"
+            "\u0995 \u09b9\u09b2\u09c7 \u09e8\u099f\u09bf \u09ac\u09dc\u09bf",
+        ),
+        ("en", "If sugar > normal take 2 pills"),
+        # a word before the number, and a number only before the sign: not placed
+        ("ko", "\uae30\uc628 < \uc601\ud558 5\ub3c4"),
+        ("ko", "5\ubd84 < \ub300\uae30"),
+        (
+            "hi",
+            "\u0924\u093e\u092a\u092e\u093e\u0928 > \u0932\u0917\u092d\u0917 5 \u0921\u093f"
+            "\u0917\u094d\u0930\u0940",
+        ),
+        ("hi", "100 > \u0938\u093e\u092e\u093e\u0928\u094d\u092f"),
+        ("bn", "> \u09aa\u09cd\u09b0\u09be\u09af\u09bc 5 \u09a1\u09bf\u0997\u09cd\u09b0\u09bf"),
+        ("eu", "tenperatura > gutxi gorabehera 5 gradu"),
+    ],
+)
+def test_words_never_move_onto_a_number_that_is_not_next_to_the_sign(lang, text):
+    from thalovant_skillkit import _comparisons
+
+    said = speakable(text, 600, lang=lang)
+    assert said == " ".join(text.replace("<", " ").replace(">", " ").split())
+    assert not any(words in said for words in _comparisons.WORDS[lang])
 
 
 @pytest.mark.parametrize(
     "lang, text, said",
     [
         # whole words and quantities stay whole; the words follow them
-        ("ko", ">=6개월", "6개월 이상"),
-        ("ko", "<12개월 아기", "12개월 미만 아기"),
-        ("ko", "> 10만 원", "10만 원 초과"),
-        ("ko", "> 60도를 넘지", "60도 초과를 넘지"),
-        ("ko", "> 100 mg/dL", "100 mg/dL 초과"),
-        ("ko", "> 120/80", "120/80 초과"),
-        ("ko", "> 1e5", "1e5 초과"),
-        ("hi", "> 5 सिलेंडर", "5 से अधिक सिलेंडर"),
-        ("hi", "> 5 लाख", "5 लाख से अधिक"),
-        ("hi", "> 5 साल।", "5 साल से अधिक।"),
-        ("hi", "> 100 mg/dL", "100 mg/dL से अधिक"),
-        ("bn", "> 100 mg/dL", "100 mg/dL এর বেশি"),
+        ("ko", ">=6\uac1c\uc6d4", "6\uac1c\uc6d4 \uc774\uc0c1"),
+        ("ko", "<12\uac1c\uc6d4 \uc544\uae30", "12\uac1c\uc6d4 \ubbf8\ub9cc \uc544\uae30"),
+        ("ko", "> 10\ub9cc \uc6d0", "10\ub9cc \uc6d0 \ucd08\uacfc"),
+        ("ko", "> 60\ub3c4\ub97c \ub118\uc9c0", "60\ub3c4 \ucd08\uacfc\ub97c \ub118\uc9c0"),
+        ("ko", "> 100 mg/dL", "100 mg/dL \ucd08\uacfc"),
+        ("ko", "> 100 mg/dL\uc774\uba74", "100 mg/dL \ucd08\uacfc\uc774\uba74"),
+        ("ko", "> 120/80", "120/80 \ucd08\uacfc"),
+        ("ko", "> 1e5", "1e5 \ucd08\uacfc"),
+        ("ko", "\u2265 5", "5 \uc774\uc0c1"),
+        ("ko", "> **60** \u00b0C", "**60** \u00b0C \ucd08\uacfc"),
+        ("ko", "> (60) \uae30\uc900", "(60) \ucd08\uacfc \uae30\uc900"),
+        ("ko", "\uac12 > 5~10\ub3c4", "\uac12 5~10\ub3c4 \ucd08\uacfc"),
+        (
+            "hi",
+            "> 5 \u0938\u093f\u0932\u0947\u0902\u0921\u0930",
+            "5 \u0938\u0947 \u0905\u0927\u093f\u0915 \u0938\u093f\u0932\u0947\u0902\u0921\u0930",
+        ),
+        (
+            "hi",
+            "> 5 \u0932\u093e\u0916",
+            "5 \u0932\u093e\u0916 \u0938\u0947 \u0905\u0927\u093f\u0915",
+        ),
+        (
+            "hi",
+            "> 5 \u0938\u094c \u0930\u0941\u092a\u092f\u0947",
+            "5 \u0938\u094c \u0930\u0941\u092a\u092f\u0947 \u0938\u0947 \u0905\u0927\u093f"
+            "\u0915",
+        ),
+        (
+            "hi",
+            "> 5 \u0938\u093e\u0932\u0964",
+            "5 \u0938\u093e\u0932 \u0938\u0947 \u0905\u0927\u093f\u0915\u0964",
+        ),
+        ("hi", "> 100 mg/dL", "100 mg/dL \u0938\u0947 \u0905\u0927\u093f\u0915"),
+        (
+            "hi",
+            "\u0936\u0941\u0917\u0930 > 200 \u0939\u094b",
+            "\u0936\u0941\u0917\u0930 200 \u0938\u0947 \u0905\u0927\u093f\u0915 \u0939\u094b",
+        ),
+        ("bn", "> 100 mg/dL", "100 mg/dL \u098f\u09b0 \u09ac\u09c7\u09b6\u09bf"),
         ("eu", "> 60 graduko beroa", "60 baino handiagoa graduko beroa"),
         ("eu", "> 60 gradu.", "60 gradu baino handiagoa."),
+        ("eu", "> 5 mila euro", "5 mila euro baino handiagoa"),
     ],
 )
 def test_words_that_follow_never_split_what_they_follow(lang, text, said):
     assert speakable(text, 600, lang=lang) == said
+    assert speakable(said, 600, lang=lang) == said
 
 
 @pytest.mark.parametrize(
@@ -384,7 +543,6 @@ def test_the_old_kit_stand_in_for_markup_returns_no_markup():
         ("BMI 25\u2013<30", "BMI 25\u2013 less than 30"),
         ("aged 2-<6 years", "aged 2- less than 6 years"),
         ("eGFR 30\u2014<60", "eGFR 30\u2014 less than 60"),
-        ("risk >> baseline", "risk greater than baseline"),
         ("p-value: << 0.05", "p-value: less than 0.05"),
         ("(>> 100 ng/mL)", "(greater than 100 ng/mL)"),
         ("HbA1c=<7%", "HbA1c less than or equal to 7%"),
@@ -395,7 +553,7 @@ def test_the_old_kit_stand_in_for_markup_returns_no_markup():
          "Take less than 5 mg\u2014 greater than 10 mg is toxic"),
         ("<3", "less than 3"),
         ("<3.", "less than 3."),
-        ("BP <Target and HR> 60", "BP less than Target and HR greater than 60"),
+        ("BP <Target and HR> 60", "BP Target and HR greater than 60"),
         ("Score\n<3: low risk", "Score less than 3: low risk"),
         ("Apgar score\n<3.", "Apgar score less than 3."),
         ("<3, refer urgently", "less than 3, refer urgently"),
@@ -403,52 +561,12 @@ def test_the_old_kit_stand_in_for_markup_returns_no_markup():
         ("I <3 months old babies", "I less than 3 months old babies"),
         ("Risk is low for you <3.", "Risk is low for you less than 3."),
         ("<3%", "less than 3%"),
-        ("x < -y", "x less than -y"),
-        ("score < -threshold", "score less than -threshold"),
-        ("x > +y", "x greater than +y"),
-        ("levels > |baseline|", "levels greater than |baseline|"),
-        ("version < .NET 6", "version less than .NET 6"),
-        ("|x|>threshold", "|x| greater than threshold"),
-        ("> ULN is abnormal", "greater than ULN is abnormal"),
-        ("> USD 100 is expensive", "greater than USD 100 is expensive"),
-        ("x<y z=1>0", "x less than y z=1 greater than 0"),
+        ("x<y z=1>0", "x y z=1 greater than 0"),
+        ("x<a id=1 and y>2 is required", "x a id=1 and y greater than 2 is required"),
     ],
 )
 def test_more_shapes_a_comparison_takes_in_provider_text(text, said):
     assert speakable(text, 600, lang="en") == said
-
-
-@pytest.mark.parametrize(
-    "text, said",
-    [
-        ("\uc601\ud654 <\uae30\uc0dd\ucda9>\uc744 \ubd24\ub2e4",
-         "\uc601\ud654 \uae30\uc0dd\ucda9 \uc744 \ubd24\ub2e4"),
-        ("<\uc624\uc9d5\uc5b4 \uac8c\uc784>\uc740 \uc88b\ub2e4",
-         "\uc624\uc9d5\uc5b4 \uac8c\uc784 \uc740 \uc88b\ub2e4"),
-        ("\u770b<\u7ea2\u697c\u68a6>\u7684\u4eba",
-         "\u770b \u7ea2\u697c\u68a6 \u7684\u4eba"),
-        ("\u4eca\u65e5\u306e\uff1c\u7279\u96c6\uff1e\u3067\u3059",
-         "\u4eca\u65e5\u306e \u7279\u96c6 \u3067\u3059"),
-        ("\u63a8\u8350\uff1c\u7ea2\u697c\u68a6\uff1e",
-         "\u63a8\u8350 \u7ea2\u697c\u68a6"),
-    ],
-)
-def test_an_east_asian_title_in_brackets_is_a_title(text, said):
-    assert speakable(text, 600, lang="en") == said
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "\uff1c\u57fa\u6e96\u5024\u306a\u3089\u6b63\u5e38\u3001\u8840\u5727"
-        "\uff1e\u4e0a\u9650\u306a\u3089\u53d7\u8a3a",
-        "\u6761\u4ef6\uff1a\uff1c\u57fa\u6e96\u5024\u304b\u3064\u8108\u62cd"
-        "\uff1e\u4e0a\u9650",
-        "\uff1c\u76ee\u6807\u503c\u4e14\u8840\u538b\uff1e\u4e0a\u9650",
-    ],
-)
-def test_a_pair_of_signs_that_reads_as_two_comparisons_keeps_both(text):
-    assert speakable(text, 600, lang="en").count(" than") == 2
 
 
 @pytest.mark.parametrize(
@@ -466,9 +584,8 @@ def test_a_pair_of_signs_that_reads_as_two_comparisons_keeps_both(text):
         ("hi", "< \u20b9 500", "\u20b9 500 \u0938\u0947 \u0915\u092e"),
         ("hi", "< Rs. 500", "Rs. 500 \u0938\u0947 \u0915\u092e"),
         ("hi", "> USD 100", "USD 100 \u0938\u0947 \u0905\u0927\u093f\u0915"),
-        ("hi", "> 1 000 000", "1 000 000 \u0938\u0947 \u0905\u0927\u093f\u0915"),
         ("hi", "> $5 million", "$5 million \u0938\u0947 \u0905\u0927\u093f\u0915"),
-        ("ko", "> 5 - 10", "5 - 10 \ucd08\uacfc"),
+        ("ko", "> 5 - 10", "5 \ucd08\uacfc - 10"),
         ("ko", "> 5 \u00d7 10^9/L", "5 \u00d7 10^9/L \ucd08\uacfc"),
         ("ko", "> 5 \u2014 \uc704\ud5d8", "5 \ucd08\uacfc \u2014 \uc704\ud5d8"),
     ],
@@ -501,32 +618,17 @@ def test_no_cut_leaves_part_of_a_number(head, tail):
 @pytest.mark.parametrize(
     "text, said",
     [
-        ("Ready in <a minute", "Ready in less than a minute"),
-        ("takes <a week", "takes less than a week"),
-        ("dose <body weight", "dose less than body weight"),
-        ("Value <p", "Value p"),  # nothing follows the name: a tag cut off
-        ("Use <token limit", "Use less than token limit"),
-        ("Output <input power", "Output less than input power"),
+        # no tag, so the word stays; no number, so the sign goes
+        ("Ready in <a minute", "Ready in a minute"),
+        ("takes <a week", "takes a week"),
+        ("dose <body weight", "dose body weight"),
+        ("Value <p", "Value p"),
+        ("Use <token limit", "Use token limit"),
+        ("Output <input power", "Output input power"),
     ],
 )
-def test_a_word_that_is_also_a_tag_name_is_still_compared(text, said):
+def test_a_word_that_is_also_a_tag_name_is_still_said(text, said):
     assert speakable(text, 600, lang="en") == said
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "湿度<阈值而温度>上限",
-        "血压<标准和心率>上限",
-        "体温<下限或心率>上限时就医",
-        "可<目标值时停药>上限时就医",
-        "血圧<下限で脈拍>上限",
-        "혈압<기준치이고 맥박>상한",
-        "혈압<하한거나 맥박>상한",
-    ],
-)
-def test_two_comparisons_in_east_asian_text_are_not_a_title(text):
-    assert speakable(text, 600, lang="en").count(" than") == 2
 
 
 @pytest.mark.parametrize(
@@ -560,28 +662,6 @@ def test_a_long_value_in_a_language_that_follows_it_stays_linear(unit):
 def test_a_french_exclamation_before_a_sign_is_not_a_negation():
     assert speakable("Attention !>60", 600, lang="fr") == "Attention ! sup\u00e9rieur \u00e0 60"
     assert speakable("x !> 5", 600, lang="fr") == "x inf\u00e9rieur ou \u00e9gal \u00e0 5"
-
-
-@pytest.mark.parametrize(
-    "text, said",
-    [
-        ("(<LLN or ALT>)ULN", "(less than LLN or ALT )ULN"),
-        ("<Min and Max> apply", "less than Min and Max greater than apply"),
-    ],
-)
-def test_a_pair_joined_by_and_or_or_is_two_comparisons(text, said):
-    assert speakable(text, 600, lang="en") == said
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "\u6536\u7f29\u538b<\u4e0b\u9650\u65f6\u5fc3\u7387>\u4e2d\u4f4d\u6570",
-        "\u6e29\u5ea6<\u4e0b\u9650\u65f6\u6e7f\u5ea6>\u4e0e\u4e0a\u9650",
-    ],
-)
-def test_a_word_for_when_between_two_signs_makes_them_comparisons(text):
-    assert speakable(text, 600, lang="en").count(" than") == 2
 
 
 @pytest.mark.parametrize(
@@ -679,92 +759,24 @@ def test_the_documented_guard_for_an_older_kit_lets_no_phonemes_through():
 @pytest.mark.parametrize(
     "lang, text, said",
     [
-        ("zh", "按<确定>键继续", "按 确定 键继续"),
-        ("ja", "<設定>画面で変更します", "設定 画面で変更します"),
-        ("ko", "<저장>버튼과 <취소>버튼", "저장 버튼과 취소 버튼"),
-        ("th", "กดปุ่ม<ตกลง>เพื่อ", "กดปุ่ม ตกลง เพื่อ"),
-        ("ja", "<お知らせ>本日休業", "お知らせ 本日休業"),
-        ("ja", "＜お知らせ＞本日休業", "お知らせ 本日休業"),
-        ("zh", "按<确定>3次", "按 确定 3次"),
-        ("ja", "<後で>を押す", "後で を押す"),  # a joining word at an end joins nothing
-        ("zh", "玩<和平精英>吗", "玩 和平精英 吗"),
-        ("ja", "血圧<下限の脈拍>もう一方", "血圧 下限の脈拍 もう一方"),  # the price of the rule
+        ("zh", "\u6309<\u786e\u5b9a>\u952e\u7ee7\u7eed", "\u6309 \u786e\u5b9a \u952e\u7ee7\u7eed"),
+        (
+            "ja",
+            "<\u8a2d\u5b9a>\u753b\u9762\u3067\u5909\u66f4\u3057\u307e\u3059",
+            "\u8a2d\u5b9a \u753b\u9762\u3067\u5909\u66f4\u3057\u307e\u3059",
+        ),
+        (
+            "ko",
+            "<\uc800\uc7a5>\ubc84\ud2bc\uacfc <\ucde8\uc18c>\ubc84\ud2bc",
+            "\uc800\uc7a5 \ubc84\ud2bc\uacfc \ucde8\uc18c \ubc84\ud2bc",
+        ),
         ("en", "Press <any key> to continue", "Press any key to continue"),
         ("en", "Type <your password here> and wait", "Type your password here and wait"),
-        ("ru", "Нажмите <любую клавишу> для продолжения",
-         "Нажмите любую клавишу для продолжения"),
+        ("fr", "Caf\u00e9 <Le Monde> ouvert", "Caf\u00e9 Le Monde ouvert"),
     ],
 )
-def test_a_bracketed_label_is_not_two_comparisons(lang, text, said):
+def test_words_in_brackets_are_said_without_the_brackets(lang, text, said):
     assert speakable(text, 600, lang=lang) == said
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "ความดัน<ค่าปกติและชีพจร>ค่าสูงสุด",
-        "Si <seuil et valeur> limite",
-        "Wenn <Minimum oder Wert> Maximum",
-        "load <max but rate> min",
-        "خط <الحد والضغط> الحد",
-    ],
-)
-def test_two_comparisons_joined_by_a_word_stay_comparisons(text):
-    assert speakable(text, 600, lang="en").count(" than") == 2
-
-
-@pytest.mark.parametrize(
-    "lang, text, said",
-    [
-        ("ko", "온도 > 영하 5도", "온도 영하 5도 초과"),
-        ("ko", "혈압 > 평균 120", "혈압 평균 120 초과"),
-        ("ko", "혈당 > 180 mg/dL 일 때", "혈당 180 mg/dL 초과 일 때"),
-        ("ko", "> 3 일 경우", "3 초과 일 경우"),
-        ("ko", "> 3 일", "3 일 초과"),
-        ("ko", "5분 < 대기", "5분 초과 대기"),  # five is less than the wait: said of the five
-        ("ko", "5분 >= 대기", "5분 이하 대기"),
-        ("hi", "तापमान > लगभग 5 डिग्री", "तापमान लगभग 5 डिग्री से अधिक"),
-        ("hi", "> दो सौ रुपये", "दो सौ रुपये से अधिक"),
-        ("hi", "तापमान < शून्य से 5 डिग्री नीचे", "तापमान शून्य से 5 डिग्री नीचे से कम"),
-        ("hi", "5 मिनट < इंतज़ार", "5 मिनट से अधिक इंतज़ार"),
-        ("bn", "তাপমাত্রা > প্রায় 5 ডিগ্রি", "তাপমাত্রা প্রায় 5 ডিগ্রি এর বেশি"),
-        ("eu", "tenperatura > gutxi gorabehera 5 gradu",
-         "tenperatura gutxi gorabehera 5 gradu baino handiagoa"),
-        ("ko", "부하 > 한계 초과 시", "부하 한계 초과 초과 시"),  # no number: past one word only
-        ("hi", "भार > सीमा होने पर", "भार सीमा से अधिक होने पर"),
-    ],
-)
-def test_a_value_after_leading_words_is_carried_to_its_number(lang, text, said):
-    assert speakable(text, 600, lang=lang) == said
-
-
-@pytest.mark.parametrize(
-    "lang, text, said",
-    [
-        ("bn", "> প্রায় দুই হাজার টাকা",
-         "প্রায় দুই হাজার টাকা এর বেশি"),
-        ("hi", "> करीब पाँच लाख",
-         "करीब पाँच लाख से अधिक"),
-    ],
-)
-def test_a_value_counted_in_words_is_carried_to_its_number_word(lang, text, said):
-    assert speakable(text, 600, lang=lang) == said
-
-
-@pytest.mark.parametrize(
-    "text, said",
-    [
-        ("Go to Settings\n > display now", "Go to Settings greater than display now"),
-        ("Menu\n>x", "Menu greater than x"),
-        ("a Settings\n\n> Wi-Fi > b", "a Settings Wi-Fi greater than b"),
-        ("\"Settings\"\n> A", "\"Settings\" A"),
-        ("Settings >\nDisplay", "Settings, Display"),
-        ("Settings\t> Display", "Settings, Display"),
-    ],
-)
-def test_a_menu_path_never_reaches_across_a_line_to_its_first_step(text, said):
-    assert speakable(text, 600) == said
-    assert " ".join(strip_markup(text).split()) == said
 
 
 @pytest.mark.parametrize(
@@ -891,25 +903,39 @@ def test_pacing_a_long_template_stays_linear(unit):
     assert time.process_time() - started < 2.0
 
 
-def test_a_menu_step_may_end_in_an_ellipsis():
-    assert speakable("Menu > Save As... > PDF", 600) == "Menu, Save As..., PDF"
-    assert speakable("Menu > Display. Load > limit", 600) == (
-        "Menu, Display. Load greater than limit")
-
-
 @pytest.mark.parametrize(
     "text, said",
     [
         ("The HTML \u2039a> element", "The HTML \u2039a element"),
         ("List\u2039String>", "List\u2039String"),
         ("\u2039br>", "\u2039br"),
+        ("\u2039br>5", "\u2039br 5"),
+        ("\u2039br /> 5", "\u2039br / 5"),
+        ("\u2039h1> 5", "\u2039h1 5"),
         ("use \u2039b>bold\u2039/b> now", "use \u2039b bold\u2039/b now"),
-        ('\u2039a href="x"> link', '\u2039a href="x" link'),
+        ('\u2039a href="x"> 5', '\u2039a href="x" 5'),
+        ("\u2039audio src='x' > 5", "\u2039audio src='x' 5"),
+        # not shaped like a tag: nothing is silenced
         ("\u2039 quoted \u203a > 5", "\u2039 quoted \u203a greater than 5"),
+        ("If p\u2039alpha ...; if p > 0.05", "If p\u2039alpha ...; if p greater than 0.05"),
+        ("p\u2039alpha > 5", "p\u2039alpha greater than 5"),
+        ("a \u2039 b > 5", "a \u2039 b greater than 5"),
+        ("\u2039br, then x > 5", "\u2039br, then x greater than 5"),
+        ("\u2039br> and x < 5", "\u2039br and x less than 5"),
     ],
 )
 def test_a_sign_that_closes_a_neutralised_tag_is_dropped(text, said):
     assert speakable(text, 600, lang="en") == said
+
+
+@pytest.mark.parametrize(
+    "unit", ["\u2039a ", "\u2039a x=1", "\u2039a x='", "\u2039a\u2039"], ids=ascii
+)
+def test_looking_for_neutralised_tags_stays_linear(unit):
+    text = unit * (200_000 // len(unit)) + ">"
+    started = time.process_time()
+    strip_markup(text)
+    assert time.process_time() - started < 3.0
 
 
 @pytest.mark.parametrize(
@@ -922,20 +948,212 @@ def test_an_equals_arrow_is_an_arrow(text, said):
 
 
 @pytest.mark.parametrize(
-    "text, said",
+    "text",
     [
-        ("x < = 5", "x less than or equal to 5"),
-        ("x > = y", "x greater than or equal to y"),
-        ("before < \u223c60", "before less than \u223c60"),
-        ("< \u301c60", "less than \u301c60"),
-        ("> \u201e60\u201c", "greater than \u201e60\u201c"),
-        ("> \u301060\u3011", "greater than \u301060\u3011"),
-        ("x \u226e y", "x greater than or equal to y"),
-        ("x \u226f y", "x less than or equal to y"),
+        "x 5\u2264\u22645 y",
+        "1\u2264 \u2264 1\u7279 b\u2264 ",
+        "5 \u2264 \u2265 y",
+        "5 > \u2264 y",
+        "5<\u2264x",
+        "5<\u597d\u2264x",
+        "5\u2264\u597d\u2264x",
+        "\u2264 <> 5",
+        "\u2264(\u2264 5",
+        "5 <> \u2264 y",
     ],
+    ids=ascii,
 )
-def test_signs_that_were_still_lost(text, said):
-    assert speakable(text, 600, lang="en") == said
+@pytest.mark.parametrize("lang", ["en", "fr", "zh", "ja", "th", "ko", "hi"])
+def test_signs_beside_each_other_settle_at_once(text, lang):
+    once = strip_markup(text, lang=lang)
+    assert strip_markup(once, lang=lang) == once
+    assert speakable(speakable(text, 600, lang=lang), 600, lang=lang) == speakable(
+        text, 600, lang=lang)
+
+
+@pytest.mark.parametrize(
+    "lang, text, said",
+    [
+        (
+            "bn",
+            "> 5 \u0998\u09a3\u09cd\u099f\u09be 2 \u09ac\u09a1\u09bc\u09bf",
+            "5 \u0998\u09a3\u09cd\u099f\u09be \u098f\u09b0 \u09ac\u09c7\u09b6\u09bf 2 \u09ac"
+            "\u09a1\u09bc\u09bf",
+        ),
+        (
+            "hi",
+            "> 5 \u0918\u0902\u091f\u0947 2 \u0917\u094b\u0932\u0940",
+            "5 \u0918\u0902\u091f\u0947 \u0938\u0947 \u0905\u0927\u093f\u0915 2 \u0917\u094b"
+            "\u0932\u0940",
+        ),
+        (
+            "ko",
+            "> 5 \uc2dc\uac04 2\uc54c",
+            "5 \uc2dc\uac04 \ucd08\uacfc 2\uc54c",
+        ),
+        (
+            "ko",
+            "> 5mg 2\ubc88",
+            "5mg \ucd08\uacfc 2\ubc88",
+        ),
+        (
+            "ko",
+            "\ud608\ub2f9 > 200 - 2\uc54c \ubcf5\uc6a9",
+            "\ud608\ub2f9 200 \ucd08\uacfc - 2\uc54c \ubcf5\uc6a9",
+        ),
+        (
+            "ko",
+            "> 5 - 10 mg",
+            "5 \ucd08\uacfc - 10 mg",
+        ),
+        (
+            "ko",
+            "> 5 \u2014 \uc704\ud5d8",
+            "5 \ucd08\uacfc \u2014 \uc704\ud5d8",
+        ),
+        (
+            "ko",
+            "> 5kg\ub2f92\uc54c",
+            "5kg\ub2f92\uc54c",
+        ),
+        (
+            "ko",
+            "> 5mg\uc7442\ubc88",
+            "5mg\uc7442\ubc88",
+        ),
+        (
+            "hi",
+            "> 5\u0917\u094b\u0932\u09402",
+            "5\u0917\u094b\u0932\u09402",
+        ),
+        (
+            "ko",
+            "> 1\uc2dc\uac04 30\ubd84 \uac78\ub9bc",
+            "1\uc2dc\uac04 30\ubd84 \ucd08\uacfc \uac78\ub9bc",
+        ),
+        (
+            "ko",
+            "> 5\ubd8430\ucd08",
+            "5\ubd8430\ucd08 \ucd08\uacfc",
+        ),
+        (
+            "ko",
+            "> 1\uc5b5 5\ucc9c\ub9cc \uc6d0",
+            "1\uc5b5 5\ucc9c\ub9cc \uc6d0 \ucd08\uacfc",
+        ),
+        (
+            "hi",
+            "> 2 \u0918\u0902\u091f\u0947 30 \u092e\u093f\u0928\u091f",
+            "2 \u0918\u0902\u091f\u0947 30 \u092e\u093f\u0928\u091f \u0938\u0947 \u0905\u0927"
+            "\u093f\u0915",
+        ),
+        (
+            "hi",
+            "> 2 \u0932\u093e\u0916 50 \u0939\u091c\u093c\u093e\u0930",
+            "2 \u0932\u093e\u0916 50 \u0939\u091c\u093c\u093e\u0930 \u0938\u0947 \u0905\u0927"
+            "\u093f\u0915",
+        ),
+        (
+            "ko",
+            "> 5~10\ub3c4",
+            "5~10\ub3c4 \ucd08\uacfc",
+        ),
+        (
+            "ko",
+            "> 30 kg/m2",
+            "30 kg/m2 \ucd08\uacfc",
+        ),
+        (
+            "ko",
+            "> 5 \u00d7 10^9/L",
+            "5 \u00d7 10^9/L \ucd08\uacfc",
+        ),
+        (
+            "ko",
+            "> 1.5e-3",
+            "1.5e-3 \ucd08\uacfc",
+        ),
+        (
+            "eu",
+            "> 7003. mg gehiago",
+            "7003 baino handiagoa. mg gehiago",
+        ),
+        (
+            "ko",
+            "\ud608\ub2f9 > 200 100mg \ud22c\uc5ec",
+            "\ud608\ub2f9 200 100mg \ud22c\uc5ec",
+        ),
+        (
+            "hi",
+            "> 1 000 000",
+            "1 000 000",
+        ),
+        (
+            "ko",
+            "> $5 100\uba85",
+            "$5 100\uba85",
+        ),
+        (
+            "ko",
+            "> 5 mg 100",
+            "5 mg \ucd08\uacfc 100",
+        ),
+        (
+            "hi",
+            "> 1,000,000",
+            "1,000,000 \u0938\u0947 \u0905\u0927\u093f\u0915",
+        ),
+    ],
+    ids=ascii,
+)
+def test_following_words_stay_at_the_number_beside_the_sign(lang, text, said):
+    assert speakable(text, 600, lang=lang) == said
+    assert speakable(said, 600, lang=lang) == said
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [" 1\uc2dc\uac04", " 30\ubd84", "1\uc2dc\uac04", " 000", "x1", " mg"],
+    ids=ascii,
+)
+@pytest.mark.parametrize("head", ["> 1", "> 1\uc2dc\uac04"])
+def test_a_long_value_in_parts_stays_linear(head, unit):
+    text = head + unit * (200_000 // len(unit))
+    started = time.process_time()
+    for lang in ("ko", "hi", "en"):
+        strip_markup(text, lang=lang)
+    assert time.process_time() - started < 4.0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\u2264" * 60_000 + " 5" + " mg" * 40_000,
+        "\u2264 " * 60_000 + "(5" + " mg" * 20_000,
+        "\u2264" + " " * 100_000 + "\u2264" * 20_000 + "5" * 20_000,
+        "< " * 50_000 + "5" + " mg" * 40_000,
+        "\u2264(" * 40_000 + "5",
+    ],
+    ids=["run", "spaced-run", "gaps", "brackets", "marks"],
+)
+def test_signs_before_one_long_value_stay_linear(text):
+    started = time.process_time()
+    for lang in ("ko", "hi", "en"):
+        strip_markup(text, lang=lang)
+    assert time.process_time() - started < 6.0
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["1> ", "5 < ", "\u22645 ", "\u2264 ", "\u2264(", "5 \u2265 ", "> (", "1 mg ", "**", "5) > "],
+    ids=ascii,
+)
+def test_many_signs_and_numbers_stay_linear(unit):
+    text = unit * (200_000 // len(unit))
+    started = time.process_time()
+    for lang in ("en", "ko", "zh"):
+        strip_markup(text, lang=lang)
+    assert time.process_time() - started < 8.0
 
 
 @pytest.mark.parametrize(
@@ -960,58 +1178,28 @@ def test_a_name_without_its_semicolon_adds_no_words(text, said):
 @pytest.mark.parametrize(
     "lang, text, said",
     [
-        ("fr", "x > le maximum", "x sup\u00e9rieur au maximum"),
-        ("fr", "x < les valeurs", "x inf\u00e9rieur aux valeurs"),
-        ("fr", "x <= le seuil", "x inf\u00e9rieur ou \u00e9gal au seuil"),
-        ("fr", "x >= les 10", "x sup\u00e9rieur ou \u00e9gal aux 10"),
-        ("fr", "x > la limite", "x sup\u00e9rieur \u00e0 la limite"),
-        ("fr", "x > l'objectif", "x sup\u00e9rieur \u00e0 l'objectif"),
-        ("it", "x > il limite", "x maggiore del limite"),
-        ("it", "x > i limiti", "x maggiore dei limiti"),
-        ("it", "x < la soglia", "x minore della soglia"),
-        ("it", "x > l'obiettivo", "x maggiore dell'obiettivo"),
-        ("it", "x >= il limite", "x maggiore o uguale al limite"),
-        ("it", "x <= gli altri", "x minore o uguale agli altri"),
-        ("pt", "x <= o limite", "x menor ou igual ao limite"),
-        ("pt", "x >= a m\u00e9dia", "x maior ou igual \u00e0 m\u00e9dia"),
-        ("pt", "x >= a", "x maior ou igual a a"),  # a letter, not an article
-        ("pt", "x > o limite", "x maior que o limite"),
-        ("es", "x > el l\u00edmite", "x mayor que el l\u00edmite"),
+        ("fr", "5 > le maximum", "5 sup\u00e9rieur au maximum"),
+        ("fr", "5 < les valeurs", "5 inf\u00e9rieur aux valeurs"),
+        ("fr", "5 <= le seuil", "5 inf\u00e9rieur ou \u00e9gal au seuil"),
+        ("fr", "5 \u2265 les autres", "5 sup\u00e9rieur ou \u00e9gal aux autres"),
+        ("fr", "5 > la limite", "5 sup\u00e9rieur \u00e0 la limite"),
+        ("fr", "5 > l'objectif", "5 sup\u00e9rieur \u00e0 l'objectif"),
+        ("it", "5 > il limite", "5 maggiore del limite"),
+        ("it", "5 > i limiti", "5 maggiore dei limiti"),
+        ("it", "5 < la soglia", "5 minore della soglia"),
+        ("it", "5 > l'obiettivo", "5 maggiore dell'obiettivo"),
+        ("it", "5 >= il limite", "5 maggiore o uguale al limite"),
+        ("it", "5 <= gli altri", "5 minore o uguale agli altri"),
+        ("pt", "5 <= o limite", "5 menor ou igual ao limite"),
+        ("pt", "5 >= a m\u00e9dia", "5 maior ou igual \u00e0 m\u00e9dia"),
+        ("pt", "5 >= a", "5 maior ou igual a a"),  # a letter, not an article
+        ("pt", "5 > o limite", "5 maior que o limite"),
+        ("es", "5 > el l\u00edmite", "5 mayor que el l\u00edmite"),
     ],
 )
 def test_a_preposition_and_the_article_after_it_are_one_word(lang, text, said):
     assert speakable(text, 600, lang=lang) == said
     assert speakable(said, 600, lang=lang) == said
-
-
-@pytest.mark.parametrize(
-    "lang, text, said",
-    [
-        ("en", "Settings > Display", "Settings, Display"),
-        ("en", "Go to Settings > Wi-Fi.", "Go to Settings, Wi-Fi."),
-        ("en", "Settings > Display > Night mode", "Settings, Display, Night mode"),
-        ("en", "Open Settings>Network & internet>Wi-Fi",
-         "Open Settings, Network & internet, Wi-Fi"),
-        ("en", "File > Save", "File, Save"),
-        ("fr", "R\u00e9glages > Affichage", "R\u00e9glages, Affichage"),
-        ("de", "Einstellungen > Anzeige", "Einstellungen, Anzeige"),
-        ("ko", "\uc124\uc815 > \ud654\uba74", "\uc124\uc815, \ud654\uba74"),
-        ("zh", "\u8bbe\u7f6e > \u663e\u793a", "\u8bbe\u7f6e\uff0c\u663e\u793a"),
-        ("ja", "\u8a2d\u5b9a > \u753b\u9762", "\u8a2d\u5b9a\u3001\u753b\u9762"),
-    ],
-)
-def test_a_menu_path_is_said_with_a_pause(lang, text, said):
-    assert speakable(text, 600, lang=lang) == said
-
-
-@pytest.mark.parametrize(
-    "text",
-    ["LDL > HDL", "Treatment > Placebo", "Gold > Silver > Bronze", "File size > limit",
-     "Settings > 5", "Wert > Maximum", "smokers > former smokers > never smokers",
-     "the settings > defaults"],
-)
-def test_what_is_no_menu_path_is_still_compared(text):
-    assert " greater than " in speakable(text, 600, lang="en")
 
 
 def test_a_speak_to_beside_an_older_ssml_cleans_with_the_new_core_first(monkeypatch):
@@ -1127,7 +1315,7 @@ def test_a_real_tag_is_removed_whole(text, said):
         "👨\u200d👩\u200d👧 🏳\ufe0f\u200d🌈 👩🏽\u200d⚕\ufe0f",
         "🏴\U000e0067\U000e0062\U000e0073\U000e0063\U000e0074\U000e007f",  # a flag
         "\u0600١٢٣",  # the Arabic number sign
-        "« guillemets » ‹ single › 〈CJK〉 《書》 x ≤ 5 ≥ 2",
+        "« guillemets » ‹ single › 〈CJK〉 《書》 x ≤ y ≥ z",
         "wait… what",
         "AC/DC: Live // 1979 [Remastered] (a|b) [1] 10:30",
     ],

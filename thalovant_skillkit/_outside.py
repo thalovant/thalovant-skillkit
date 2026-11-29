@@ -21,7 +21,7 @@ from __future__ import annotations
 import html
 import re
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from functools import lru_cache
 
 from . import _comparisons
@@ -166,7 +166,9 @@ def _references(text: str) -> list[tuple[int, int, str]]:
             # So they are left; only a bracket that would still be read from one is acted on.
             if said not in ("<", ">"):
                 continue
-            if not _spells_a_tag(seen, said, match.start(), last + 1):
+            # "&lt5" is "<5": a figure after it goes on no name.
+            if not (seen[last + 1].isdecimal()
+                    or _spells_a_tag(seen, said, match.start(), last + 1)):
                 after = source[match.start()] + 1
                 edits.append((after, after, " "))  # no reader finds a name here now
                 continue
@@ -470,229 +472,177 @@ def _strip_tags_once(text: str) -> str:
 
 
 # -- comparisons ------------------------------------------------------------------------------
+# A sign is said in words only where a number stands right next to it. What else a sign may be
+# there for (a label, a menu path, a sentence about a normal value) is not guessed at: an angle
+# bracket is then dropped, and "≤" and "≥" are left as written.
 
 _DASHES = "-\u2212\u2010\u2011\u2012\u2013\u2014\u2015"
 #: Dashes no arrow is typed with.
 _LONG_DASHES = "\u2010\u2011\u2012\u2013\u2014\u2015"
-#: "About", as the languages write it.
-_APPROXIMATELY = "~≈∼〜⁓≃≅"
-_NUMBER_START = (
-    r"\(?(?:(?:[+\-−‐-―±" + _APPROXIMATELY
-    + r"]|[$€£¥₹₩₽¢₺₫₪฿])\s?){0,3}"
+#: "About", written as a mark.
+_APPROXIMATELY = "~≈∼〜⁓≃≅≒"
+_CURRENCY_SIGNS = "$€£¥₹₩₽¢₺₫₪฿₱₦₴₸₮₲₵₡"
+_CURRENCY_CODES = frozenset(
+    """AED ARS AUD BDT BGN BRL CAD CHF CLP CNY COP CZK DKK DZD EGP EUR GBP HKD HUF IDR ILS INR ISK
+    JPY KES KRW KWD LKR MAD MXN MYR NGN NOK NPR NZD PEN PHP PKR PLN QAR RON RSD RUB SAR SEK SGD
+    THB TND TRY TWD UAH USD VND ZAR Rs Rs.""".split()
 )
-_NUMBER_AHEAD = re.compile(_NUMBER_START + r"(?:\.?\d|∞)")
-#: What a writer puts around a value ("< **60**", "> „60“", "> 【60】"), passed over to find it.
-_AROUND = "*_`\"'“‘„‚«‹「『【〔《〈"
-_WRAPPING = re.compile("[" + _AROUND + r"\[{]{0,4}")
-#: What a compared word may stand behind: marks, brackets and its own sign ("-y", "|x|", ".NET").
-_OPENING = re.compile(
-    "[" + _AROUND + _APPROXIMATELY + r"(\[{（+\-−‐-―±|.]{0,4}"
+#: Quotes and markdown marks a writer puts around a number.
+_MARKDOWN = "*_`"
+_OPENING_MARKS = "([{\uff08\"'“‘„‚«‹「『【〔《〈”’»›"
+_CLOSING_MARKS = ")]}\uff09\"'”’“‘»›«‹」』】〕》〉"
+# One thing that may stand between a sign and its number: a sign of the number's own, "about", a
+# currency, "pH", or a mark around it. A hyphen or an en dash is a number's sign only when it is
+# written against what follows; a longer dash is punctuation.
+_BETWEEN = re.compile(
+    "[" + re.escape(_MARKDOWN + _OPENING_MARKS + _APPROXIMATELY + "+±∓\u2212") + "]"
+    + "|[-\u2010\u2011\u2012\u2013](?=[^ \t\r\n])"
+    + "|[A-Z]{0,3}[" + re.escape(_CURRENCY_SIGNS) + "]"
+    + r"|(?:Rs\.|pH|" + "|".join(sorted(_CURRENCY_CODES - {"Rs."}, key=len, reverse=True))
+    + ")(?![A-Za-z])"
 )
-#: Symbols a compared value may begin with ("> √2", "> × 3"), beside letters and digits.
-_VALUE_SYMBOLS = "√∛×·∑∏∫∂∇Δµμ°#%‰∅"
-_OPERAND_ENDS = ")]}%°'\"”’»‰*_`+"
-#: After these no space is put before the words.
-_NO_SPACE_AFTER = "([{“‘„「【（"
-#: The longest phrase in brackets that is a name or a heading, not two comparisons.
-_PHRASE = 80
-#: The longest East Asian title taken as one wherever it stands.
-_TITLE = 20
-#: Sentence punctuation: what stands between such brackets is text with two comparisons in it.
-_NOT_IN_A_PHRASE = re.compile(r"[,;:?!、。]|\n")
+#: The most such things between a sign and its number.
+_MOST_BETWEEN = 4
+_A_NUMBER = re.compile(r"[.,]?\d|∞")
+
+
+def _past_spaces(seen: str, at: int) -> int:
+    return _SPACE.match(seen, at).end()  # type: ignore[union-attr]
+
+
+def _number_after(seen: str, at: int,
+                  skip: Callable[[str, int], int] = _past_spaces) -> tuple[int, int]:
+    """Where the number begins that stands right after `seen[:at]` (-1: none does), and how many
+    quotes and brackets open before it."""
+    at = skip(seen, at)
+    opened = 0
+    for _ in range(_MOST_BETWEEN + 1):
+        if _A_NUMBER.match(seen, at):
+            return at, opened
+        between = _BETWEEN.match(seen, at)
+        if not between:
+            break
+        opened += seen[at] in _OPENING_MARKS
+        at = skip(seen, between.end())
+    return -1, 0
+
+
+# What the word before a sign does not run back past; "," and ":" only inside a figure.
+_BOUNDS = frozenset("<>≤≥=;|([{\uff08\"“‘„‚«‹「『【〔《〈")
+#: The longest word a number is looked for in.
+_LONGEST_WORD = 40
+
+
+def _back_over_spaces(seen: str, at: int) -> int:
+    while at and seen[at - 1].isspace():
+        at -= 1
+    return at
+
+
+def _word_start(seen: str, end: int) -> int:
+    start = end
+    while start and end - start <= _LONGEST_WORD:
+        char = seen[start - 1]
+        if char.isspace() or char in _BOUNDS \
+                or (char in ",:" and not seen[max(0, start - 2):start - 1].isdecimal()):
+            break
+        start -= 1
+    return start
+
+
+# What holds a figure together, between two of its digits.
+_IN_A_FIGURE = frozenset(".,:/'’^×*~〜-–—−")
+
+
+def _is_a_number(word: str, units: tuple[str, ...]) -> bool:
+    """Whether `word` ends in a number, alone or with its unit written against it ("$5", "5mg",
+    "5-10", "10万", "超过5元"). The last figure of the word decides: before it stands nothing, a
+    sign or a currency, or writing without spaces; after it a unit. "H2O", "v1.2", "COVID-19"
+    and a number that a full stop follows are not."""
+    if not word or len(word) > _LONGEST_WORD:
+        return False
+    last = len(word)
+    while last and not (word[last - 1].isdecimal() or word[last - 1] == "∞"):
+        last -= 1
+    if not last:
+        return False
+    start = last - 1
+    while start and (word[start - 1].isdecimal()
+                     or (word[start - 1] in _IN_A_FIGURE and start >= 2
+                         and word[start - 2].isdecimal())):
+        start -= 1
+    if start and word[start - 1] in ".," and (start == 1 or not word[start - 2].isalnum()):
+        start -= 1  # ".5"
+    at = 0
+    for _ in range(_MOST_BETWEEN):
+        between = _BETWEEN.match(word, at)
+        if not between or between.end() > start:
+            break
+        at = between.end()
+    if at < start and not _unspaced_letter(word[start - 1]):
+        return False
+    tail = word[last:].rstrip(_MARKDOWN + _CLOSING_MARKS)
+    if tail[-1:] and tail[-1] in ".,:;!?。、":
+        return False
+    if any(map(_unspaced_letter, tail)):
+        # One counter ("5元", "5분") or a unit the kit knows, not words written on after it.
+        return len(unicodedata.normalize("NFC", tail)) == 1 or tail in units \
+            or tail in _viewed(_comparisons.UNSPACED_UNITS)
+    return True
+
+
+def _number_before(seen: str, first: int, units: tuple[str, ...]) -> bool:
+    """Whether a number, with its unit, stands right before `seen[first]`."""
+    at = _back_over_spaces(seen, first)
+    enclosed = False
+    for _ in range(_MOST_BETWEEN):
+        if not at or seen[at - 1] not in _MARKDOWN + _CLOSING_MARKS:
+            break
+        enclosed = enclosed or seen[at - 1] not in _MARKDOWN
+        at = _back_over_spaces(seen, at - 1)
+    for _ in range(3):  # units written apart: "5 mg", "5 million euros"
+        start = _word_start(seen, at)
+        word = seen[start:at]
+        if not (word in _CURRENCY_CODES or (len(word) == 1 and word in _CURRENCY_SIGNS)
+                or _is_a_unit(word, units, seen, at)):
+            break
+        at = _back_over_spaces(seen, start)
+    start = _word_start(seen, at)
+    if not _is_a_number(seen[start:at], units):
+        return False
+    if not enclosed:
+        return True
+    # "(5) >" and "“5” >": the mark that closed must have opened right at the number, or what
+    # stands before the sign is a remark that happens to end in one ("(see page 5) >").
+    opened = _back_over_spaces(seen, start)
+    return bool(opened) and seen[opened - 1] in _OPENING_MARKS
 
 
 def _negated(text: str, index: int) -> bool:
-    """Whether the bracket at `text[index]` is struck through ("not less than")."""
-    if text[index] in BRACKET_LIKE:
+    """Whether the sign at `text[index]` is struck through ("not less than")."""
+    if text[index] in BRACKET_LIKE or "\u0338" in unicodedata.normalize("NFD", text[index]):
         return True
     after = index + 1
-    while after < len(text) and unicodedata.category(text[after]) == "Cf":
+    while after < len(text) and unicodedata.category(text[after]) in ("Cf", "Mn"):
+        if text[after] == "\u0338":
+            return True
         after += 1
-    return text[after:after + 1] == "\u0338"
-
-
-def _phrases(text: str, seen: str, source: Sequence[int], signs: list[int]) -> set[int]:
-    """The brackets that stand around a label, a title or a phrase ("<Le Monde>", "按<确定>键").
-
-    A tight pair that does not open on a number, holds no sentence punctuation and none of the
-    words that join two comparisons, and either
-
-    * a label in Chinese, Japanese, Korean or Thai: letters of those scripts at both ends, no
-      digit, at most `_TITLE` long, whatever stands around it; or
-    * a pair with no number after it and no letter or digit against it (before the `<`, and for
-      ASCII brackets after the `>`) that also is wide, holds one word, opens a title
-      ("<Le Monde>"), is a phrase of Latin, Greek or Cyrillic words without a digit
-      ("<any key>"), or has only punctuation or nothing around it.
-    """
-    found: set[int] = set()
-    for opening, closing in zip(signs, signs[1:], strict=False):
-        if seen[opening] != "<" or seen[closing] != ">" \
-                or not 1 < closing - opening <= _PHRASE:
-            continue
-        inside = seen[opening + 1:closing]
-        if inside[0].isspace() or inside[-1].isspace() or inside[0] in "=/" \
-                or _NOT_IN_A_PHRASE.search(inside, 1) or _joins_comparisons(inside) \
-                or _NUMBER_AHEAD.match(inside):
-            continue
-        digits = any(map(str.isdecimal, inside))
-        if _unspaced_letter(inside[0]) and _unspaced_letter(inside[-1]) and not digits \
-                and source[closing] - source[opening] <= _TITLE:
-            found.update((opening, closing))
-            continue
-        after = _SPACE.match(seen, closing + 1).end()
-        if _NUMBER_AHEAD.match(seen, after):
-            continue  # "<Target> 60": the second sign compares with what follows
-        if opening and seen[opening - 1].isalnum():
-            continue
-        wide = text[source[opening]] > "\x7f" and text[source[closing]] > "\x7f"
-        if not wide:
-            if seen[closing + 1:closing + 2].isalnum():
-                continue
-            title = inside[0].isupper() and inside[1:2].islower()
-            before = _before(seen, opening)
-            alone = (before < 0 or not seen[before].isalnum()) \
-                and (after >= len(seen) or not seen[after].isalnum())
-            phrase = not digits and all(c < "\u0530" for c in inside if c.isalpha())
-            if not (title or alone or phrase or len(inside.split()) == 1):
-                continue
-        found.update((opening, closing))
-    return found
-
-
-def _unspaced_letter(char: str) -> bool:
-    """A letter of Chinese, Japanese, Korean (Hangul also as the jamo a view holds), Thai, Lao,
-    Myanmar or Khmer."""
-    return _east_asian(char) or _southeast_asian(char)
-
-
-def _east_asian(char: str) -> bool:
-    return "\u1100" <= char <= "\u11ff" or "\u2e80" <= char <= "\ua4cf" \
-        or "\uac00" <= char <= "\ud7ff" or "\uf900" <= char <= "\ufaff" \
-        or "\U00020000" <= char <= "\U0003ffff"
-
-
-#: Words that join two comparisons wherever they stand between the signs.
-_JOINING = ("且", "或者", "かつ", "または", "이면",
-            "그리고", "이고", "거나", "และ",
-            "หรือ", "แต่")
-#: Ones that also begin or end ordinary labels ("後で", "和平"): only with
-#: something on both sides of them.
-_JOINING_BETWEEN = ("而", "和", "或", "时", "で")
-#: "And", "or" and "but" in Latin and Cyrillic writing.
-_AND_OR = re.compile(
-    r"(?<!\w)(?:and|or|but|while|et|ou|mais|und|oder|aber|y|o|pero|\u0438|\u0438\u043b\u0438)(?!\w)"
-)
-
-
-def _joins_comparisons(inside: str) -> bool:
-    if _AND_OR.search(inside) or any(word in inside for word in _viewed(_JOINING)):
-        return True
-    for seen in _viewed(_JOINING_BETWEEN):
-        at = inside.find(seen, 1)
-        if 0 < at < len(inside) - len(seen):
-            return True
     return False
 
 
-# -- menu paths -------------------------------------------------------------------------------
-
-#: The first step of a menu path, as the languages the fleet speaks write it.
-_MENU_ROOTS = (
-    "settings", "preferences", "menu", "file", "configuration", "réglages",
-    "paramètres", "préférences", "fichier", "einstellungen", "menü",
-    "datei", "ajustes", "configuración", "preferencias", "menú", "archivo",
-    "impostazioni", "configurações", "definições", "instellingen",
-    "inställningar", "indstillinger", "innstillinger", "asetukset", "ustawienia",
-    "nastavení", "nastavenia", "настройки",
-    "параметры", "меню",
-    "налаштування",
-    "параметри", "postavke", "nastavitve",
-    "setări", "beállítások", "ρυθμίσεις", "ayarlar",
-    "الإعدادات", "הגדרות",
-    "تنظیمات", "सेटिंग्स",
-    "सेटिंग", "सेटिंग्ज़", "मेनू",
-    "সেটিংস", "মেনু",
-    "การตั้งค่า", "ตั้งค่า", "เมนู",
-    "cài đặt", "pengaturan", "tetapan", "设置", "菜单", "設定",
-    "選單", "メニュー", "설정", "메뉴", "configuració",
-    "paràmetres", "axustes", "ezarpenak", "seaded", "iestatījumi", "nustatymai",
-    "parametrlər", "mipangilio",
+# A tag a service neutralised: "‹br>", "‹/speak>", "‹audio src='x'>". Only a span of that
+# shape: a "‹" in running text ("p‹alpha ...; if p > 5") silences nothing.
+_NEUTRALISED = re.compile(
+    r"‹/?[A-Za-z][\w:.\-]*+"
+    r"(?:(?:\s++[A-Za-z_:][\w:.\-]*+\s*+=\s*+"
+    r"(?:\"[^\"<>‹›]*+\"|'[^'<>‹›]*+'|[^\s\"'<>‹›=]++))++\s*+/?+"
+    r"|(?:\s*+/)?+)>"
 )
-#: What may stand against a root in writing without spaces: "to", "open", "press", "'s".
-_BEFORE_A_ROOT = "到入开開击擊按点點往在的の"
-_CLOSING_A_LABEL = "\"'\u201d\u2019\u00bb\u300d\u300f\u3011)\uff09*_`"
-# What a step of a path is written with: no sentence punctuation, an ellipsis excepted.
-_A_STEP = re.compile(r"(?:[^<>\n.,;:!?\u3002\u3001\d\u2026]|\.\.\.|\u2026){1,40}")
 
 
-@lru_cache(maxsize=1)
-def _roots() -> tuple[str, ...]:
-    return tuple(root.casefold() for root in _viewed(_MENU_ROOTS))
-
-
-def _starts_a_path(seen: str, at: int) -> bool:
-    """Whether the step before the `>` at `seen[at]`, on the same line, is where a menu path
-    starts: "Settings", "Fichier", "设置". A capital where the script has capitals."""
-    end = at
-    while end and seen[end - 1] not in "\r\n" \
-            and (seen[end - 1].isspace() or seen[end - 1] in _CLOSING_A_LABEL):
-        end -= 1
-    tail = seen[max(0, end - 24):end]
-    folded = tail.casefold()
-    if len(folded) != len(tail) or not folded.endswith(_roots()):
-        return False
-    for root in _roots():
-        if not folded.endswith(root):
-            continue
-        first = end - len(root)
-        if seen[first].islower():
-            return False
-        before = seen[first - 1] if first else ""
-        if not before.isalnum() or (_unspaced_letter(seen[first]) and before in _BEFORE_A_ROOT):
-            return True
-    return False
-
-
-def _menu_paths(seen: str, signs: list[int]) -> set[int]:
-    """The `>` signs that separate the steps of a menu path. Only a path that starts where a menu
-    does is taken for one: "Gold > Silver" and "LDL > HDL" are comparisons."""
-    found: set[int] = set()
-    last = -1
-    for at in signs:
-        if seen[at] != ">" or seen[at + 1:at + 2] in ("=", ">"):
-            continue
-        after = _SPACE.match(seen, at + 1).end()
-        step = _WRAPPING.match(seen, after).end()
-        if not seen[step:step + 1].isalpha():
-            continue
-        if (last >= 0 and at - last <= 41 and _A_STEP.fullmatch(seen, last + 1, at)) \
-                or _starts_a_path(seen, at):
-            found.add(at)
-            last = at
-    return found
-
-
-#: A pause, where the words of a language would be wrong.
-_PAUSE = {"ja": "\u3001", "zh": "\uff0c", "zh-Hant": "\uff0c"}
-
-
-def _closed_neutralised(seen: str) -> set[int]:
-    """The `>` that closes a "‹": a service shows a tag it neutralised as "‹br>"."""
-    found: set[int] = set()
-    opened = -1
-    for match in _QUOTES_AND_SIGNS.finditer(seen):
-        char = match.group()
-        if char == "\u2039":
-            opened = match.start()
-            continue
-        if char == ">" and 0 <= opened and match.start() - opened <= 300 \
-                and seen[match.start() + 1:match.start() + 2] != "=":
-            found.add(match.start())
-        opened = -1
-    return found
-
-
-_QUOTES_AND_SIGNS = re.compile("[\u2039\u203a<>\n]")
+def _neutralised(seen: str) -> set[int]:
+    """The `>` that closes a neutralised tag."""
+    return {match.end() - 1 for match in _NEUTRALISED.finditer(seen)}
 
 
 def _before(seen: str, index: int) -> int:
@@ -718,26 +668,38 @@ def _heart(seen: str, at: int) -> bool:
 
 _HEART_ENDS = re.compile(r"[^\w%°<>]{0,12}\Z")
 _LOVED = re.compile(r"(?<!\w)love(?: (?:you|u|ya))? ?\Z", re.IGNORECASE)
-
-
 _SPACED_EQUALS = re.compile(r" {1,2}=(?![=>])")
+# ">_<", ">:(": the first bracket of a face.
+_FACE = re.compile(r"[_.:;'o\-]{1,2}[<>()^]")
+#: What a compared word may stand behind, on the far side of a sign whose number is before it.
+_OPENING = re.compile(
+    "[" + re.escape(_MARKDOWN + _OPENING_MARKS + _APPROXIMATELY + "+±|." + _DASHES) + "]{0,4}"
+)
+#: Symbols a compared value may begin with ("5 > √x"), beside letters and digits. "≤" and "≥"
+#: are among them: such a sign may itself be said, and what is decided here must not depend on
+#: whether it has been.
+_VALUE_SYMBOLS = "√∛×·∑∏∫∂∇Δµμ°#%‰∅≤≥"
 
 
-def _comparison(text: str, seen: str, source: Sequence[int], at: int,
-                french: bool = False) -> tuple[int, int, str] | None:
-    """The comparison written with the bracket `seen[at]`: where it starts and ends, and which of
-    `<`, `>`, `<=`, `>=` it says. None when that bracket compares nothing.
+def _a_value_after(seen: str, at: int) -> bool:
+    at = _OPENING.match(seen, _past_spaces(seen, at)).end()  # type: ignore[union-attr]
+    return at < len(seen) and (seen[at].isalnum() or seen[at] in _VALUE_SYMBOLS
+                               or unicodedata.category(seen[at]) == "Sc")
 
-    A sign compares something when a value follows it. What is left out is what writing uses a
-    bracket for: arrows and runs (`->`, `<=>`, `<>`, `>>>`), faces (`>:(`, `>_<`), a line quoted
-    with `>`, a tag that was cut off (`a word <b`).
+
+def _comparison(text: str, seen: str, source: Sequence[int], at: int, units: tuple[str, ...],
+                french: bool) -> tuple[int, int, str, int, int] | None:
+    """The comparison written with the bracket `seen[at]`: where it starts and ends, which of
+    `<`, `>`, `<=`, `>=` it says, where the number after it begins (-1: the number is before
+    it) and how many marks open before that number. None when it is not to be said: no number
+    stands next to it, or it is an arrow, a run, a face or a tag that was cut off.
     """
     length = len(seen)
     sign = seen[at]
     first, end = at, at + 1
     previous = seen[at - 1] if at else ""
     negated = _negated(text, source[at])
-    if previous == sign or (previous and previous in "<>"):
+    if previous and previous in "<>":
         return None
     doubled = end < length and seen[end] == sign  # "p << 0.05": much less than
     if doubled:
@@ -755,16 +717,18 @@ def _comparison(text: str, seen: str, source: Sequence[int], at: int,
     following = seen[end] if end < length else ""
     if following and following in "<>=|":
         return None
-    if following and following in "~" + _DASHES and not _NUMBER_AHEAD.match(seen, end):
-        return None  # "<-", "<--"
+    if following and following in _DASHES:
+        after = seen[end + 1:end + 2]
+        if not after or after.isspace() or after in _DASHES:
+            return None  # "<-", "<--"
     if at >= 2 and seen[at - 2] in "<>^" and previous in "_.:;'o":
-        return None  # a face
+        return None  # the second bracket of a face
+    if sign == ">" and _FACE.match(seen, end):
+        return None
     left = _before(seen, at)
     if left >= 0 and seen[left] in "<>":
         return None  # "< >": a sign beside another compares nothing
-    right = _SPACE.match(seen, end).end()
-    value = _WRAPPING.match(seen, right).end()
-    number = _NUMBER_AHEAD.match(seen, value)
+    number, opened = _number_after(seen, end)
     turned = False
     if previous == "=":
         if sign[0] == ">":
@@ -772,151 +736,59 @@ def _comparison(text: str, seen: str, source: Sequence[int], at: int,
         if sign == "<":
             first, sign = at - 1, "<="  # "=<"
     elif previous == "!" and len(sign) == 1 and _after_a_space(seen, at - 1) \
-            and (right > end or not french):  # French spaces its "!": "Attention !>60"
+            and (following.isspace() or not french):  # French spaces its "!": "Attention !>60"
         first, turned = at - 1, True  # "x !> 5"; "Caution!>60" is only an exclamation
     elif previous and previous in _DASHES \
-            and not (number and (sign[0] == "<" or previous in _LONG_DASHES)):
+            and not (number >= 0 and (sign[0] == "<" or previous in _LONG_DASHES)):
         return None  # "->"; "25-<30" is a range, and "5 mg—>10" a dash before a value
-    if negated or turned:  # "not greater than 5" is "at most 5"
-        # a word is believed only where the sign stands between two: "x ≮ y"
-        between = left >= 0 and seen[left].isalnum() and (left < at - 1) == (right > end)
-        if len(sign) > 1 or not (number or (negated and between)):
-            return None
-        sign = ">=" if sign == "<" else "<="
     if sign == "<" and end == at + 1 and _after_a_space(seen, at):
         named = _NAME.match(seen, end)
         if named and named.group() in KNOWN_TAGS:
-            after = _SPACE.match(seen, named.end()).end()
-            if after >= length or seen[after] in "<>":
+            after_name = _past_spaces(seen, named.end())
+            if after_name >= length or seen[after_name] in "<>":
                 return None  # "a word <b": a tag that was cut off
-    if number:
-        if sign == "<" and end == at + 1 and right == end and seen[right] == "3" \
-                and _heart(seen, at):
+    if number < 0:
+        if not (_number_before(seen, first, units) and _a_value_after(seen, end)):
             return None
-        return first, end, sign
-    word = _OPENING.match(seen, right).end()
-    if word >= length or not (seen[word].isalnum() or seen[word] in _VALUE_SYMBOLS
-                              or unicodedata.category(seen[word]) == "Sc"):
+        if doubled and not (left >= 0 and left < at - 1 and following.isspace()):
+            return None  # "<<EOF"
+        if previous == "|" and sign == ">" and _after_a_space(seen, at - 1):
+            return None  # "|> next"
+    elif sign == "<" and end == at + 1 and following == "3" and _heart(seen, at):
         return None
-    if doubled and not (left >= 0 and left < at - 1 and right > end):
-        return None  # "<<EOF"
-    if previous == "|" and sign == ">" and _after_a_space(seen, at - 1):
-        return None  # "|> next"
-    if sign == ">" and right > end and left < 0 and seen[word].isupper() \
-            and not seen[word + 1:word + 2].isupper():
-        return None  # "> The report said": a quoted line
-    return first, end, sign
+    if negated or turned:  # "not greater than 5" is "at most 5"
+        if len(sign) > 1:
+            return None
+        sign = ">=" if sign == "<" else "<="
+    return first, end, sign, number, opened
 
 
-def _operand_end(seen: str, start: int, row: str) -> tuple[int, bool, bool] | None:
-    """Where what is compared with ends, for a language that puts the words after it; whether they
-    are written against what follows (a Korean particle: "200 초과이면"); and whether a number
-    is in it.
+# -- after the value --------------------------------------------------------------------------
 
-    The whole of the value is taken: up to three words that lead to its number ("영하 5도",
-    "लगभग 5 डिग्री"), the number, and what goes on with it ("$5 million", "10 만원",
-    "5 - 10"). Without a number it is the next word, and the unit or number words after it: the
-    words never move further than that.
-    """
-    token = _TOKEN.match(seen, start)
-    if not token:
-        return None
-    units = _unit_words(row)
-    parts = [token]
-    if not _counts(token.group(), row):
-        leading = [token]
-        while len(leading) <= _LEADING_WORDS:
-            last = leading[-1].group()
-            space = _GAP.match(seen, leading[-1].end())
-            if not space or (last[-1] in _AFTER_A_VALUE and not _CURRENCY_CODE.fullmatch(last)):
-                break
-            token = _TOKEN.match(seen, space.end())
-            if not token:
-                break
-            leading.append(token)
-            if _counts(token.group(), row):
-                parts = leading
-                break
-    numbered = _counts(parts[-1].group(), row)
-    while True:
-        space = _GAP.match(seen, parts[-1].end())
-        if not space:
-            break
-        token = _TOKEN.match(seen, space.end())
-        if not token:
-            break
-        if numbered:
-            if not _goes_on(parts[-1].group(), token.group(), units, seen, token.end()):
-                break
-        elif parts[-1].group()[-1] in _AFTER_A_VALUE \
-                or not _is_a_unit(token.group(), units, seen, token.end()):
-            break
-        parts.append(token)
-    # What only punctuates is not the value's: "5 - danger". Taken off part by part, never by
-    # reading the text again.
-    while len(parts) > 1 and not any(c.isalnum() or c in _COUNTS for c in parts[-1].group()):
-        parts.pop()
-    end = parts[-1].end()
-    while end > parts[-1].start() and seen[end - 1] in _AFTER_A_VALUE:
-        end -= 1
-    if end <= start:
-        return None
-    numbered = numbered or any(_counts(part.group(), row) for part in parts)
-    if row == "ko":
-        for particle in _particles():
-            stem = end - len(particle)
-            if stem > start and seen.startswith(particle, stem) \
-                    and _ends_a_quantity(seen[max(start, stem - 8):stem], units):
-                return stem, True, numbered
-    return end, False, numbered
-
-
-#: Signs that make a part of a value on their own.
-_COUNTS = "%°‰$€£¥₹₩"
-#: The most words before a number that still belong to it.
-_LEADING_WORDS = 3
-
-
-def _counts(token: str, row: str) -> bool:
-    """Whether `token` is, or holds, a number: a digit, or a word that counts ("सौ", "만")."""
-    if any(map(str.isdecimal, token)):
-        return True
-    return token.rstrip(_AFTER_A_VALUE) in _viewed(_comparisons.NUMBER_WORDS.get(row, ()))
-
-
-def _follows_a_number(seen: str, first: int, row: str) -> bool:
-    """Whether the sign at `seen[first]` stands after a number and its units ("5분 <")."""
-    end = _before(seen, first) + 1
-    units = _unit_words(row)
-    for _ in range(3):
-        if end <= 0:
-            return False
-        start = end
-        while start and end - start < 24 and not seen[start - 1].isspace() \
-                and seen[start - 1] not in "<>":
-            start -= 1
-        token = seen[start:end]
-        if any(map(str.isdecimal, token)):
-            return True
-        if not _is_a_unit(token, units, seen, end):
-            return False
-        end = _before(seen, start) + 1
-    return False
-
-
-#: A part of a value: up to a space, a bracket, or punctuation that is not inside a number.
-_TOKEN = re.compile(r"(?:[^\s<>(,;:]|[,:](?=[0-9]))+")
+# A figure: digits and what holds them together ("1,000", "10:30", "5-10", "10^6", "5 x 10",
+# "1.5e-3"). A dash with spaces around it is punctuation: it ends the figure.
+_FIGURE = re.compile(
+    r"(?:[.,]?+\d++|∞)"
+    r"(?:(?:[.,:/'’^×*x~〜\-–—−]|\s?+×\s?+)[+\-−]?+\d++|[eE][+\-−]?+\d++)*+"
+)
+# "1 000" is one number and "200 100mg" two: which, a reader cannot tell.
+_SPACED_GROUP = re.compile(r"[ ]\d{3}(?!\d)")
+# What is written against it, up to a space, punctuation or another digit: a unit, a counter, a
+# particle.
+_ATTACHED = re.compile(r"[^\s\d<>≤≥,;:!?()\[\]{}\"“”«»‹›「」『』【】。、！？।॥|=]*+")
+# "m2", "kg/m2": a power written as a digit after a unit.
+_SQUARED = re.compile(r"(?<=[A-Za-z])[23](?!\d)")
 _GAP = re.compile(r"[ ]{1,3}")
-_AFTER_A_VALUE = ".,;:!?)]}'\"”’»」。、！？）।॥"
-_CURRENCY_CODE = re.compile(r"(?:[A-Z]{3}|Rs\.?)")
 _UNIT_SYMBOLS = (
-    r"°\s?[CFK]?|%|‰|(?:km|cm|mm|m|kg|mg|[µμ]g|g|ml|mL|L|ms|s|min|h|[KMGT]B|[kMG]?Hz|kW|W|V|mA|A"
-    r"|dB|ppm|hPa|kPa|mmHg|mmol|mol|IU|U|kcal|mph)(?:/[A-Za-zµμ]{1,6})?[23]?|[$€£¥₹₩]"
+    r"°\s?[CFK]?|%|‰|(?:km|cm|mm|m|kg|mg|[µμ]g|g|ml|mL|L|ms|s|min|h|[KMGT]B|[kMG]?Hz|kW|W|V"
+    r"|mA|A|dB|ppm|hPa|kPa|mmHg|mmol|mol|IU|U|kcal|mph)(?:/[A-Za-zµμ]{1,6})?[23]?|[$€£¥₹₩]"
 )
 _UNIT = re.compile(rf"(?:{_UNIT_SYMBOLS})")
 #: Korean particles that may be written against a quantity.
 _PARTICLES = ("이면", "이고", "이며", "이다", "에서", "부터", "까지", "으로", "인", "의", "을",
               "를", "은", "는", "이", "가", "에", "로")
+#: The most letters a view holds for one Korean syllable.
+_ONE_SYLLABLE = 3
 
 
 @lru_cache(maxsize=1)
@@ -924,7 +796,7 @@ def _particles() -> tuple[str, ...]:
     return tuple("".join(map(_plain, word)) for word in _PARTICLES)
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=64)
 def _unit_words(row: str) -> tuple[str, ...]:
     """The language's unit and number words, and the ones every language writes, as a view
     holds them; longest first."""
@@ -936,11 +808,14 @@ def _is_a_unit(token: str, units: tuple[str, ...], seen: str, end: int) -> bool:
     """A unit symbol or word, alone or with a particle against it. A one-syllable particle is
     believed only after a unit of two syllables or more: "원인" and "주의" are words. "일"
     before "때" or "경우" is "when it is", not a day. `end` is where `token` ends in `seen`."""
-    bare = token.rstrip(_AFTER_A_VALUE)
+    bare = token.rstrip(".")
     if bare in _viewed(("일",)):
         if seen[end:end + 12].lstrip().startswith(_viewed(("때", "경우"))):
             return False
     if _UNIT.fullmatch(bare):
+        return True
+    if any(bare.endswith(particle) and _UNIT.fullmatch(bare[:-len(particle)])
+           for particle in _particles()):  # "100 mg/dL이면"
         return True
     for unit in units:
         if bare == unit:
@@ -952,100 +827,227 @@ def _is_a_unit(token: str, units: tuple[str, ...], seen: str, end: int) -> bool:
     return False
 
 
-#: The most letters a view holds for one Korean syllable.
-_ONE_SYLLABLE = 3
-
-
-def _goes_on(previous: str, token: str, units: tuple[str, ...], seen: str, end: int) -> bool:
-    """Whether `token`, written after `previous`, belongs to the same value."""
-    if not any(map(str.isalnum, token)):
-        return True  # "-", "×": kept only when more of the value follows
-    if any(map(str.isdecimal, token)):
-        # a second number only after what cannot end a value: a sign or currency ("$ 5", "- 20"),
-        # a unit ("1시간 30분", "5천만"), or as a group of thousands ("1 000")
-        return not any(map(str.isalnum, previous)) \
-            or bool(_CURRENCY_CODE.fullmatch(previous)) \
-            or (token.rstrip(_AFTER_A_VALUE).isdecimal() and len(token.rstrip(_AFTER_A_VALUE)) == 3
-                and previous[-1].isdecimal()) \
-            or any(previous.endswith(unit) for unit in units)
-    if _CURRENCY_CODE.fullmatch(token) \
-            and _NUMBER_AHEAD.match(seen, _SPACE.match(seen, end).end()):
-        return True
-    return _is_a_unit(token, units, seen, end)
+_ENDS_IN_A_SYMBOL = re.compile(r"[0-9](?:°?[CFK]|[A-Za-zµμ]{1,5}(?:/[A-Za-z]{1,6})?)\Z")
 
 
 def _ends_a_quantity(text: str, units: tuple[str, ...]) -> bool:
     return bool(text) and (text[-1].isdecimal() or text[-1] in "%°"
                            or (_ENDS_IN_A_SYMBOL.search(text) is not None)
+                           or _UNIT.fullmatch(text.rsplit(" ", 1)[-1]) is not None
                            or any(text.endswith(unit) for unit in units))
 
 
-_ENDS_IN_A_SYMBOL = re.compile(r"[0-9](?:°?[CFK]|[A-Za-zµμ]{1,5}(?:/[A-Za-z]{1,6})?)\Z")
+def _word_end(seen: str, at: int) -> int:
+    """Where the word written from `seen[at]` ends, powers of its units taken ("kg/m2")."""
+    while True:
+        at = _ATTACHED.match(seen, at).end()  # type: ignore[union-attr]
+        power = _SQUARED.match(seen, at)
+        if not power:
+            return at
+        at = power.end()
 
 
-def _say_comparisons(text: str, lang: object) -> str:
-    """Every angle bracket left in `text`: said in words where it compares, a pause between the
-    steps of a menu path, dropped elsewhere."""
+def _second_part(seen: str, end: int, at: int, row: str) -> int:
+    """The end of the figure at `seen[at]` when it is the second part of the value that ends at
+    `seen[end]` ("1시간 30분", "2 लाख 50 हज़ार"), or -1: another number is another quantity."""
+    figure = _FIGURE.match(seen, at)
+    if not figure:
+        return -1
+    after = _past_spaces(seen, figure.end())
+    for first, second in _compounds(row):
+        if seen.endswith(first, 0, end) and seen.startswith(second, after):
+            return figure.end()
+    return -1
+
+
+@lru_cache(maxsize=64)
+def _compounds(row: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    return tuple((_viewed((first,))[0], _viewed(seconds))
+                 for first, seconds in _comparisons.COMPOUND_UNITS.get(row, {}).items())
+
+
+def _value_end(seen: str, number: int, opened: int, row: str) -> tuple[int, bool] | None:
+    """Where the value ends whose number begins at `seen[number]`, behind `opened` quotes or
+    brackets: the figure, what is written against it, the marks around it and its units
+    ("**60** °C", "$5 million", "1시간 30분"). And whether the words go against what follows (a
+    Korean particle: "200 초과이면"). Nothing else is taken, so that the words never pass on to
+    another quantity. None when there is no safe place: a number is written against the value
+    ("5kg당2알"), or three digits stand a space after its figure ("200 100mg").
+    """
+    units = _unit_words(row)
+    end = _FIGURE.match(seen, number).end()  # type: ignore[union-attr]
+    if _SPACED_GROUP.match(seen, end):
+        return None
+    while True:
+        end = _word_end(seen, end)
+        if end >= len(seen) or not seen[end].isdecimal():
+            break
+        end = _second_part(seen, end, end, row)
+        if end < 0:
+            return None
+    for _ in range(opened):
+        if end < len(seen) and seen[end] in _CLOSING_MARKS:
+            end += 1
+    while True:
+        gap = _GAP.match(seen, end)
+        if not gap or seen[end - 1] == ".":  # a full stop ends the value
+            break
+        part = _second_part(seen, end, gap.end(), row)
+        if part >= 0:
+            end = _word_end(seen, part)
+            continue
+        token = seen[gap.end():_word_end(seen, gap.end())].rstrip(".")
+        after = gap.end() + len(token)
+        if not token or seen[after:after + 1].isdecimal() \
+                or not (_is_a_unit(token, units, seen, after) or token in _CURRENCY_CODES):
+            break
+        end = after
+    while end > number and seen[end - 1] == ".":
+        end -= 1
+    if row == "ko":
+        for particle in _particles():
+            stem = end - len(particle)
+            if stem > number and seen.startswith(particle, stem) \
+                    and _ends_a_quantity(seen[max(number, stem - 8):stem], units):
+                return stem, True
+    return end, False
+
+
+# -- saying them ------------------------------------------------------------------------------
+
+#: After these no space is put before the words.
+_NO_SPACE_AFTER = "([{“‘„「【\uff08"
+
+
+def _after_the_value(text: str, source: Sequence[int], end: int, word: str,
+                     against: bool) -> tuple[int, int, str]:
+    """The edit that writes `word` after the value ending at `seen[end]`."""
+    # Before the next character a view holds: the marks of the value's last letter ("रुपये")
+    # are the value's.
+    place = source[end] if end < len(source) else len(text)
+    gap = " " if text[place:place + 1].isalnum() and not against else ""
+    return place, place, f" {word}{gap}"
+
+
+def _at_the_sign(text: str, seen: str, source: Sequence[int], first: int, end: int, row: str,
+                 word: str) -> tuple[tuple[int, int, str], int]:
+    """The edit that writes `word` where the sign `seen[first:end]` stood, and where in `seen`
+    what it took ends."""
+    start, stop = source[first], source[end - 1] + 1
+    if text[stop:stop + 1] == "\u0338":
+        stop += 1  # the stroke of a "not" sign goes with it
+    if row in _comparisons.UNSPACED:
+        left_gap = " " if first and seen[first - 1].isspace() else ""
+        right_gap = " " if end < len(seen) and seen[end].isspace() else ""
+    else:
+        left_gap = "" if first and seen[first - 1] in _NO_SPACE_AFTER else " "
+        right_gap = " "
+    joined = _contracted(seen, end, row, word)
+    if joined is not None:
+        word, end = joined
+        stop, right_gap = source[end - 1] + 1, ""
+    return (start, stop, f"{left_gap}{word}{right_gap}"), end
+
+
+def _values(seen: str, row: str) -> Callable[[int, int], tuple[int, bool] | None]:
+    """`_value_end` for one text, each value read once however many signs stand before it."""
+    return lru_cache(maxsize=None)(lambda number, opened: _value_end(seen, number, opened, row))
+
+
+def _say_brackets(text: str, row: str) -> str:
+    """Every angle bracket left in `text`: said in words where a number stands next to it,
+    dropped elsewhere."""
     seen, source = view(text)
     signs = [match.start() for match in _BRACKET.finditer(seen)]
     if not signs:
         return text
-    length = len(seen)
-    silent = _phrases(text, seen, source, signs) | _closed_neutralised(seen)
-    paths = _menu_paths(seen, signs)
-    row = _comparisons.language(lang)
+    silent = _neutralised(seen)
+    units = _unit_words(row)
     words = _comparisons.WORDS[row]
     said = {"<": words.less, ">": words.greater, "<=": words.at_most, ">=": words.at_least}
+    follows = row in _comparisons.AFTER
+    values = _values(seen, row)
     edits: list[tuple[int, int, str]] = []
     done = 0
     for at in signs:
         if at < done:
             continue
-        found = None if at in silent else _comparison(text, seen, source, at, row == "fr")
-        if found is None:
+        found = None if at in silent \
+            else _comparison(text, seen, source, at, units, row == "fr")
+        # Words that follow their value are written only after a number that follows the sign.
+        if found is None or (follows and found[3] < 0):
             edits.append((source[at], source[at] + 1, " "))
             continue
-        first, end, sign = found
-        done = end
-        if at in paths:
-            # from the end of the step before (found on this line) to the start of the next
-            step = _before(seen, at)
-            right = _SPACE.match(seen, end).end()
-            edits.append((source[step] + 1, source[right], _PAUSE.get(row, ", ")))
+        first, end, sign, number, opened = found
+        if not follows:
+            edit, done = _at_the_sign(text, seen, source, first, end, row, said[sign])
+            edits.append(edit)
             continue
-        whole = (source[first], source[end - 1] + 1)
-        if text[whole[1]:whole[1] + 1] == "\u0338":
-            whole = (whole[0], whole[1] + 1)  # the stroke of a "not" sign goes with it
-        word = said[sign]
-        if row in _comparisons.AFTER:
-            value = _operand_end(seen, _SPACE.match(seen, end).end(), row)
-            if value is not None:
-                operand, against, numbered = value
-                if not numbered and _follows_a_number(seen, first, row):
-                    # "5분 < 대기": the number is on the left, so it is said of it, turned round
-                    word = said[_TURNED[sign]]
-                else:
-                    place = source[operand] if operand < length else len(text)
-                    gap = " " if text[place:place + 1].isalnum() and not against else ""
-                    edits.append((*whole, " "))
-                    edits.append((place, place, f" {word}{gap}"))
-                    continue
-        if row in _comparisons.UNSPACED:
-            left_gap = " " if first and seen[first - 1].isspace() else ""
-            right_gap = " " if end < length and seen[end].isspace() else ""
-        else:
-            left_gap = "" if first and seen[first - 1] in _NO_SPACE_AFTER else " "
-            right_gap = " "
-        joined = _contracted(seen, end, row, word)
-        if joined is not None:
-            word, article_end = joined
-            whole, right_gap = (whole[0], source[article_end - 1] + 1), ""
-            done = article_end
-        edits.append((*whole, f"{left_gap}{word}{right_gap}"))
+        value = values(number, opened)
+        if value is None:
+            edits.append((source[at], source[at] + 1, " "))
+            continue
+        done = end
+        stop = source[end - 1] + 1
+        if text[stop:stop + 1] == "\u0338":
+            stop += 1
+        edits.append((source[first], stop, " "))
+        edits.append(_after_the_value(text, source, value[0], said[sign], value[1]))
     return _apply(text, edits)
 
 
-_TURNED = {"<": ">", ">": "<", "<=": ">=", ">=": "<="}
+_ONE_SIGN = re.compile("[≤≥]")
+# For words that follow their value: a sign that was said leaves a space, so spaces and these
+# signs are passed over together.
+_SPACES_AND_SIGNS = re.compile(r"[\s≤≥]++")
+
+
+def _say_signs(text: str, row: str) -> str:
+    """"≤" and "≥" said in words where a number stands next to them, left as written
+    elsewhere. Their negations ("≰") are left too."""
+    seen, source = view(text)
+    signs = [match.start() for match in _ONE_SIGN.finditer(seen)
+             if not _negated(text, source[match.start()])]
+    if not signs:
+        return text
+    words = _comparisons.WORDS[row]
+    said = {"≤": words.at_most, "≥": words.at_least}
+    edits: list[tuple[int, int, str]] = []
+    if row not in _comparisons.AFTER:
+        units = _unit_words(row)
+        done = 0
+        for at in signs:
+            if at < done:
+                continue
+            if _number_after(seen, at + 1)[0] < 0 and not (
+                    _number_before(seen, at, units) and _a_value_after(seen, at + 1)):
+                continue
+            edit, done = _at_the_sign(text, seen, source, at, at + 1, row, said[seen[at]])
+            edits.append(edit)
+        return _apply(text, edits)
+    runs: dict[int, int] = {}  # from every place in a run of spaces and signs to its end
+    passed = seen
+    if len(signs) < sum(map(seen.count, "≤≥")):  # a struck sign is not passed over
+        keep = set(signs)
+        passed = "".join("\x01" if char in "≤≥" and at not in keep else char
+                         for at, char in enumerate(seen))
+    for match in _SPACES_AND_SIGNS.finditer(passed):
+        runs.update(dict.fromkeys(range(match.start(), match.end()), match.end()))
+    values = _values(seen, row)
+    for at in signs:
+        number, opened = _number_after(seen, at + 1,
+                                       lambda _seen, place: runs.get(place, place))
+        value = values(number, opened) if number >= 0 else None
+        if value is None:
+            continue
+        edits.append((source[at], source[at] + 1, " "))
+        edits.append(_after_the_value(text, source, value[0], said[seen[at]], value[1]))
+    return _apply(text, edits)
+
+
+def _say_comparisons(text: str, lang: object) -> str:
+    row = _comparisons.language(lang)
+    return _say_signs(_say_brackets(text, row), row)
 
 
 def _contracted(seen: str, end: int, row: str, word: str) -> tuple[str, int] | None:
@@ -1068,6 +1070,18 @@ def _contracted(seen: str, end: int, row: str, word: str) -> tuple[str, int] | N
 _ARTICLE = re.compile(r"\s*([a-z]{1,3}(?=\s+[^\W_])|l['\u2019](?=[^\W\d_]))")
 
 
+def _unspaced_letter(char: str) -> bool:
+    """A letter of Chinese, Japanese, Korean (Hangul also as the jamo a view holds), Thai, Lao,
+    Myanmar or Khmer."""
+    return _east_asian(char) or _southeast_asian(char)
+
+
+def _east_asian(char: str) -> bool:
+    return "\u1100" <= char <= "\u11ff" or "\u2e80" <= char <= "\ua4cf" \
+        or "\uac00" <= char <= "\ud7ff" or "\uf900" <= char <= "\ufaff" \
+        or "\U00020000" <= char <= "\U0003ffff"
+
+
 # -- raw phonemes -----------------------------------------------------------------------------
 
 # phoonnx and eSpeak read `[[ ... ]]` as phonemes, past every normaliser.
@@ -1084,8 +1098,9 @@ def _break_phonemes(text: str) -> str:
 
 
 def strip_markup(text: str, lang: object = None) -> str:
-    """`text` with every tag removed, no angle bracket left and no `[[` or `]]`: comparison signs
-    become the words of `lang`. Entities are not read here. Linear in the length of `text`."""
+    """`text` with every tag removed, no angle bracket left and no `[[` or `]]`: a comparison
+    sign beside a number becomes words of `lang`. Entities are not read here. Linear in the length
+    of `text`."""
     if not isinstance(text, str):
         return ""
     text = _NOT_XML.sub(" ", str.__str__(text))

@@ -1,8 +1,9 @@
 """The words for `<`, `>`, `<=` and `>=`, per language of the reply. Private; stdlib only.
 
-One row per language: (less than, greater than, at most, at least). They stand where the sign
-stood ("jamais > 60" is "jamais supérieur à 60"), except in the languages of `AFTER`, which put
-them after what is compared with ("60 초과"). A language with no row gets the English words: a
+One row per language: (less than, greater than, at most, at least). They are said only where a
+number stands right next to the sign, and stand where it stood ("jamais > 60" is "jamais
+supérieur à 60"), except in the languages of `AFTER`, which put them after the value that follows
+the sign ("60 초과"). A language with no row gets the English words: a
 reply that says "greater than" in the wrong language still says what was written, and one that
 says nothing may say the opposite ("never 60 °C").
 
@@ -90,20 +91,38 @@ WORDS: dict[str, Words] = {
 #: Languages whose words follow what is compared with.
 AFTER = frozenset({"bn", "eu", "hi", "ko"})
 
-#: Words that belong to the number before them (units, "ten thousand", money), so the comparison
-#: word goes after them too ("60 डिग्री से अधिक"). Only for the `AFTER` languages.
+#: Unit words that belong to the number before them ("60 ডিগ্রি"), so that in a language of
+#: `AFTER` the comparison word goes after them too.
 UNIT_WORDS: dict[str, tuple[str, ...]] = {
-    "bn": ("শত", "শো", "টাকা",
-           "ডিগ্রি", "শতাংশ", "মিনিট", "ঘণ্টা", "সেকেন্ড", "বছর", "টাকা", "হাজার", "লাখ", "লক্ষ",
-           "কোটি", "মিলিয়ন"),
-    "eu": ("ehun", "azpitik", "gainetik",
-           "gradu", "minutu", "ordu", "segundo", "urte", "euro", "mila", "milioi"),
-    "hi": ("सौ", "नीचे", "ऊपर",
-           "डिग्री", "प्रतिशत", "मिनट", "घंटे", "सेकंड", "साल", "रुपये", "हज़ार", "हजार", "लाख",
-           "करोड़", "अरब", "मिलियन"),
-    "ko": ("도", "퍼센트", "분", "시간", "초", "세", "살", "원", "만원", "만", "억", "조",
-           "천", "백", "천만", "개", "개월", "명", "일", "주", "년", "번", "회"),
+    "bn": ("শত", "শো", "টাকা", "ডিগ্রি", "শতাংশ", "মিনিট", "ঘণ্টা", "সেকেন্ড", "বছর", "হাজার",
+           "লাখ", "লক্ষ", "কোটি", "মিলিয়ন"),
+    "eu": ("ehun", "gradu", "minutu", "ordu", "segundo", "urte", "euro", "mila", "milioi"),
+    "hi": ("सौ", "डिग्री", "प्रतिशत", "मिनट", "घंटे", "सेकंड", "साल", "रुपये", "हज़ार", "हजार",
+           "लाख", "करोड़", "अरब", "मिलियन"),
+    "ko": ("도", "퍼센트", "분", "시간", "초", "세", "살", "원", "만원", "만", "억", "조", "천",
+           "백", "천만", "개", "개월", "명", "일", "주", "년", "번", "회"),
 }
+
+#: A value written in two parts ("1시간 30분"): the unit that ends the first part, and the units
+#: the second may have. Any other number after a value is another quantity.
+COMPOUND_UNITS: dict[str, dict[str, tuple[str, ...]]] = {
+    "bn": {"ঘণ্টা": ("মিনিট",), "মিনিট": ("সেকেন্ড",), "কোটি": ("লাখ", "লক্ষ"),
+           "লাখ": ("হাজার",)},
+    "eu": {"ordu": ("minutu",), "minutu": ("segundo",)},
+    "hi": {"घंटे": ("मिनट",), "घंटा": ("मिनट",), "मिनट": ("सेकंड",), "करोड़": ("लाख",),
+           "लाख": ("हज़ार", "हजार")},
+    "ko": {"시간": ("분",), "분": ("초",), "조": ("억",), "억": ("만", "천만", "백만"),
+           "만": ("천",)},
+}
+
+#: Units of more than one character that writing without spaces puts after a number.
+UNSPACED_UNITS: tuple[str, ...] = (
+    "分钟", "分鐘", "小时", "小時", "个月", "個月", "公里", "公斤", "毫克", "毫升",
+    "美元", "港元", "欧元",
+    "分間", "時間", "か月", "ヶ月", "ドル", "メートル", "キロ", "パーセント",
+    "시간", "퍼센트", "만원", "개월",
+    "บาท", "องศา", "นาที", "ชั่วโมง", "เปอร์เซ็นต์",
+)
 
 #: A preposition that ends a language's words, and what it makes with the article after it
 #: ("supérieur à" + "le" is "supérieur au").
@@ -117,16 +136,6 @@ CONTRACTIONS: dict[str, dict[str, dict[str, str]]] = {
     },
     "oc": {"a": {"lo": "al", "los": "als"}},
     "pt": {"a": {"o": "ao", "os": "aos", "a": "à", "as": "às"}},
-}
-
-#: Words that count, in the `AFTER` languages: a value written with them is a number.
-NUMBER_WORDS: dict[str, tuple[str, ...]] = {
-    "bn": ("শত", "শো", "হাজার", "লাখ", "লক্ষ", "কোটি",
-           "মিলিয়ন"),
-    "eu": ("ehun", "mila", "milioi"),
-    "hi": ("सौ", "हज़ार", "हजार", "लाख", "करोड़", "अरब",
-           "मिलियन"),
-    "ko": ("백", "천", "만", "억", "조", "만원", "천만"),
 }
 
 #: Units and number words every language may write after a number.

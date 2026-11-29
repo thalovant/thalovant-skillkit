@@ -68,13 +68,14 @@ def strip_markup(text: str, *, lang: str | None = None) -> str:
     """`text` with every tag removed, no angle bracket left, and no `[[` or `]]`.
 
     Tags go until nothing changes (a tag built from the pieces around another one, `<au<b>dio>`,
-    goes on the next pass; at most `MAX_TAG_PASSES` passes). A `<`, `>`, `<=` or `>=` that
-    compares something is then said in the words of `lang` ("never > 60" is "never greater than
-    60"; English for a language the kit has no words for, and when `lang` is not given); every
-    other bracket becomes a space, and so does a character that would fold into one. `[[` and `]]`
-    (raw phonemes to a voice) are broken by a space. Entities are NOT read here: `speakable` and
-    `ssml.strip_tags` read them first, so that `&lt;audio&gt;` is a tag before it is removed.
-    The rest of the text is left as it was, and the work is linear in its length.
+    goes on the next pass; at most `MAX_TAG_PASSES` passes). A comparison sign (`<`, `>`, `<=`,
+    `>=`, "\u2264", "\u2265") with a number right next to it is then said in the words of `lang`
+    ("never > 60" is "never greater than 60"; English for a language the kit has no words for, and
+    when `lang` is not given); every other angle bracket becomes a space, and so does a character
+    that would fold into one, and every other "\u2264" and "\u2265" stays as written. `[[` and
+    `]]` (raw phonemes to a voice) are broken by a space. Entities are NOT read here:
+    `speakable` and `ssml.strip_tags` read them first, so that `&lt;audio&gt;` is a tag before it
+    is removed. The rest of the text is left as it was, and the work is linear in its length.
     """
     return _outside.strip_markup(text, lang)
 
@@ -91,9 +92,9 @@ def speakable(value: Any, limit: int = MAX_SPOKEN_NAME, *, lang: str | None = No
     2. control, bidirectional and other format characters, surrogates and private-use characters
        become spaces; soft hyphens and the like are deleted from inside their words;
     3. tags are removed until nothing changes (SSML, HTML, comments, `<|...|>`, links in
-       brackets, also spelled with fullwidth or look-alike characters); a comparison sign is said
-       in words ("p < alpha" is "p less than alpha"); every other angle bracket is dropped
-       (`strip_markup`);
+       brackets, also spelled with fullwidth or look-alike characters); a comparison sign with a
+       number right next to it is said in words ("x < 5" is "x less than 5"); every other angle
+       bracket is dropped (`strip_markup`);
     4. a `www.` address goes whole, and every other `://` becomes a space;
     5. `[[` and `]]` are broken by a space;
     6. whitespace is collapsed to one line, and a text longer than `limit` (never more than

@@ -6,7 +6,9 @@ Two rounds of independent adversarial review. The first found: U+FFFE/U+FFFF rej
 
 Verification: `ruff check thalovant_skillkit test scripts`, `pytest -q` and the installed-wheel check on the versions the pull request names. Not verified: no translation was checked by a native speaker; no speech engine heard the output; no skill or live hub ran it.
 
-Open: the comparison rules are heuristics about writing, and some text reads both ways. A tag-shaped run with a quoted value (`a<b and c="x" then d>e`) or a one-letter name (`1<x>0`) is still removed, as before. Not the cleaner's: OVOS expands `(a|b)` and `[x]` after filling dialog values; the hub's `clean_speech` still lets `[[ ]]` through; `uv.lock` records 0.39.0.
+**The comparison rule was then narrowed** (owner decision): a sign is said only where a number stands right next to it, and the rules about labels, menu paths, joining words, titles and carrying the words to a later number were deleted with their tests. An independent review of fc89f461 had found words moved onto a number that was not compared ("if sugar is above normal take 2 pills" said as "more than 2 pills" in Hindi, Basque, Bengali and Korean), a `‹` in running text silencing a later sign, a bracketed pair swallowing the sign before a number, and `&lt`/`&gt` before a digit left unread. All are tests now.
+
+Open: comparisons between words are no longer said. A tag-shaped run with a quoted value (`a<b and c="x" then d>e`) is still removed, as before. Not the cleaner's: OVOS expands `(a|b)` and `[x]` after filling dialog values; the hub's `clean_speech` still lets `[[ ]]` through until spec 0.7.0; `uv.lock` records 0.39.0.
 
 ### Transparency Report
 

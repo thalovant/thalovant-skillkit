@@ -115,9 +115,9 @@ def test_strip_markup_loops_to_a_fixed_point_and_leaves_no_bracket():
     assert strip_markup("a <b>c</b> d").split() == ["a", "c", "d"]
     # one pass leaves `<au dio>`, a tag again: the second pass takes it
     assert strip_markup("<au<b>dio src='x'>").strip() == ""
-    # what is left, "< i>talic", has a sign between two words: the comparison it spells is said
-    assert " ".join(strip_markup("<<b>i>talic").split()) == "less than i greater than talic"
-    assert " ".join(strip_markup("x < y > z").split()) == "x less than y greater than z"
+    # what is left, "< i>talic", compares nothing with a number: the brackets go
+    assert " ".join(strip_markup("<<b>i>talic").split()) == "i talic"
+    assert " ".join(strip_markup("x < 5 > z").split()) == "x less than 5 greater than z"
     nested = "<" * 30 + "b" + ">" * 30  # deeper than the pass limit: the brackets still go
     assert "<" not in strip_markup(nested) and ">" not in strip_markup(nested)
     assert strip_markup("&lt;b&gt;") == "&lt;b&gt;"  # entities are the caller's to read first
@@ -595,8 +595,8 @@ def test_the_text_of_a_removed_attribute_list_tag_is_not_read_out(title, said):
     [
         ("Q&A <b>live</b> show", "Q&A live show"),
         ("5 < 6 and 7 > 3", "5 less than 6 and 7 greater than 3"),
-        ("if a<b and c>d", "if a less than b and c greater than d"),
-        ("a=b < c=d", "a=b less than c=d"),
+        ("if a<b and c>d", "if a b and c d"),
+        ("a=b < c=5", "a=b c=5"),
     ],
 )
 def test_what_is_not_a_tag_keeps_every_word(text, said):

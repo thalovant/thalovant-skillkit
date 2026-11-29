@@ -3,7 +3,7 @@
 
 A spec from 0.7.0 says comparisons in words as this cleaner does: its `cases` are cleaned with no
 language and its `lang_cases` with the `lang` they name, except those it marks `"kit": false`. An
-older spec drops comparisons, and the cases that differ for that reason are listed here."""
+older spec drops comparisons, and the case that differs for that reason is listed here."""
 
 import json
 from importlib import resources
@@ -32,9 +32,6 @@ HELD = [case for case in CASES + VECTORS.get("lang_cases", []) if case.get("kit"
 #: By case name, for a spec before 0.7.0 (it has no `lang_cases`).
 SAID_IN_WORDS_HERE = {} if "lang_cases" in VECTORS else {
     "a comparison is words": "5 less than 6 and 7 greater than 3",
-    "a lone bracket is a space": "a less than b",
-    # "<a<a<a...": after the first, a sign between two letters, over and over
-    "nested openers": " ".join(["a less than"] * 9) + " a less\u2026",
 }
 
 

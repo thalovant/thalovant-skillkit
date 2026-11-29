@@ -244,9 +244,10 @@ def strip_tags(text: str, *, lang: str | None = None) -> str:
     Entities are read FIRST. Read afterwards, `&lt;audio src="..."/&gt;` came out of here as a
     whole tag, and so did a tag whose closing bracket alone was written `&gt;`: the next reader
     took the result for markup. Then the markup goes as `safety.strip_markup` takes it: tags until
-    nothing changes, a comparison sign said in the words of `lang` (English without one), every
-    other bracket dropped, `[[` and `]]` broken. At most 2400 characters are read. What comes back
-    is never markup or phoneme syntax, however it is read afterwards.
+    nothing changes, a comparison sign beside a number said in the words of `lang` (English
+    without one), every other angle bracket dropped, `[[` and `]]` broken. At most 2400
+    characters are read. What comes back is never markup or phoneme syntax, however it is read
+    afterwards.
     """
     return _outside.strip_tags(text, lang)
 

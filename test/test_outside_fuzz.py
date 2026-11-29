@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import os
 import random
+import unicodedata
 from collections import Counter
 
 import pytest
 from test_outside_cleaner import unsafe
 
+from thalovant_skillkit import _comparisons
 from thalovant_skillkit.safety import READ_AT_MOST, speakable, strip_markup
 from thalovant_skillkit.ssml import SpeechStyle, speech_parts, strip_tags
 
@@ -38,6 +40,8 @@ PIECES = [
     "而", "で", "と", "설정", "设置", "Réglages", "File", " and ",
     "例子", ".例子", ".com", ".рф", "пример", ".中国", ".한국", "www.例", "了解", "\u0131", "WWW.",
     "万", "亿", "만", "1万", "5000", "元", "-x-", "<p>", "</p>",
+    "≥", "≰", "&le;", "&ge", "‹br", "p‹", "5 ", "5", " mg", "mg/dL", "USD", "pH", "이면", "डिग्री",
+    "H2O", "≤ ", "°C", "million", "分钟", "5‑10", "“", "”", "**5**", "(5)", "|>", "<-", "x=",
 ]
 LANGS = [None, "en-US", "fr-FR", "ko-KR", "ja-JP", "zh-TW", "hi-IN", "th-TH", "bn-BD", "eu-ES",
          "xx", "he-IL", "fa-IR"]
@@ -108,7 +112,12 @@ def check(text: str, limit: int, lang: str | None, other: str | None) -> None:
     assert not unsafe(said), (unsafe(said), ascii(said), context)
     assert len(said) <= min(limit, READ_AT_MOST), context
     assert speakable(said, limit, lang=lang) == said, (ascii(said), context)
-    assert speakable(said, READ_AT_MOST, lang=other) == said, (ascii(said), context, other)
+    # "\u2264" left as written where the words follow a value (its number is before it) may be
+    # said by a later cleaning that names a language with the other word order.
+    follows = _comparisons.language(lang) in _comparisons.AFTER
+    if not (follows and _comparisons.language(other) not in _comparisons.AFTER
+            and any(sign in unicodedata.normalize("NFKD", said) for sign in "\u2264\u2265")):
+        assert speakable(said, READ_AT_MOST, lang=other) == said, (ascii(said), context, other)
     said.encode("utf-8")  # no lone surrogate: it can go on the bus
 
 
@@ -136,6 +145,93 @@ def test_the_markup_steps_are_always_safe_and_settled():
         # it removes and adds words; it never repeats what was written
         digits = Counter(filter(str.isdecimal, marked)) - Counter(filter(str.isdecimal, text))
         assert not digits, (ascii(text), ascii(marked), lang)
+
+
+def test_without_a_number_no_sign_is_said():
+    """A comparison is said only beside a number: with every digit taken out of the input (also as
+    an entity), no word of any language's comparisons can appear."""
+    rng = random.Random(SEED * 1000 + 102)
+    words = {word for row in _comparisons.WORDS.values() for word in row}
+    for _ in range(ROUNDS):
+        text, lang = hostile(rng), rng.choice(LANGS)
+        text = "".join(c for c in unicodedata.normalize("NFKC", text)
+                       if not (c.isdecimal() or c in "&\u221e"))
+        if any(c.isdecimal() for c in unicodedata.normalize("NFKD", text)):
+            continue
+        said = speakable(text, 600, lang=lang)
+        for word in words:
+            assert said.count(word) <= unicodedata.normalize("NFKC", text).count(word) \
+                or word not in said, (word, ascii(said), ascii(text), lang)
+
+
+#: What a value may be written with, per language that puts the words after it.
+_VALUE_PARTS = {
+    "ko": (
+        "mg", "\u00b0C", "\uc2dc\uac04", "\ubd84", "\uc54c", "\uba85", "\uc774\uba74", "\ub3c4",
+        "%", " mg", " \uc2dc\uac04",
+    ),
+    "hi": (
+        "mg", "\u00b0C", " \u0918\u0902\u091f\u0947", " \u092e\u093f\u0928\u091f",
+        " \u0938\u094c", " mg", "%",
+    ),
+    "bn": (
+        "mg", "\u00b0C", " \u0998\u09a3\u09cd\u099f\u09be", " \u09ae\u09bf\u09a8\u09bf\u099f",
+        "\u099f\u09bf", " mg", "%",
+    ),
+    "eu": ("mg", "\u00b0C", " ordu", " minutu", "ko", " mg", "%"),
+}
+#: Words that are no unit: the comparison's words never pass one.
+_OTHER_WORDS = (
+    "alpha", "\uc815\uc0c1", "\u0938\u093e\u092e\u093e\u0928\u094d\u092f", "normala",
+    "\u09b8\u09cd\u09ac\u09be\u09ad\u09be\u09ac\u09bf\u0995",
+)
+
+
+def test_following_words_never_reach_past_the_number_beside_a_sign():
+    """For the languages whose words follow the value: a word stands after a number that the sign
+    stood right before, and no other word, spaced dash or sentence lies between the two."""
+    import re
+
+    rng = random.Random(SEED * 1000 + 103)
+    for _ in range(ROUNDS * 2):
+        lang = rng.choice(sorted(_VALUE_PARTS))
+        words = _comparisons.WORDS[lang]
+        parts, number, beside = [], 7000, set()
+        sign_open = False
+        for _ in range(rng.randint(2, 14)):
+            kind = rng.random()
+            if kind < 0.25:
+                parts.append(rng.choice([" > ", " < ", ">=", " \u2264 ", ">"]))
+                sign_open = True
+                continue
+            if kind < 0.55:
+                number += 1
+                if parts and parts[-1][-1:].isdecimal():
+                    parts.append(" ")  # two numbers, not one long one
+                if sign_open:
+                    beside.add(str(number))
+                parts.append(rng.choice(["", "", "$", "~", "(", "**", "-"]) + str(number)
+                             if sign_open else str(number))
+            elif kind < 0.75:
+                parts.append(rng.choice(_VALUE_PARTS[lang]))
+            elif kind < 0.88:
+                parts.append(" " + rng.choice(_OTHER_WORDS) + " ")
+            else:
+                parts.append(rng.choice([" ", " - ", ". ", ", ", ") ", " \u2014 "]))
+            if parts[-1].strip():  # space alone parts no sign from its number
+                sign_open = False
+        text = "".join(parts)
+        said = speakable(text, 2400, lang=lang)
+        for word in words:
+            for found in re.finditer(re.escape(word), said):
+                before = said[:found.start()]
+                held = [m for m in re.finditer(r"\d+", before) if m.group() in beside]
+                assert held, (ascii(text), ascii(said), lang)
+                between = before[held[-1].end():]
+                for other in words:  # two signs before one value
+                    between = between.replace(other, "")
+                for barrier in (*_OTHER_WORDS, " - ", " \u2014 ", ". ", ", "):
+                    assert barrier not in between, (ascii(barrier), ascii(text), ascii(said))
 
 
 def unsafe_markup(said: str) -> str:
