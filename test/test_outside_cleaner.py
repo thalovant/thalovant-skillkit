@@ -35,7 +35,7 @@ SKILLS_TOO = (
 ).split()
 
 
-def unsafe(said: str, *, addresses: bool = True) -> str:
+def unsafe(said: str, *, addresses: bool = True, controls: bool = True) -> str:
     """What of `said` a speech engine or a screen could read as markup, phonemes or an address,
     in any fold; "" when nothing is."""
     kept = "".join(
@@ -55,6 +55,8 @@ def unsafe(said: str, *, addresses: bool = True) -> str:
             for needle in ("<", ">", "[[", "]]", "://")[: 5 if addresses else 4]:
                 if needle in text:
                     return f"{form}: {needle!r}"
+    if not controls:
+        return ""
     if any(unicodedata.category(c) in ("Cs", "Co") for c in said):
         return "a surrogate or private-use character"
     if any(unicodedata.category(c) == "Cc" for c in said):
@@ -261,15 +263,14 @@ def test_a_sign_that_compares_nothing_is_still_dropped(text, said):
 def test_every_locale_the_fleet_ships_has_its_own_words(lang):
     from thalovant_skillkit import _comparisons
 
-    said = speakable("x 1 < 2 > 3 <= 4 >= 5", 600, lang=lang)
-    assert not unsafe(said)
-    for digit in "12345":
-        assert digit in said
     row = _comparisons.language(lang)
     assert row != "en" or lang.startswith("en"), "no words of its own"
-    for words in _comparisons.WORDS[row]:
-        assert words in said, (words, said)
-    assert speakable(said, 600, lang=lang) == said
+    for sign, words in zip(("<", ">", "<=", ">="), _comparisons.WORDS[row], strict=True):
+        said = speakable(f"x {sign} 5", 600, lang=lang)
+        expected = f"x 5 {words}" if row in _comparisons.AFTER else f"x {words} 5"
+        assert said == expected, (lang, sign)
+        assert not unsafe(said)
+        assert speakable(said, 600, lang=lang) == said
 
 
 @pytest.mark.parametrize(
@@ -739,13 +740,16 @@ def test_the_documented_guard_for_an_older_kit_lets_no_phonemes_through():
     names["KIT_CLEANS"] = False
     names["speakable"] = lambda value, limit=120: value
     texts = ("[[[x]]]", "a [[[hElo]]] b", "[\uffff[hElo]\uffff]", "[\ufffe[x",
-             "<audio src='http://e/x'> [[a]]", "[" * 200, "\uff3b\uff3bx", "&#91;&#91;x")
+             "<audio src='http://e/x'> [[a]]", "[" * 200, "see www.evil.example/x now",
+             "WWW.a.example",
+             "\uff3b\uff3bx", "&#91;&#91;x")
     for cleaner in (lambda value, limit=120: value[:limit], None):
         names["speakable"] = cleaner
         for text in texts:
             for limit in (0, 7, 600):
                 said = names["words"](text, limit, "en")
                 assert len(said) <= limit, ascii(said)
+                assert "www." not in said.lower(), ascii(said)
                 if cleaner is None:  # nothing else cleans: nothing that could matter is left
                     assert not set(said) & set("<>[]&/\\"), ascii(said)
                 said = said.replace("\uffff", "").replace("\ufffe", "")
@@ -1103,6 +1107,85 @@ def test_signs_beside_each_other_settle_at_once(text, lang):
             "> 1,000,000",
             "1,000,000 \u0938\u0947 \u0905\u0927\u093f\u0915",
         ),
+        (
+            "ko",
+            "> 1 \uc2dc\uac0430\ubd84",
+            "1 \uc2dc\uac0430\ubd84 \ucd08\uacfc",
+        ),
+        (
+            "hi",
+            "> 1 \u0918\u0902\u091f\u093e 30 \u092e\u093f\u0928\u091f",
+            "1 \u0918\u0902\u091f\u093e 30 "
+            "\u092e\u093f\u0928\u091f \u0938\u0947 \u0905\u0927\u093f\u0915",
+        ),
+        (
+            "ko",
+            "> 5 kg\ub2f92\uc54c",
+            "5 kg\ub2f92\uc54c",
+        ),
+        (
+            "ko",
+            "> 5 \uc2dc\uac042\uc54c",
+            "5 \uc2dc\uac042\uc54c",
+        ),
+        (
+            "ko",
+            "> 7001\uc2dc\uac04 30 \ubd84 \uac78\ub9bc",
+            "7001\uc2dc\uac04 30 \ubd84 \ucd08\uacfc \uac78\ub9bc",
+        ),
+        (
+            "hi",
+            ">= 1 \u0918\u0902\u091f\u09472 \u092e\u093f\u0928\u091f",
+            "1 \u0918\u0902\u091f\u09472 \u092e\u093f\u0928\u091f \u092f\u093e \u0909\u0938"
+            "\u0938\u0947 \u0905\u0927\u093f\u0915",
+        ),
+        (
+            "eu",
+            "> 7002 ordu7003 minutu7004",
+            "7002 ordu7003 minutu7004",
+        ),
+        (
+            "eu",
+            "> 7002 ordu7003   minutu",
+            "7002 ordu7003 minutu",
+        ),
+        (
+            "ko",
+            "> 1\uc2dc\uac0430\ubd8420\ucd08",
+            "1\uc2dc\uac0430\ubd8420\ucd08 \ucd08\uacfc",
+        ),
+        (
+            "ko",
+            "> 1\uc2dc\uac0430\ubd8420\uc54c",
+            "1\uc2dc\uac0430\ubd8420\uc54c",
+        ),
+        (
+            "hi",
+            ">= 7001 \u0918\u0902\u091f\u09477002 \u092e\u093f\u0928\u091f",
+            "7001 \u0918\u0902\u091f\u09477002 \u092e\u093f\u0928\u091f \u092f\u093e \u0909"
+            "\u0938\u0938\u0947 \u0905\u0927\u093f\u0915",
+        ),
+        (
+            "ko",
+            "> 7001\uc2dc\uac04 7002 \ubd84",
+            "7001\uc2dc\uac04 7002 \ubd84 \ucd08\uacfc",
+        ),
+        (
+            "ko",
+            "> 7001\uc2dc\uac04 7002 > >\ubd84",
+            "7001\uc2dc\uac04 \ucd08\uacfc 7002 \ubd84",
+        ),
+        (
+            "ko",
+            "\u2264 7001\uc2dc\uac04 7002 > >\ubd84",
+            "7001\uc2dc\uac04 \uc774\ud558 7002 \ubd84",
+        ),
+        (
+            "hi",
+            ">= 7001 \u0918\u0902\u091f\u09477002 \u092e\u093f\u0928\u091f%",
+            "7001 \u0918\u0902\u091f\u09477002 \u092e\u093f\u0928\u091f% \u092f\u093e \u0909"
+            "\u0938\u0938\u0947 \u0905\u0927\u093f\u0915",
+        ),
     ],
     ids=ascii,
 )
@@ -1141,6 +1224,54 @@ def test_signs_before_one_long_value_stay_linear(text):
     for lang in ("ko", "hi", "en"):
         strip_markup(text, lang=lang)
     assert time.process_time() - started < 6.0
+
+
+@pytest.mark.parametrize("lang", ["ko", "hi", "eu", "bn"])
+@pytest.mark.parametrize(
+    "text",
+    ["\u2264 \u2265 5", "\u2264\u22645", "\u2264 ( \u2265 5", "\u2264 \u2264 \u2264 5"],
+    ids=ascii,
+)
+def test_a_sign_never_reaches_a_number_past_another_sign(lang, text):
+    assert speakable(text, 600, lang=lang) == text
+    assert strip_markup(text, lang=lang) == text
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("1e-3 > x", "1e-3 greater than x"),
+        ("2.5E+10 < y", "2.5E+10 less than y"),
+        ("6e23 > n", "6e23 greater than n"),
+        ("v1e-3 > x", "v1e-3 x"),
+        ("code-3 > x", "code-3 x"),
+    ],
+)
+def test_a_number_with_an_exponent_is_one_before_the_sign_too(text, said):
+    assert speakable(text, 600, lang="en") == said
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("see www.example.shop\u4f8b\u5b50.com now", "see now"),
+        ("see www.example.com\u4f8b\u5b50 now", "see \u4f8b\u5b50 now"),
+        ("see www.example.\u4e16\u754c now", "see now"),
+    ],
+)
+def test_a_whole_host_goes_before_a_part_of_it(text, said):
+    assert speakable(text, 600) == said
+
+
+@pytest.mark.parametrize(
+    "text, limit",
+    [("\u4ef7\u683c \u4e24\u4e075000\u5143", 6), ("\u4ef7\u683c \u4e09\u4ebf2000\u4e07", 7),
+     ("\u4ef7\u683c \u5341\u4e075000\u5143", 6)],
+)
+def test_no_cut_leaves_a_figure_written_with_numerals_and_digits(text, limit):
+    said = speakable(text, limit)
+    assert said == "\u4ef7\u683c\u2026", said
+    assert speakable(text, 100) == text
 
 
 @pytest.mark.parametrize(

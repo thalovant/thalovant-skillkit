@@ -112,11 +112,9 @@ def check(text: str, limit: int, lang: str | None, other: str | None) -> None:
     assert not unsafe(said), (unsafe(said), ascii(said), context)
     assert len(said) <= min(limit, READ_AT_MOST), context
     assert speakable(said, limit, lang=lang) == said, (ascii(said), context)
-    # "\u2264" left as written where the words follow a value (its number is before it) may be
-    # said by a later cleaning that names a language with the other word order.
-    follows = _comparisons.language(lang) in _comparisons.AFTER
-    if not (follows and _comparisons.language(other) not in _comparisons.AFTER
-            and any(sign in unicodedata.normalize("NFKD", said) for sign in "\u2264\u2265")):
+    # A "\u2264" or "\u2265" left as written may be said by a later cleaning in another
+    # language: what counts as a unit, and where words go, is each language's own.
+    if not any(sign in unicodedata.normalize("NFKD", said) for sign in "\u2264\u2265"):
         assert speakable(said, READ_AT_MOST, lang=other) == said, (ascii(said), context, other)
     said.encode("utf-8")  # no lone surrogate: it can go on the bus
 
@@ -187,6 +185,21 @@ _OTHER_WORDS = (
 )
 
 
+def _is_a_second_part(between: str, number, lang: str) -> bool:
+    before, after = between[:number.start()].rstrip(), between[number.end():].lstrip()
+    return any(before.endswith(first) and after.startswith(seconds)
+               for first, seconds in _comparisons.COMPOUND_UNITS.get(lang, {}).items())
+
+
+def test_the_placement_oracle_rejects_a_word_after_another_number():
+    import re
+
+    second = re.search("7002", " 7002")
+    assert not _is_a_second_part(" 7002", second, "ko")
+    parts = " \uc2dc\uac04 7002\ubd84"
+    assert _is_a_second_part(parts, re.search("7002", parts), "ko")
+
+
 def test_following_words_never_reach_past_the_number_beside_a_sign():
     """For the languages whose words follow the value: a word stands after a number that the sign
     stood right before, and no other word, spaced dash or sentence lies between the two."""
@@ -228,6 +241,9 @@ def test_following_words_never_reach_past_the_number_beside_a_sign():
                 held = [m for m in re.finditer(r"\d+", before) if m.group() in beside]
                 assert held, (ascii(text), ascii(said), lang)
                 between = before[held[-1].end():]
+                for later in re.finditer(r"\d+", between):
+                    # only the second part of a value ("1\uc2dc\uac04 30\ubd84") may stand between
+                    assert _is_a_second_part(between, later, lang), (ascii(text), ascii(said))
                 for other in words:  # two signs before one value
                     between = between.replace(other, "")
                 for barrier in (*_OTHER_WORDS, " - ", " \u2014 ", ". ", ", "):
@@ -236,11 +252,12 @@ def test_following_words_never_reach_past_the_number_beside_a_sign():
 
 def unsafe_markup(said: str) -> str:
     """`unsafe` for the markup steps alone, which leave addresses and control characters."""
-    return unsafe("".join(c if c.isprintable() else " " for c in said), addresses=False)
+    return unsafe(said, addresses=False, controls=False)
 
 
 def test_the_markup_oracle_sees_markup_behind_an_address():
     assert unsafe_markup("https://x") == ""
+    assert unsafe_markup("[\u200d[") and unsafe_markup("<\x00") and unsafe_markup("a\x00b") == ""
     assert unsafe_markup("https://x \uff1caudio\uff1e")
 
 

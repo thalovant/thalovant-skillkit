@@ -510,21 +510,25 @@ def _past_spaces(seen: str, at: int) -> int:
     return _SPACE.match(seen, at).end()  # type: ignore[union-attr]
 
 
-def _number_after(seen: str, at: int,
-                  skip: Callable[[str, int], int] = _past_spaces) -> tuple[int, int]:
-    """Where the number begins that stands right after `seen[:at]` (-1: none does), and how many
-    quotes and brackets open before it."""
-    at = skip(seen, at)
+def _scan_after(seen: str, at: int) -> tuple[int, int]:
+    """Where what may stand between a sign ending at `seen[:at]` and its number ends, and how many
+    quotes and brackets open in it."""
+    at = _past_spaces(seen, at)
     opened = 0
-    for _ in range(_MOST_BETWEEN + 1):
-        if _A_NUMBER.match(seen, at):
-            return at, opened
+    for _ in range(_MOST_BETWEEN):
         between = _BETWEEN.match(seen, at)
-        if not between:
+        if not between or _A_NUMBER.match(seen, at):
             break
         opened += seen[at] in _OPENING_MARKS
-        at = skip(seen, between.end())
-    return -1, 0
+        at = _past_spaces(seen, between.end())
+    return at, opened
+
+
+def _number_after(seen: str, at: int) -> tuple[int, int]:
+    """Where the number begins that stands right after `seen[:at]` (-1: none does), and how many
+    quotes and brackets open before it."""
+    at, opened = _scan_after(seen, at)
+    return (at, opened) if _A_NUMBER.match(seen, at) else (-1, 0)
 
 
 # What the word before a sign does not run back past; "," and ":" only inside a figure.
@@ -550,6 +554,8 @@ def _word_start(seen: str, end: int) -> int:
     return start
 
 
+# "e", "e+" or "e-" after a digit, as in "1e-3".
+_EXPONENT_BEFORE = re.compile(r"\d[eE][+\-−]?\Z")
 # What holds a figure together, between two of its digits.
 _IN_A_FIGURE = frozenset(".,:/'’^×*~〜-–—−")
 
@@ -567,10 +573,16 @@ def _is_a_number(word: str, units: tuple[str, ...]) -> bool:
     if not last:
         return False
     start = last - 1
-    while start and (word[start - 1].isdecimal()
-                     or (word[start - 1] in _IN_A_FIGURE and start >= 2
-                         and word[start - 2].isdecimal())):
-        start -= 1
+    while start:
+        between = word[start - 1] in _IN_A_FIGURE \
+            and word[max(0, start - 2):start - 1].isdecimal()
+        if between or word[start - 1].isdecimal():
+            start -= 1
+            continue
+        exponent = _EXPONENT_BEFORE.search(word, max(0, start - 3), start)
+        if not exponent:
+            break
+        start = exponent.start() + 1  # "1e-3": on to the digit before the "e"
     if start and word[start - 1] in ".," and (start == 1 or not word[start - 2].isalnum()):
         start -= 1  # ".5"
     at = 0
@@ -847,16 +859,38 @@ def _word_end(seen: str, at: int) -> int:
         at = power.end()
 
 
+def _begins_with_a_unit(token: str, units: tuple[str, ...]) -> bool:
+    """Whether `token` is a unit with writing against it ("kg당")."""
+    symbol = _UNIT.match(token)
+    if symbol and not token[symbol.end():symbol.end() + 1].isascii():
+        return True
+    return any(token != unit and token.startswith(unit) for unit in units)
+
+
 def _second_part(seen: str, end: int, at: int, row: str) -> int:
-    """The end of the figure at `seen[at]` when it is the second part of the value that ends at
-    `seen[end]` ("1시간 30분", "2 लाख 50 हज़ार"), or -1: another number is another quantity."""
+    """The end of the second part, written from `seen[at]`, of the value that ends at `seen[end]`
+    ("1시간 30분", "2 लाख 50 हज़ार"): its figure and its unit, at most a space apart. -1 when it
+    is none: another number is another quantity. Further parts written against it are taken with
+    it, and a number against the last that is no part makes it none."""
+    unit = _paired(seen, end, at, row)
+    while unit >= 0:
+        last = _word_end(seen, unit)
+        if not seen[last:last + 1].isdecimal():
+            return last
+        unit = _paired(seen, last, last, row)
+    return -1
+
+
+def _paired(seen: str, end: int, at: int, row: str) -> int:
+    """Where the unit begins of a figure at `seen[at]` that pairs with the unit ending at
+    `seen[end]`, or -1."""
     figure = _FIGURE.match(seen, at)
     if not figure:
         return -1
-    after = _past_spaces(seen, figure.end())
-    for first, second in _compounds(row):
-        if seen.endswith(first, 0, end) and seen.startswith(second, after):
-            return figure.end()
+    unit = figure.end() + (seen[figure.end():figure.end() + 1] == " ")
+    for first, seconds in _compounds(row):
+        if seen.endswith(first, 0, end) and seen.startswith(seconds, unit):
+            return unit
     return -1
 
 
@@ -894,12 +928,22 @@ def _value_end(seen: str, number: int, opened: int, row: str) -> tuple[int, bool
             break
         part = _second_part(seen, end, gap.end(), row)
         if part >= 0:
-            end = _word_end(seen, part)
+            end = part
             continue
         token = seen[gap.end():_word_end(seen, gap.end())].rstrip(".")
         after = gap.end() + len(token)
-        if not token or seen[after:after + 1].isdecimal() \
-                or not (_is_a_unit(token, units, seen, after) or token in _CURRENCY_CODES):
+        if not token:
+            break
+        unit = _is_a_unit(token, units, seen, after) or token in _CURRENCY_CODES
+        if seen[after:after + 1].isdecimal():  # "1 시간30분", "5 kg당2알"
+            part = _second_part(seen, after, after, row) if unit else -1
+            if part >= 0:
+                end = part
+                continue
+            if unit or _begins_with_a_unit(token, units):
+                return None
+            break
+        if not unit:
             break
         end = after
     while end > number and seen[end - 1] == ".":
@@ -997,9 +1041,6 @@ def _say_brackets(text: str, row: str) -> str:
 
 
 _ONE_SIGN = re.compile("[≤≥]")
-# For words that follow their value: a sign that was said leaves a space, so spaces and these
-# signs are passed over together.
-_SPACES_AND_SIGNS = re.compile(r"[\s≤≥]++")
 
 
 def _say_signs(text: str, row: str) -> str:
@@ -1025,19 +1066,18 @@ def _say_signs(text: str, row: str) -> str:
             edit, done = _at_the_sign(text, seen, source, at, at + 1, row, said[seen[at]])
             edits.append(edit)
         return _apply(text, edits)
-    runs: dict[int, int] = {}  # from every place in a run of spaces and signs to its end
-    passed = seen
-    if len(signs) < sum(map(seen.count, "≤≥")):  # a struck sign is not passed over
-        keep = set(signs)
-        passed = "".join("\x01" if char in "≤≥" and at not in keep else char
-                         for at, char in enumerate(seen))
-    for match in _SPACES_AND_SIGNS.finditer(passed):
-        runs.update(dict.fromkeys(range(match.start(), match.end()), match.end()))
     values = _values(seen, row)
-    for at in signs:
-        number, opened = _number_after(seen, at + 1,
-                                       lambda _seen, place: runs.get(place, place))
-        value = values(number, opened) if number >= 0 else None
+    # A sign never reaches a number past another sign. The one reached is not said either: its
+    # words would leave its place, and the first sign would then stand beside the number.
+    reached: set[int] = set()
+    for at in (match.start() for match in _ONE_SIGN.finditer(seen)):
+        stop, opened = _scan_after(seen, at + 1)
+        if seen[stop:stop + 1] in ("≤", "≥"):
+            reached.add(stop)
+            continue
+        if at in reached or _negated(text, source[at]) or not _A_NUMBER.match(seen, stop):
+            continue
+        value = values(stop, opened)
         if value is None:
             continue
         edits.append((source[at], source[at] + 1, " "))
@@ -1198,7 +1238,8 @@ _ASCII_HEAD = re.compile(r"[a-z0-9_\-]*", re.IGNORECASE | re.ASCII)
 _NATIVE_TOP_LEVELS = (
     "рф", "рус", "москва", "сайт", "онлайн", "бел", "укр", "қаз", "срб", "мкд", "бг",
     "ею", "ευ", "ελ",
-    "中国", "中國", "公司", "网络", "網絡", "網路", "在线", "网址", "香港", "台湾", "台灣", "澳門",
+    "中国", "中國", "世界", "公司", "网络", "網絡", "網路",
+    "在线", "网址", "香港", "台湾", "台灣", "澳門",
     "한국", "닷컴", "ไทย", "コム", "みんな", "भारत", "বাংলা", "இந்தியா",
     "مصر", "السعودية", "امارات", "ישראל",
 )
@@ -1210,6 +1251,11 @@ _AFTER_AN_ADDRESS = ".,;:!?)]}'\""
 def _host(labels: list[str]) -> str:
     """The part of `labels`, a dotted run from "www" on, that is a host with a top-level domain,
     or "": a name in its own script may be part of it, writing that merely follows it is not."""
+    end = len(labels)
+    while end and not labels[end - 1][0].isascii():  # a sentence goes on after the address
+        end -= 1
+    if end >= 3 and _TOP_LEVEL.fullmatch(labels[end - 1]):  # also "www.shop.abc\u4f8b.com"
+        return ".".join(labels[:end])
     native = _viewed(_NATIVE_TOP_LEVELS)
     first = len(labels)  # the first label that is not all ASCII
     for at, label in enumerate(labels):
@@ -1227,11 +1273,6 @@ def _host(labels: list[str]) -> str:
             if lowered == top or (top[0] >= "\u0e00" and lowered.startswith(top)):
                 whole = lowered == top
                 return ".".join(labels[:at] + [label if whole else label[:len(top)]])
-    end = len(labels)
-    while end and not labels[end - 1][0].isascii():  # a sentence goes on after the address
-        end -= 1
-    if end >= 3 and _TOP_LEVEL.fullmatch(labels[end - 1]):
-        return ".".join(labels[:end])
     plain = labels[:first]  # the ASCII it begins with, judged by itself
     if first < len(labels):
         head = _ASCII_HEAD.match(labels[first]).group()  # type: ignore[union-attr]
@@ -1290,6 +1331,10 @@ _SENTENCE_ENDS = ".!?\u3002\uff01\uff1f"
 _MULTIPLIERS = frozenset("十百千万亿兆萬億仟佰拾" "만억조천백십")
 
 
+#: Chinese numerals: "\u4e24\u4e07" before "5000" is the same figure's beginning.
+_NUMERALS = frozenset("零〇一二三四五六七八九两兩")
+
+
 def _whole_numbers(kept: str, rest: str) -> str:
     """`kept`, less the figure at its end when `rest` is cut away after it: "1 | 000", "10 | 万",
     "10^ | 6", "1/ | 2", "5- | 10mg". Whatever follows may go on with a number, so a number stays
@@ -1301,13 +1346,17 @@ def _whole_numbers(kept: str, rest: str) -> str:
             or (rest[0] in _SENTENCE_ENDS and (len(rest) == 1 or rest[1].isspace())):
         return kept
     end = len(kept)
+    # "两万 | 5000": numerals and multipliers right before digits that are cut away
+    goes_on = rest[0].isdecimal() and kept[-1] in _MULTIPLIERS | _NUMERALS
     while True:  # one written word at a time, from the end: "1 000 000"
         start = end
         while start and not kept[start - 1].isspace() \
-                and (kept[start - 1] in _MULTIPLIERS or not _east_asian(kept[start - 1])):
+                and (kept[start - 1] in _MULTIPLIERS or kept[start - 1] in _NUMERALS
+                     or not _east_asian(kept[start - 1])):
             start -= 1
-        if not any(map(str.isdecimal, kept[start:end])):
+        if not (goes_on or any(map(str.isdecimal, kept[start:end]))):
             return kept[:end]
+        goes_on = False
         end = start
         while end and kept[end - 1].isspace():
             end -= 1

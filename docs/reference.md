@@ -1164,7 +1164,8 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
    - In French, Italian, Portuguese and Occitan a preposition that ends the words joins the article after it
      ("5 supérieur au seuil", "5 maggiore del limite").
 5. A `www.` address (host and domain) goes whole with its scheme, also with a name or a top-level domain in its own
-   script (`www.пример.рф`; the known ones are listed in `_outside.py`); writing that runs on after it stays. Every
+   script (`www.пример.рф`; a top-level domain in its own script only where it is one listed in `_outside.py`); writing
+   that runs on after it stays. Every
    other `://` becomes a space (one hidden behind marks takes every colon and slash of the text with it).
 6. `[[` and `]]` are broken by a space.
 7. Whitespace is collapsed to one line, a longer text is cut at a word and closed with an ellipsis, and the steps are
@@ -1262,8 +1263,8 @@ another word, a spaced dash, a full stop or another quantity. The sign is droppe
 - a number is written against the value ("5kg당2알");
 - three digits stand a space after the figure ("200 100mg"): one number or two.
 
-A "≤" or "≥" left as written for one of these reasons can be said by a later cleaning that names a language of the other
-word order, since there its number before the sign counts.
+"≤" and "≥" never reach a number past another such sign ("≤ ≥ 5" stays). One left as written can be said by a later
+cleaning that names another language: what counts as a unit, and where the words go, is each language's own.
 
 ### Handing a sentence back: `pass_on`
 
@@ -1333,13 +1334,14 @@ def words(value, limit, lang):
         # through, and U+FFFE/U+FFFF, which the SSML escaper deletes: both are closed here. It
         # also drops comparison signs and folds some writing, which ends with the restart.
         said = speakable(value, limit).replace("\ufffe", " ").replace("\uffff", " ")
+    said = re.sub(r"(?i)(?<![a-z0-9])www[0-9]{0,3}\.\S+", " ", said)  # an address an older kit says
     said = " ".join(said.split())
     said = re.sub(r"([\[\]])(?=\1)", r"\1 ", said)  # every "[[" and "]]", overlapping ones too
     return said[: max(limit, 0)]
 ```
 
-On an older kit the stand-in breaks what could make a voice read phonemes or markup, never exceeds `limit`, and with no
-cleaner at all (before 0.37) keeps only letters, digits and plain punctuation (a `www.` address is then still said).
+On an older kit the stand-in breaks what could make a voice read phonemes or markup, drops `www.` addresses, never
+exceeds `limit`, and with no cleaner at all (before 0.37) keeps only letters, digits and plain punctuation.
 `self.speak_to(..., untrusted=True)` needs no guard only when the kit that speaks is 0.41: it cleans with the new core
 first, also beside an older `ssml`. An older one that is still loaded does not: before 0.38 it has no `untrusted=` and
 raises `TypeError`, and from 0.38 to 0.40.1 it cleans with the older cleaner, which lets `[[ ]]` and `www.` addresses
