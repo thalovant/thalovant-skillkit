@@ -2,33 +2,41 @@
 
 Names, titles and whole sentences come from servers the household controls but also from providers
 it does not, and they end up in speakers that render SSML: a tag or a link in one must never reach
-them. `speakable` is the ONE skill-side cleaner (the hub's router has its own twin with the same
-steps): every skill passes text that came from outside through it before it is spoken, and a
-cleaned text holds no angle bracket, so the kit can never read it as markup. A server URL is typed
-by whoever configures the skill and the token travels with every request: a URL that would leak it,
-reach this machine or reach inside the cluster is refused before a socket opens, and the address
-that is finally dialled is checked again (`vetted_addresses`, `dial_vetted`). Pure functions: no
-OVOS, no network except `vetted_addresses` and `dial_vetted`.
+them. `speakable` is the ONE skill-side cleaner: every skill passes text that came from outside
+through it before it is spoken, and a cleaned text holds no angle bracket and no `[[`, so no speech
+engine can read it as markup or phonemes. A comparison sign is not lost with the markup: it is said
+in words, in the language the skill names (`lang=`). The hub's side (`thalovant-connector-spec`,
+which the home router uses) has its own cleaner; `docs/reference.md` lists where the two differ.
+
+A server URL is typed by whoever configures the skill and the token travels with every request: a
+URL that would leak it, reach this machine or reach inside the cluster is refused before a socket
+opens, and the address that is finally dialled is checked again (`vetted_addresses`,
+`dial_vetted`). Pure functions: no OVOS, no network except `vetted_addresses` and `dial_vetted`.
 
     from thalovant_skillkit.safety import speakable, url_problem
 
-    line = speakable(track["name"])                  # words only, one line, at most 120 characters
-    said = speakable(answer["speech"], 600)          # a whole sentence somebody else wrote
-    why = url_problem(normalize_base_url(typed))     # "" when it may be dialled
+    line = speakable(track["name"], lang=lang)              # words only, one line, at most 120
+    said = speakable(answer["speech"], 600, lang=lang)      # a whole sentence somebody else wrote
+    why = url_problem(normalize_base_url(typed))            # "" when it may be dialled
 
-A skill whose kit floor is older than this module imports it behind a guard (`docs/reference.md`,
-"Older kits"); the guard's fallback strips tags and addresses itself.
+`lang` is 0.41's. A skill whose kit floor is lower checks for it before passing it
+(`docs/reference.md`, "Older kits"); one whose floor is older than this module imports it behind a
+guard, and the guard's fallback strips tags and addresses itself.
 """
 
 from __future__ import annotations
 
-import html
 import ipaddress
 import re
 import socket
 import unicodedata
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
+
+from . import _outside
+
+# Re-exported: skills and tests read them from here.
+from ._outside import BRACKET_LIKE, ELLIPSIS, MAX_TAG_PASSES, READ_AT_MOST  # noqa: F401
 
 __all__ = [
     "MAX_SPOKEN_NAME",
@@ -46,120 +54,59 @@ __all__ = [
 
 #: The longest name (title, show, room) said in one line.
 MAX_SPOKEN_NAME = 120
-#: Nothing beyond this many characters of a value is even looked at.
-READ_AT_MOST = 2400
-#: Tags are removed until nothing changes, and never more often than this.
-MAX_TAG_PASSES = 8
 
-# `<` followed by a letter, `/`, `!` or `?` and closed by `>`: a tag, a comment, a declaration.
-# "5 < 6 and 7 > 3" holds none (its brackets are dropped afterwards, its words are kept).
-_TAG = re.compile(r"<[A-Za-z/!?][^<>]*>")
-#: A tag whose text is an attribute list, closed or not (`<audio src="x.mp3"/`): the whole of it
-#: goes, not only its brackets, so no attribute name and no address in it is read out.
-_ATTRIBUTE_TAG = re.compile(
-    r"<\s*[/!?]?\s*[A-Za-z][\w:.-]*"
-    r"\s+[\w:.-]+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s<>\"']*)"
-    r"(?:\s+[\w:.-]+(?:\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s<>\"']*))?)*\s*/?>?"
-)
-
-_URL = re.compile(r"(?:[a-z][a-z0-9+.-]*://|www\.)\S*", re.IGNORECASE)
-#: Characters that are not an angle bracket but become one when a text is decomposed (NFKD) and
-#: its combining marks dropped, as every fold in the fleet does: "≮audio≯" folds to "<audio>".
-#: `test_safety` walks every code point to prove the set is complete.
-BRACKET_LIKE = frozenset("\u226e\u226f")
-_NOT_SPOKEN = ("Cc", "Cf", "Cs", "Co")
+# A scheme is bounded here so that a long run of letters is not read once from every one of them.
+_URL = re.compile(r"[a-z][a-z0-9+.-]{0,60}://|www\.", re.IGNORECASE)
 
 
 def contains_url(value: Any) -> bool:
-    """Whether `value` carries something address-like (a scheme, `://`, `www.`)."""
+    """Whether `value` carries something address-like (a scheme and `://`, or `www.`)."""
     return isinstance(value, str) and bool(_URL.search(value))
 
 
-def strip_markup(text: str) -> str:
-    """`text` with every tag removed and no angle bracket left.
+def strip_markup(text: str, *, lang: str | None = None) -> str:
+    """`text` with every tag removed, no angle bracket left, and no `[[` or `]]`.
 
     Tags go until nothing changes (a tag built from the pieces around another one, `<au<b>dio>`,
-    goes on the next pass; at most `MAX_TAG_PASSES` passes), then every `<` and `>` that is left
-    becomes a space, and so does a character that would fold into one. Entities are NOT read
-    here: `speakable` and `ssml.strip_tags` read them first, so that `&lt;audio&gt;` is a tag
-    before it is removed.
+    goes on the next pass; at most `MAX_TAG_PASSES` passes). A comparison sign (`<`, `>`, `<=`,
+    `>=`, "\u2264", "\u2265") with a number right next to it is then said in the words of `lang`
+    ("never > 60" is "never greater than 60"; English for a language the kit has no words for, and
+    when `lang` is not given); every other angle bracket becomes a space, and so does a character
+    that would fold into one, and every other "\u2264" and "\u2265" stays as written. `[[` and
+    `]]` (raw phonemes to a voice) are broken by a space. Entities are NOT read here:
+    `speakable` and `ssml.strip_tags` read them first, so that `&lt;audio&gt;` is a tag before it
+    is removed. The rest of the text is left as it was, and the work is linear in its length.
     """
-    for _ in range(MAX_TAG_PASSES):
-        stripped = _TAG.sub(" ", _ATTRIBUTE_TAG.sub(" ", text))
-        if stripped == text:
-            break
-        text = stripped
-    return "".join(" " if c in "<>" or c in BRACKET_LIKE else c for c in text)
+    return _outside.strip_markup(text, lang)
 
 
-#: What closes a text that was cut. NFKC would turn it into three full stops, and a text that was
-#: cut once (by the hub's cleaner, or by this one a moment ago) would come back two characters
-#: longer the second time it is cleaned: the ellipsis is kept as it is.
-ELLIPSIS = "\u2026"
+def speakable(value: Any, limit: int = MAX_SPOKEN_NAME, *, lang: str | None = None) -> str:
+    """`value` as words a voice can say: never markup, phoneme syntax or a scheme address. ""
+    for anything that is not text. Never raises.
 
+    The one cleaner for outside text. `lang` is the language of the reply (`fr-CA`, `zh_TW`); it
+    chooses the words a comparison sign is said with. In this order:
 
-def _skeleton(text: str) -> str:
-    """`text` as "strip the accents" leaves it: NFKD with the combining marks removed."""
-    return "".join(
-        c for c in unicodedata.normalize("NFKD", text)
-        if not unicodedata.combining(c) and unicodedata.category(c)[0] != "M"
-    )
+    1. at most `READ_AT_MOST` characters are read, and their HTML entities until none is left, so
+       an entity-encoded tag (`&lt;audio ...&gt;`) is a tag before it is removed;
+    2. control, bidirectional and other format characters, surrogates and private-use characters
+       become spaces; soft hyphens and the like are deleted from inside their words;
+    3. tags are removed until nothing changes (SSML, HTML, comments, `<|...|>`, links in
+       brackets, also spelled with fullwidth or look-alike characters); a comparison sign with a
+       number right next to it is said in words ("x < 5" is "x less than 5"); every other angle
+       bracket is dropped (`strip_markup`);
+    4. a `www.` address goes whole, and every other `://` becomes a space;
+    5. `[[` and `]]` are broken by a space;
+    6. whitespace is collapsed to one line, and a text longer than `limit` (never more than
+       `READ_AT_MOST`) is cut at a word and closed with an ellipsis. The result is never longer
+       than `limit`.
 
-
-def _fold(text: str) -> str:
-    """`text` folded with NFKC, the ellipsis left alone."""
-    return ELLIPSIS.join(unicodedata.normalize("NFKC", part) for part in text.split(ELLIPSIS))
-
-
-def _cut(text: str, limit: int) -> str:
-    """`text` in at most `limit` characters: cut at a word and closed with an ellipsis."""
-    if len(text) <= limit:
-        return text
-    if limit < 2:
-        return text[:limit]
-    cut = text[: limit - 1]  # the ellipsis is one of the `limit` characters
-    space = cut.rfind(" ")
-    if space >= (limit - 1) * 0.6:
-        cut = cut[:space]
-    return cut.rstrip(" ,;:.-" + ELLIPSIS) + ELLIPSIS
-
-
-def speakable(value: Any, limit: int = MAX_SPOKEN_NAME) -> str:
-    """`value` as words a voice can say, never markup and never an address. "" for anything that
-    is not text.
-
-    The one skill-side cleaner. In this order:
-
-    1. at most `READ_AT_MOST` characters are read (bounded work on a hostile value) and folded
-       with NFKC, so a fullwidth `＜` is the bracket it reads as;
-    2. HTML entities are read once, so an entity-encoded tag (`&lt;audio ...&gt;`, or only its
-       closing `&gt;`) is a tag before it is removed, and the result is folded again (an entity
-       can spell a fullwidth bracket);
-    3. tags are removed until nothing changes, then every remaining `<` and `>` is dropped
-       (`strip_markup`): what comes back never holds an angle bracket, so the kit can never read
-       it as SSML;
-    4. every `://` becomes a space: no address is said or followed;
-    5. control, format, surrogate and private-use characters (bidi overrides included) become
-       spaces;
-    6. whitespace is collapsed to one line, and a text longer than `limit` is cut at a word and
-       closed with an ellipsis. The result is never longer than `limit`.
-
-    Cleaning what was already cleaned changes nothing more (an ellipsis is not folded into three
-    full stops), so a skill may clean a value and the kit clean the sentence it went into.
+    Ordinary writing is not folded or rewritten: Thai and Lao vowels, Chinese and Japanese
+    punctuation, "½", "m²", "1º", "™", Persian and Indic joiners, the Thai zero-width space and
+    emoji sequences come back as they were. Cleaning what was already cleaned changes nothing, so
+    a skill may clean a value and the kit clean the sentence it went into.
     """
-    if not isinstance(value, str):
-        return ""
-    limit = max(0, limit)
-    # Each fold can lengthen a text (U+FDFA becomes eighteen characters): what is looked at
-    # stays bounded AFTER it.
-    text = _fold(value[:READ_AT_MOST])[:READ_AT_MOST]
-    if "&" in text:
-        text = _fold(html.unescape(text))[:READ_AT_MOST]
-    text = strip_markup(text).replace("://", " ")
-    if "://" in _skeleton(text):  # a mark hidden between the colon and the slashes: none is left
-        text = "".join(" " if c in ":/" else c for c in text)
-    text = "".join(" " if unicodedata.category(c) in _NOT_SPOKEN else c for c in text)
-    return _cut(" ".join(text.split()), limit)
+    return _outside.speakable(value, limit, MAX_SPOKEN_NAME, lang)
 
 
 # -- URLs

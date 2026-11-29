@@ -1,5 +1,9 @@
 """The connector spec's shared speech vectors: the hub-side cleaner (`clean_speech`) and this one
-(`speakable`) are held to the same corpus. Read from an installed spec; skipped without it."""
+(`speakable`) are held to the same corpus. Read from an installed spec; skipped without it.
+
+A spec from 0.7.0 says comparisons in words as this cleaner does: its `cases` are cleaned with no
+language and its `lang_cases` with the `lang` they name, except those it marks `"kit": false`. An
+older spec drops comparisons, and the case that differs for that reason is listed here."""
 
 import json
 from importlib import resources
@@ -10,18 +14,25 @@ from thalovant_skillkit.safety import speakable
 from thalovant_skillkit.ssml import strip_tags
 
 
-def _cases() -> list[dict]:
+def _vectors() -> dict:
     try:
         text = (
             (resources.files("thalovant_connector_spec") / "vectors" / "speech.json")
             .read_text(encoding="utf-8")
         )
     except (ModuleNotFoundError, FileNotFoundError, OSError):
-        return []
-    return json.loads(text)["cases"]
+        return {}
+    return json.loads(text)
 
 
-CASES = _cases()
+VECTORS = _vectors()
+CASES = VECTORS.get("cases", [])
+#: Everything this cleaner is held to.
+HELD = [case for case in CASES + VECTORS.get("lang_cases", []) if case.get("kit", True)]
+#: By case name, for a spec before 0.7.0 (it has no `lang_cases`).
+SAID_IN_WORDS_HERE = {} if "lang_cases" in VECTORS else {
+    "a comparison is words": "5 less than 6 and 7 greater than 3",
+}
 
 
 def test_the_vectors_were_found_or_this_run_says_why_it_skips():
@@ -30,9 +41,10 @@ def test_the_vectors_were_found_or_this_run_says_why_it_skips():
     assert len(CASES) >= 27
 
 
-@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+@pytest.mark.parametrize("case", HELD, ids=[c["name"] for c in HELD])
 def test_speakable_gives_what_the_shared_vector_expects(case):
-    assert speakable(case["input"], case.get("limit", 120)) == case["expect"]
+    said = speakable(case["input"], case.get("limit", 120), lang=case.get("lang"))
+    assert said == SAID_IN_WORDS_HERE.get(case["name"], case["expect"])
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
@@ -62,6 +74,7 @@ def test_a_mark_between_the_colon_and_the_slashes_still_breaks_the_address():
 
 
 def test_a_numeric_entity_with_thousands_of_digits_cannot_reach_the_int_limit():
-    """int() refuses more than 4300 digits; the read limit (2400) keeps every entity below it."""
+    """int() refuses more than 4300 digits; the read limit (2400) keeps every entity below it,
+    and the kit's own entity reader refuses a long number before `int` sees it."""
     hostile = "&#" + "9" * 5000
     assert len(speakable(hostile)) <= 120 and len(strip_tags(hostile)) <= 2400

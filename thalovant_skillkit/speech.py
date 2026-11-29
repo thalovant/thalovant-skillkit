@@ -19,12 +19,18 @@ The same message carries speech markup: `utterance_ssml` beside the plain
 """
 from __future__ import annotations
 
+import inspect
 from functools import lru_cache
 from types import SimpleNamespace
 from typing import Any
 
+from . import _outside
 from .message import message_lang
 from .ssml import SSML_KEY, speech_parts
+
+# A hub may still hold an `ssml` from before 0.38 when it reads this module: its `speech_parts`
+# takes neither `untrusted` nor `lang`.
+_PARTS_TAKE_UNTRUSTED = "untrusted" in inspect.signature(speech_parts).parameters
 
 
 def speech_topic() -> str:
@@ -199,7 +205,8 @@ def speak_to(
     the same way, so the tags never reach a client that shows `utterance`.
 
     `untrusted=True` says these are SOMEBODY ELSE'S words (an answer a link
-    relayed, a title, a name): they are cleaned with `safety.speakable` and
+    relayed, a title, a name): they are cleaned with `safety.speakable`, its
+    comparison signs said in the words of `lang`, and
     are never promoted to `utterance_ssml`, whatever they hold. The only
     markup sent with them is the pacing the kit derives from the cleaned
     words under the skill's own `SPEECH_STYLE` (`ssml.outside_parts`). The
@@ -212,9 +219,20 @@ def speak_to(
     place it happens is a test that forgot to bind one.
     """
     lang = lang or message_lang(message)
-    text, ssml = speech_parts(text, getattr(skill, "skill_id", None), untrusted=untrusted,
-                              style=getattr(skill, "SPEECH_STYLE", None) if untrusted else None,
-                              lang=lang)
+    owner = getattr(skill, "skill_id", None)
+    if untrusted:
+        # Cleaned here first, by this release's core, which no older kit can have loaded: a hub
+        # may still hold an `ssml` and a `safety` from before this file, whose cleaner lets raw
+        # phonemes and `www.` addresses through until the restart.
+        words = getattr(text, "plain", text)
+        if isinstance(words, str):
+            text = _outside.speakable(words, _outside.READ_AT_MOST, _outside.READ_AT_MOST, lang)
+    if _PARTS_TAKE_UNTRUSTED:
+        text, ssml = speech_parts(text, owner, untrusted=untrusted,
+                                  style=getattr(skill, "SPEECH_STYLE", None) if untrusted else None,
+                                  lang=lang)
+    else:  # an `ssml` from before 0.38: no pacing
+        text, ssml = speech_parts(text, owner)
     if not text:
         return None
     # Fail before building anything: a reply that cannot be sent should not
