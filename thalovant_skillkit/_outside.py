@@ -84,6 +84,7 @@ _REMEMBERED = 4096
 def view(text: str) -> tuple[str, Sequence[int]]:
     """`text` as a reader that folds it would see it, and the index in `text` of each character.
     The caller never changes what comes back."""
+    text = str.__str__(text)  # a subclass may not be hashable: the words are what is cached
     if text.isascii():
         return text, range(len(text))
     return _recent_view(text) if len(text) <= _REMEMBERED else _view(text)
@@ -1087,7 +1088,7 @@ def strip_markup(text: str, lang: object = None) -> str:
     become the words of `lang`. Entities are not read here. Linear in the length of `text`."""
     if not isinstance(text, str):
         return ""
-    text = _NOT_XML.sub(" ", text)
+    text = _NOT_XML.sub(" ", str.__str__(text))
     for _ in range(MAX_TAG_PASSES):
         if "<" not in text and text.isascii():
             break
@@ -1169,14 +1170,60 @@ def _settle(text: str) -> str:
 
 # The whole run of labels is taken at once, however long, and judged afterwards: no start inside
 # it, and nothing to go back over.
+# A label holds ASCII, or letters of any script. A match stops before a "www." that follows such a
+# letter: that is the next address, written onto the end of this one.
+# (Not IGNORECASE: without re.ASCII it would take the dotless i and the like for ASCII letters.)
 _WWW = re.compile(
-    r"(?<![a-z0-9_@\-])(?<![a-z0-9_\-]\.)www[0-9]{0,3}(?:\.[a-z0-9_\-]++)++",
-    re.IGNORECASE | re.ASCII,
+    r"(?<![A-Za-z0-9_@\-])(?<![A-Za-z0-9_\-]\.)[Ww]{3}[0-9]{0,3}"
+    r"(?:\.(?:(?!(?<=[^\x00-\x7f])[Ww]{3}[0-9]{0,3}\.)[A-Za-z0-9_\-]|[^\x00-\x7f\W])++)++"
 )
 _TOP_LEVEL = re.compile(r"xn--[a-z0-9\-]{2,59}|[a-z]{2,63}", re.IGNORECASE | re.ASCII)
+_ASCII_HEAD = re.compile(r"[a-z0-9_\-]*", re.IGNORECASE | re.ASCII)
+#: Top-level domains written in their own script.
+_NATIVE_TOP_LEVELS = (
+    "рф", "рус", "москва", "сайт", "онлайн", "бел", "укр", "қаз", "срб", "мкд", "бг",
+    "ею", "ευ", "ελ",
+    "中国", "中國", "公司", "网络", "網絡", "網路", "在线", "网址", "香港", "台湾", "台灣", "澳門",
+    "한국", "닷컴", "ไทย", "コム", "みんな", "भारत", "বাংলা", "இந்தியா",
+    "مصر", "السعودية", "امارات", "ישראל",
+)
 _PORT_AND_PATH = re.compile(r"(?::[0-9]{1,5})?(?:[/?#][!-~]*)?")
 _SCHEME_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789+.-")
 _AFTER_AN_ADDRESS = ".,;:!?)]}'\""
+
+
+def _host(labels: list[str]) -> str:
+    """The part of `labels`, a dotted run from "www" on, that is a host with a top-level domain,
+    or "": a name in its own script may be part of it, writing that merely follows it is not."""
+    native = _viewed(_NATIVE_TOP_LEVELS)
+    first = len(labels)  # the first label that is not all ASCII
+    for at, label in enumerate(labels):
+        if label.isascii():
+            continue
+        first = min(first, at)
+        if at < 2:
+            continue
+        head = _ASCII_HEAD.match(label).group()  # type: ignore[union-attr]
+        if head and _TOP_LEVEL.fullmatch(head):  # an address, then writing run onto it
+            return ".".join(labels[:at] + [head])
+        lowered = label.casefold()
+        for top in native:
+            # Chinese, Japanese, Korean and Thai write on without a space.
+            if lowered == top or (top[0] >= "\u0e00" and lowered.startswith(top)):
+                whole = lowered == top
+                return ".".join(labels[:at] + [label if whole else label[:len(top)]])
+    end = len(labels)
+    while end and not labels[end - 1][0].isascii():  # a sentence goes on after the address
+        end -= 1
+    if end >= 3 and _TOP_LEVEL.fullmatch(labels[end - 1]):
+        return ".".join(labels[:end])
+    plain = labels[:first]  # the ASCII it begins with, judged by itself
+    if first < len(labels):
+        head = _ASCII_HEAD.match(labels[first]).group()  # type: ignore[union-attr]
+        plain += [head] if head else []
+    if len(plain) >= 3 and _TOP_LEVEL.fullmatch(plain[-1]):
+        return ".".join(plain)
+    return ""  # "www.example": not safely an address
 
 
 def _remove_www(text: str) -> str:
@@ -1186,10 +1233,12 @@ def _remove_www(text: str) -> str:
     done = 0
     for match in _WWW.finditer(seen):
         start = match.start()
-        labels = match.group().split(".")
-        if start < done or len(labels) < 3 or not _TOP_LEVEL.fullmatch(labels[-1]):
-            continue  # inside the last address's path, or "www.example": not safely an address
-        done = _PORT_AND_PATH.match(seen, match.end()).end()  # type: ignore[union-attr]
+        if start < done:
+            continue  # inside the last address's path
+        host = _host(match.group().split("."))
+        if not host:
+            continue
+        done = _PORT_AND_PATH.match(seen, start + len(host)).end()  # type: ignore[union-attr]
         end = start + len(seen[start:done].rstrip(_AFTER_AN_ADDRESS))
         if seen[max(0, start - 3):start] == "://":
             scheme = start - 3
@@ -1221,6 +1270,11 @@ def _break_schemes(text: str) -> str:
 _SENTENCE_ENDS = ".!?\u3002\uff01\uff1f"
 
 
+#: Chinese, Japanese and Korean number multipliers. One is part of the figure it follows, and
+#: the figure may go on after it.
+_MULTIPLIERS = frozenset("十百千万亿兆萬億仟佰拾" "만억조천백십")
+
+
 def _whole_numbers(kept: str, rest: str) -> str:
     """`kept`, less the figure at its end when `rest` is cut away after it: "1 | 000", "10 | 万",
     "10^ | 6", "1/ | 2", "5- | 10mg". Whatever follows may go on with a number, so a number stays
@@ -1234,7 +1288,8 @@ def _whole_numbers(kept: str, rest: str) -> str:
     end = len(kept)
     while True:  # one written word at a time, from the end: "1 000 000"
         start = end
-        while start and not kept[start - 1].isspace() and not _east_asian(kept[start - 1]):
+        while start and not kept[start - 1].isspace() \
+                and (kept[start - 1] in _MULTIPLIERS or not _east_asian(kept[start - 1])):
             start -= 1
         if not any(map(str.isdecimal, kept[start:end])):
             return kept[:end]
@@ -1300,6 +1355,7 @@ def speakable(value: object, limit: object, default_limit: int, lang: object = N
     """The work of `safety.speakable`, which documents it."""
     if not isinstance(value, str):
         return ""
+    value = str.__str__(value)  # a subclass is read as the string it holds
     try:
         limit = int(limit)  # type: ignore[call-overload]
     except (TypeError, ValueError, OverflowError):
@@ -1323,7 +1379,7 @@ def strip_tags(text: object, lang: object = None) -> str:
     """The work of `ssml.strip_tags`, which documents it."""
     if not isinstance(text, str):
         return ""
-    said = _strip_tags_and_entities(text, lang)
+    said = _strip_tags_and_entities(str.__str__(text), lang)
     # Until another call would change nothing.
     for _ in range(4):
         again = _strip_tags_and_entities(said, lang)

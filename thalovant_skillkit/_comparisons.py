@@ -146,6 +146,9 @@ def language(lang: object) -> str:
     primary = _ALIASES.get(parts[0], parts[0])
     if primary == "zh":
         rest = parts[1:]
+        # What follows a singleton ("-x-", "-u-") is private or an extension, never the script.
+        single = next((at for at, part in enumerate(rest) if len(part) == 1), len(rest))
+        rest = rest[:single]
         by_region = "hans" not in rest and bool({"tw", "hk", "mo"} & set(rest))
         traditional = "hant" in rest or by_region
         return "zh-Hant" if traditional else "zh"

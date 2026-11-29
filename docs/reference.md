@@ -1151,13 +1151,14 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
    かつ, 이면, 이고, 거나, และ, หรือ ...), and is Chinese, Japanese, Korean or Thai at both ends and short
    (`按<确定>键`, `<저장>버튼`), or stands apart from the words around it (`<Le Monde>`, `Press <any key>`,
    `＜お知らせ＞`). Every other bracket becomes a space.
-5. A `www.` address (host and domain) goes whole with its scheme; every other `://` becomes a space (one hidden behind
-   marks takes every colon and slash of the text with it).
+5. A `www.` address (host and domain) goes whole with its scheme, also with a name or a top-level domain in its own
+   script (`www.пример.рф`; the known ones are listed in `_outside.py`); writing that runs on after it stays. Every
+   other `://` becomes a space (one hidden behind marks takes every colon and slash of the text with it).
 6. `[[` and `]]` are broken by a space.
 7. Whitespace is collapsed to one line, a longer text is cut at a word and closed with an ellipsis, and the steps are
    repeated until they change nothing. Neither this cut nor the read limit leaves part of a figure: the number a cut
-   comes right after is left out with whatever is written against it ("1 | 000", "10 | 万", "10^ | 6", "5- | 10mg"),
-   unless its sentence ends there. A figure that is whole is sometimes left out too.
+   comes right after is left out with whatever is written against it ("1 | 000", "10 | 万", "1万 | 5000", "10^ | 6",
+   "5- | 10mg"), unless its sentence ends there. A figure that is whole is sometimes left out too.
 
 These are rules about writing, not a parser of meaning, and some writing reads both ways. Where it does:
 
@@ -1176,7 +1177,7 @@ sees wide and styled letters as written: until 0.41 it saw them folded. Match on
 
 #### Comparison words
 
-`lang` is a tag (`fr-CA`, `zh_TW`, `no`). `zh-TW`, `zh-HK`, `zh-MO` and `zh-Hant` get the traditional words. A language
+`lang` is a tag (`fr-CA`, `zh_TW`, `no`). `zh-TW`, `zh-HK`, `zh-MO` and `zh-Hant` get the traditional words (what follows a singleton such as `-x-` is not read). A language
 with no row, and a call with no `lang`, get the English words: said in the wrong language the sentence still says what
 was written; with the sign dropped it can say the opposite.
 
@@ -1322,7 +1323,20 @@ def words(value, limit, lang):
 
 On an older kit the stand-in breaks what could make a voice read phonemes or markup, never exceeds `limit`, and with no
 cleaner at all (before 0.37) keeps only letters, digits and plain punctuation (a `www.` address is then still said).
-`speak_to(..., untrusted=True)` needs no guard: 0.41's cleans with its own core first, also beside an older `ssml`.
+`self.speak_to(..., untrusted=True)` needs no guard only when the kit that speaks is 0.41: it cleans with the new core
+first, also beside an older `ssml`. An older one that is still loaded does not: before 0.38 it has no `untrusted=` and
+raises `TypeError`, and from 0.38 to 0.40.1 it cleans with the older cleaner, which lets `[[ ]]` and `www.` addresses
+through. Its signature does not tell 0.41 from those, so while an older kit may be loaded give it words already cleaned:
+
+```python
+said = words(answer, 2400, lang)
+if "untrusted" in inspect.signature(self.speak_to).parameters:
+    self.speak_to(message, said, untrusted=True)
+else:  # before 0.38
+    self.speak_to(message, said)
+```
+
+Cleaning twice changes nothing, so this is right on 0.41 too.
 
 Test the signature, not `kit_version()` or `kit_at_least`: they report the package that was imported first, and the
 signature is that of the function the skill will call. Import no new name for this: there is none. `strip_markup` and

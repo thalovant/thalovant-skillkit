@@ -47,7 +47,6 @@ __all__ = [
 
 LOG = logging.getLogger(__name__)
 
-_TAGS = re.compile(r"<[^<>]*>")
 _NUMBER = re.compile(r"\d+")
 
 
@@ -124,7 +123,7 @@ def _markup(template: str, /, **values: Any) -> str:
     # here, from a module no older loaded kit can have.
     from ._outside import strip_markup, unescape
 
-    words = unescape(_TAGS.sub(" ", template.format(**values)))
+    words = unescape(template.format(**values))
     return " ".join(strip_markup(words).split())
 
 

@@ -17,6 +17,7 @@ from thalovant_skillkit.ssml import (
     say,
     speech_parts,
     strip_tags,
+    to_plain,
     validate,
 )
 from thalovant_skillkit.testing import FakeBus, message
@@ -34,7 +35,7 @@ SKILLS_TOO = (
 ).split()
 
 
-def unsafe(said: str) -> str:
+def unsafe(said: str, *, addresses: bool = True) -> str:
     """What of `said` a speech engine or a screen could read as markup, phonemes or an address,
     in any fold; "" when nothing is."""
     kept = "".join(
@@ -51,7 +52,7 @@ def unsafe(said: str) -> str:
             if unicodedata.category(c)[0] != "M" and unicodedata.category(c) != "Cf"
         )
         for text in (folded, bare):
-            for needle in ("<", ">", "[[", "]]", "://"):
+            for needle in ("<", ">", "[[", "]]", "://")[: 5 if addresses else 4]:
                 if needle in text:
                     return f"{form}: {needle!r}"
     if any(unicodedata.category(c) in ("Cs", "Co") for c in said):
@@ -180,12 +181,16 @@ def test_a_sign_that_compares_nothing_is_still_dropped(text, said):
 
 @pytest.mark.parametrize("lang", [*VOICE, *SKILLS_TOO])
 def test_every_locale_the_fleet_ships_has_its_own_words(lang):
+    from thalovant_skillkit import _comparisons
+
     said = speakable("x 1 < 2 > 3 <= 4 >= 5", 600, lang=lang)
     assert not unsafe(said)
     for digit in "12345":
         assert digit in said
-    if not lang.startswith("en"):
-        assert "than" not in said and "equal to" not in said, said
+    row = _comparisons.language(lang)
+    assert row != "en" or lang.startswith("en"), "no words of its own"
+    for words in _comparisons.WORDS[row]:
+        assert words in said, (words, said)
     assert speakable(said, 600, lang=lang) == said
 
 
@@ -557,10 +562,15 @@ def test_a_french_exclamation_before_a_sign_is_not_a_negation():
     assert speakable("x !> 5", 600, lang="fr") == "x inf\u00e9rieur ou \u00e9gal \u00e0 5"
 
 
-@pytest.mark.parametrize("text", ["(<LLN or ALT>)ULN", "<Min and Max> apply"])
-def test_a_pair_joined_by_and_or_or_is_two_comparisons(text):
-    assert speakable(text, 600, lang="en").count(" than") + speakable(
-        text, 600, lang="en").startswith("less than") >= 1
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("(<LLN or ALT>)ULN", "(less than LLN or ALT )ULN"),
+        ("<Min and Max> apply", "less than Min and Max greater than apply"),
+    ],
+)
+def test_a_pair_joined_by_and_or_or_is_two_comparisons(text, said):
+    assert speakable(text, 600, lang="en") == said
 
 
 @pytest.mark.parametrize(
@@ -627,7 +637,10 @@ def test_a_sentence_that_ends_on_a_number_keeps_it():
 
 def test_deeply_nested_markup_a_skill_wrote_does_not_raise():
     text = "<p>" * 3000 + "a" + "</p>" * 3000
-    assert speech_parts(text)[0] == "a" or speech_parts(text)[0] == ""
+    assert speech_parts(text)[0] == "a"
+    assert to_plain(text) == "a"
+    mixed = "<p>one <sub alias='two'>2</sub> three<break/><s>four</s> five</p> six"
+    assert to_plain(mixed) == "one two three four five six"
 
 
 def test_the_documented_guard_for_an_older_kit_lets_no_phonemes_through():
@@ -766,6 +779,116 @@ def test_the_markup_steps_settle_beside_what_xml_cannot_carry(text):
     assert strip_tags(said) == said, ascii(said)
     cleaned = speakable(text, 600)
     assert speakable(cleaned, 600) == cleaned, ascii(cleaned)
+
+
+@pytest.mark.parametrize(
+    "lang, said",
+    [("zh-Hans-CN-x-hant", "x \u5927\u4e8e 5"), ("zh-CN-x-tw", "x \u5927\u4e8e 5"),
+     ("zh-TW-x-hans", "x \u5927\u65bc 5"), ("zh-Hans-TW", "x \u5927\u4e8e 5"),
+     ("zh-u-nu-hant", "x \u5927\u4e8e 5")],
+)
+def test_private_use_and_extension_subtags_choose_no_script(lang, said):
+    assert speakable("x > 5", 600, lang=lang) == said
+
+
+class _Unhashable(str):
+    __hash__ = None  # type: ignore[assignment]
+
+
+@pytest.mark.parametrize("value", ["Caf\u00e9 > 5", "plain > 5", "\uff1cb\uff1e x"])
+def test_a_string_subclass_that_cannot_be_hashed_never_raises(value):
+    odd = _Unhashable(value)
+    assert speakable(odd, 600) == speakable(value, 600)
+    assert strip_markup(odd) == strip_markup(value)
+    assert strip_tags(odd) == strip_tags(value)
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("Visit www.\u4f8b\u5b50.com today", "Visit today"),
+        ("Visit www.\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444/x today", "Visit today"),
+        ("Visit www.b\u00fccher.de today", "Visit today"),
+        ("\u8be6\u89c1www.example.com\u4e86\u89e3", "\u8be6\u89c1 \u4e86\u89e3"),
+        # not safely an address: kept
+        ("www.example.\u3053\u3061\u3089", "www.example.\u3053\u3061\u3089"),
+        ("www.\u4f8b\u5b50", "www.\u4f8b\u5b50"),
+    ],
+)
+def test_a_www_address_with_native_script_labels_goes_too(text, said):
+    assert speakable(text, 600) == said
+    assert speakable(said, 600) == said
+
+
+@pytest.mark.parametrize("unit", ["www.\u4f8b.", "www.\u4f8b.www.a.", "\u4f8bwww.", "www.a\u4f8b."],
+                         ids=ascii)
+def test_native_script_labels_stay_linear(unit):
+    text = unit * (200_000 // len(unit))
+    started = time.process_time()
+    from thalovant_skillkit import _outside
+
+    _outside._remove_www(text)
+    assert time.process_time() - started < 2.0
+
+
+@pytest.mark.parametrize(
+    "text, limit, said",
+    [
+        ("\u4ef7\u683c 1\u4e075000\u5143", 6, "\u4ef7\u683c\u2026"),
+        ("\u4ef7\u683c 3\u4ebf2000\u4e07", 7, "\u4ef7\u683c\u2026"),
+        ("\uac00\uaca9 1\ub9cc5000\uc6d0", 6, "\uac00\uaca9\u2026"),
+        ("\u4ef7\u683c 1\u4e07 \u5143\u6574", 100, "\u4ef7\u683c 1\u4e07 \u5143\u6574"),
+    ],
+)
+def test_no_cut_leaves_a_figure_that_ends_in_a_multiplier(text, limit, said):
+    assert speakable(text, limit) == said
+
+
+@pytest.mark.parametrize(
+    "template",
+    ["<p>5 < 6 and 7 > 3</p>", "<p>5 &lt; 6 and 7 &gt; 3</p>"],
+)
+def test_the_stand_in_for_markup_keeps_a_comparison(template):
+    from thalovant_skillkit.compat import PLAIN_HELPERS
+
+    assert PLAIN_HELPERS["markup"](template) == "5 less than 6 and 7 greater than 3"
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        # a second address glued behind native writing goes too, and the writing stays
+        ("\u8be6\u89c1www.\u4f8b\u5b50.com\u7136\u540ewww.other.org\u4e86",
+         "\u8be6\u89c1 \u7136\u540e \u4e86"),
+        ("see www.example.com.\u7136\u540e", "see .\u7136\u540e"),
+        ("see www.\u4f8b\u5b50.\u4e2d\u56fd\u4e86\u89e3", "see \u4e86\u89e3"),
+        ("www.\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444\u0438\u044f",
+         "www.\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444\u0438\u044f"),
+        ("see www.example.com.1 now", "see www.example.com.1 now"),
+        # the ASCII address a longer run begins with still goes
+        ("see www.example.com.\u4f8b\u5b50.1 now", "see .\u4f8b\u5b50.1 now"),
+        ("\u0131www.example.com", "\u0131"),
+        ("see WWW.\u041f\u0420\u0418\u041c\u0415\u0420.\u0420\u0424 now", "see now"),
+    ],
+)
+def test_native_script_addresses_take_no_writing_with_them(text, said):
+    assert speakable(text, 600) == said
+    assert speakable(said, 600) == said
+
+
+def test_an_unhashable_language_tag_never_raises():
+    assert speakable("x > 5", 600, lang=_Unhashable("fr-FR")) == speakable("x > 5", 600, lang="fr")
+
+
+@pytest.mark.parametrize("unit", ["Ready. Next ", "a \u2014 b ", "9 \u2013 5 "], ids=ascii)
+def test_pacing_a_long_template_stays_linear(unit):
+    from thalovant_skillkit.ssml import SpeechStyle, auto_twin
+
+    style = SpeechStyle(sentence_break="300ms", dash_break="200ms")
+    template = unit * (1_000_000 // len(unit))
+    started = time.process_time()
+    auto_twin(template, style, "en")
+    assert time.process_time() - started < 2.0
 
 
 def test_a_menu_step_may_end_in_an_ellipsis():

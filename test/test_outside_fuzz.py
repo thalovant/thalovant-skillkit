@@ -36,6 +36,8 @@ PIECES = [
     "\u2013", "**", "`", "›", "=>", "< =", "&ltd", "&gtm", "&ltbreak", " > ", "le ", "il ", "o ",
     "a ", "l'", "∼", "〜", "„", "【", "】", "일", " 때", "영하", "평균", "लगभग", "दो", "และ", "时",
     "而", "で", "と", "설정", "设置", "Réglages", "File", " and ",
+    "例子", ".例子", ".com", ".рф", "пример", ".中国", ".한국", "www.例", "了解", "\u0131", "WWW.",
+    "万", "亿", "만", "1万", "5000", "元", "-x-", "<p>", "</p>",
 ]
 LANGS = [None, "en-US", "fr-FR", "ko-KR", "ja-JP", "zh-TW", "hi-IN", "th-TH", "bn-BD", "eu-ES",
          "xx", "he-IL", "fa-IR"]
@@ -138,8 +140,12 @@ def test_the_markup_steps_are_always_safe_and_settled():
 
 def unsafe_markup(said: str) -> str:
     """`unsafe` for the markup steps alone, which leave addresses and control characters."""
-    problem = unsafe("".join(c if c.isprintable() else " " for c in said))
-    return "" if "://" in problem else problem
+    return unsafe("".join(c if c.isprintable() else " " for c in said), addresses=False)
+
+
+def test_the_markup_oracle_sees_markup_behind_an_address():
+    assert unsafe_markup("https://x") == ""
+    assert unsafe_markup("https://x \uff1caudio\uff1e")
 
 
 def test_untrusted_speech_with_pacing_is_always_the_kits_own_markup():

@@ -269,35 +269,35 @@ def to_plain(ssml: str, *, alias: bool = True) -> str:
     if root is None:
         return strip_tags(ssml)
     parts: list[str] = []
-
-    def walk(element: ET.Element) -> None:
+    # An explicit stack, not recursion: markup may be nested thousands deep, and every word of it
+    # counts. It holds elements still to read and the text that follows one.
+    pending: list[ET.Element | str] = [root]
+    while pending:
+        element = pending.pop()
+        if isinstance(element, str):
+            parts.append(element)
+            continue
         tag = _local(element.tag)
         if tag == "break":
             # "。<break/>ソース": the pause paces the voice, it is not a space in the words.
             # A script that writes no space after its mark must read back as written.
             if not (parts and parts[-1][-1:] in _BARE_MARKS):
                 parts.append(_BOUNDARY)
-            return
+            continue
         if tag == "sub":
             spoken = element.get("alias")
             parts.append(spoken if alias and spoken is not None else "".join(element.itertext()))
-            return
+            continue
         edge = tag in ("p", "s")
         if edge:
             parts.append(_BOUNDARY)
+            pending.append(_BOUNDARY)
         if element.text:
             parts.append(element.text)
-        for child in element:
-            walk(child)
+        for child in reversed(element):  # the last one goes in first, so the first comes out first
             if child.tail:
-                parts.append(child.tail)
-        if edge:
-            parts.append(_BOUNDARY)
-
-    try:
-        walk(root)
-    except RecursionError:  # thousands of elements inside one another: the words, without them
-        return strip_tags(ssml)
+                pending.append(child.tail)
+            pending.append(child)
     return _normalize("".join(parts))
 
 
@@ -964,21 +964,30 @@ def _primary(lang: str | None) -> str:
     return (lang or "").replace("_", "-").split("-")[0].lower()
 
 
-def _stops_here(before: str, after: str, lang: str | None, spans: list[str]) -> bool:
-    """Whether the full stop that follows `before` ends a sentence (False: an abbreviation)."""
+_NEXT_CHARACTER = re.compile(r"\s*(\S?)")
+
+
+def _next_character(text: str, at: int) -> str:
+    """The first character from `at` that is not a space, or "": read in place, never a copy of
+    the rest of the line."""
+    return _NEXT_CHARACTER.match(text, at).group(1)  # type: ignore[union-attr]
+
+
+def _stops_here(text: str, stop: int, lang: str | None, spans: list[str]) -> bool:
+    """Whether the full stop at `text[stop]` ends a sentence (False: an abbreviation)."""
     # Read backwards from the stop: a search for "a word at the end" tries every start in the
     # line, which on a long word is quadratic, for every full stop of it.
-    end = len(before) - 1 if before.endswith("\n") else len(before)
+    end = stop - 1 if stop and text[stop - 1] == "\n" else stop
     start = end
-    while start and not (before[start - 1].isspace() or before[start - 1] in _BEFORE_A_WORD):
+    while start and not (text[start - 1].isspace() or text[start - 1] in _BEFORE_A_WORD):
         start -= 1
-    word = before[start:end]
+    word = text[start:end]
     if word.startswith(_SPAN_OPEN):  # a quantity: "9 a.m" keeps its dots, "9 pm" does not
         word = _span_text(spans, int(word.strip(_SPAN_OPEN + _SPAN_CLOSE))).rsplit(" ", 1)[-1]
         if not _DOTTED.match(word):
             return True
     word = word.strip(".")
-    follows = after.lstrip()[:1]
+    follows = _next_character(text, stop + 1)
     if not word:
         return True
     bare = word.lower()
@@ -1008,7 +1017,7 @@ SAY_AS_LANGUAGES = frozenset({"en", "fr", "de", "es", "it", "pt", "nl"})
 _UNIT_SYMBOL = r"(?:°\s?[CFK]|℃|℉|%|km/h|km|cm|kg)(?![\w°])"
 _MONEY_SYMBOL = r"(?:US\$|CA\$|C\$|R\$|[$€£¥])"
 _MONEY_CODE = r"(?:EUR|USD|GBP|CAD|CHF|JPY)"
-_AMOUNT = r"\d(?:[\d.,  ]*\d)?"
+_AMOUNT = r"\d(?:[\d.,\u00a0\u202f]*\d)?"
 _QUANTITY = re.compile(
     r"(?P<date>(?<![\w/.:-])(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/.]\d{1,2}[/.]\d{4})(?![\w/-]))|"
     r"(?P<time>(?<![\w:.,])(?:\d{1,2}:\d{2}(?::\d{2})?(?:\s?[AaPp]\.?[Mm])?"
@@ -1017,7 +1026,7 @@ _QUANTITY = re.compile(
     rf"(?:{_MONEY_SYMBOL}|{_MONEY_CODE}\b)|\x01\s?{_MONEY_SYMBOL}|{_MONEY_SYMBOL}\s?\x01))|"
     rf"(?P<unit>(?:(?<![\w.,])-?\d+(?:[.,]\d+)?|\x01)\s?{_UNIT_SYMBOL})|"
     r"(?P<ordinal>(?<![\w])\d+(?:st|nd|rd|th|er|re|ere|e|ème|è|nd|nde)(?![\w]))|"
-    r"(?P<cardinal>(?<![\d.,])\d{1,3}(?:[,  ]\d{3})+(?:\.\d+)?(?![\d,]))"
+    r"(?P<cardinal>(?<![\d.,])\d{1,3}(?:[,\u00a0\u202f]\d{3})+(?:\.\d+)?(?![\d,]))"
 )
 _ORDINAL_SUFFIX = {
     "en": re.compile(r"^\d+(?:st|nd|rd|th)$"),
@@ -1092,10 +1101,10 @@ def auto_twin(template: str, style: SpeechStyle, lang: str | None = None) -> str
             return match.group(0)
         text = match.group(0)
         if kind == "sentence" and text == "." and not _stops_here(
-                match.string[:match.start()], match.string[match.end():], lang, spans):
+                match.string, match.start(), lang, spans):
             return text
-        if kind == "dash" and match.string[match.end():].lstrip()[:1].isdigit() \
-                and match.string[:match.start()][-1:].isdigit():
+        if kind == "dash" and _next_character(match.string, match.end()).isdigit() \
+                and match.string[max(0, match.start() - 1):match.start()].isdigit():
             return text  # "9 – 5" is a range
         added += 1
         spaced = match.string[match.end():match.end() + 1].isspace()
