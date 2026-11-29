@@ -92,13 +92,40 @@ AFTER = frozenset({"bn", "eu", "hi", "ko"})
 #: Words that belong to the number before them (units, "ten thousand", money), so the comparison
 #: word goes after them too ("60 डिग्री से अधिक"). Only for the `AFTER` languages.
 UNIT_WORDS: dict[str, tuple[str, ...]] = {
-    "bn": ("ডিগ্রি", "শতাংশ", "মিনিট", "ঘণ্টা", "সেকেন্ড", "বছর", "টাকা", "হাজার", "লাখ", "লক্ষ",
+    "bn": ("শত", "শো", "টাকা",
+           "ডিগ্রি", "শতাংশ", "মিনিট", "ঘণ্টা", "সেকেন্ড", "বছর", "টাকা", "হাজার", "লাখ", "লক্ষ",
            "কোটি", "মিলিয়ন"),
-    "eu": ("gradu", "minutu", "ordu", "segundo", "urte", "euro", "mila", "milioi"),
-    "hi": ("डिग्री", "प्रतिशत", "मिनट", "घंटे", "सेकंड", "साल", "रुपये", "हज़ार", "हजार", "लाख",
+    "eu": ("ehun", "azpitik", "gainetik",
+           "gradu", "minutu", "ordu", "segundo", "urte", "euro", "mila", "milioi"),
+    "hi": ("सौ", "नीचे", "ऊपर",
+           "डिग्री", "प्रतिशत", "मिनट", "घंटे", "सेकंड", "साल", "रुपये", "हज़ार", "हजार", "लाख",
            "करोड़", "अरब", "मिलियन"),
     "ko": ("도", "퍼센트", "분", "시간", "초", "세", "살", "원", "만원", "만", "억", "조",
            "천", "백", "천만", "개", "개월", "명", "일", "주", "년", "번", "회"),
+}
+
+#: A preposition that ends a language's words, and what it makes with the article after it
+#: ("supérieur à" + "le" is "supérieur au").
+CONTRACTIONS: dict[str, dict[str, dict[str, str]]] = {
+    "fr": {"à": {"le": "au", "les": "aux"}},
+    "it": {
+        "di": {"il": "del", "lo": "dello", "la": "della", "i": "dei", "gli": "degli",
+               "le": "delle", "l'": "dell'"},
+        "a": {"il": "al", "lo": "allo", "la": "alla", "i": "ai", "gli": "agli", "le": "alle",
+              "l'": "all'"},
+    },
+    "oc": {"a": {"lo": "al", "los": "als"}},
+    "pt": {"a": {"o": "ao", "os": "aos", "a": "à", "as": "às"}},
+}
+
+#: Words that count, in the `AFTER` languages: a value written with them is a number.
+NUMBER_WORDS: dict[str, tuple[str, ...]] = {
+    "bn": ("শত", "শো", "হাজার", "লাখ", "লক্ষ", "কোটি",
+           "মিলিয়ন"),
+    "eu": ("ehun", "mila", "milioi"),
+    "hi": ("सौ", "हज़ार", "हजार", "लाख", "करोड़", "अरब",
+           "मिलियन"),
+    "ko": ("백", "천", "만", "억", "조", "만원", "천만"),
 }
 
 #: Units and number words every language may write after a number.

@@ -13,6 +13,8 @@ from thalovant_skillkit.speech import speak_to
 from thalovant_skillkit.ssml import (
     SpeechStyle,
     looks_like_ssml,
+    pause,
+    say,
     speech_parts,
     strip_tags,
     validate,
@@ -167,7 +169,6 @@ def test_a_comparison_is_said_in_words(text, said):
         ("a < > b", "a b"),
         ("＜お知らせ＞明日は休みです", "お知らせ 明日は休みです"),
         ("。 <특집> 。", "。 특집 。"),
-        ("x \u226e y", "x y"),  # "not less than" is never turned into "less than"
         ("a !> b", "a ! b"),
         ("a |> next", "a | next"),
     ],
@@ -338,14 +339,14 @@ def test_a_number_is_never_cut_in_two_by_the_read_limit():
 
 
 def test_the_trusted_paths_stay_linear_and_do_not_raise():
-    started = time.perf_counter()
+    started = time.process_time()
     looks_like_ssml("<p " + " " * 200_000)
     looks_like_ssml("<" + " " * 200_000)
-    assert time.perf_counter() - started < 1.0
-    started = time.perf_counter()
+    assert time.process_time() - started < 1.0
+    started = time.process_time()
     for text in ("x" * 1800 + " " + "A. b" * 150, "(" * 1200 + "a. B" * 300, "a." * 1200):
         speech_parts(text, untrusted=True, style=SpeechStyle(sentence_break="300ms"), lang="en")
-    assert time.perf_counter() - started < 1.5
+    assert time.process_time() - started < 1.5
     assert speech_parts("<break/> \ud800 ok") == ("ok", None)
     assert validate("<s>\ud800</s>")
 
@@ -367,7 +368,6 @@ def test_the_old_kit_stand_in_for_markup_returns_no_markup():
         ("p-value: << 0.05", "p-value: less than 0.05"),
         ("(>> 100 ng/mL)", "(greater than 100 ng/mL)"),
         ("HbA1c=<7%", "HbA1c less than or equal to 7%"),
-        ("value =>5", "value greater than or equal to 5"),
         ("Caution!>60 \u00b0C burns", "Caution! greater than 60 \u00b0C burns"),
         ("x !>5", "x less than or equal to 5"),
         ("x !<5", "x greater than or equal to 5"),
@@ -531,10 +531,10 @@ def test_the_words_follow_one_quantity_and_no_more(lang, text, said):
                          ids=ascii)
 def test_a_long_value_in_a_language_that_follows_it_stays_linear(unit):
     text = "> 1" + unit * (200_000 // len(unit))
-    started = time.perf_counter()
+    started = time.process_time()
     for lang in ("ko", "hi"):
         strip_markup(text, lang=lang)
-    assert time.perf_counter() - started < 3.0
+    assert time.process_time() - started < 3.0
 
 
 def test_a_french_exclamation_before_a_sign_is_not_a_negation():
@@ -553,11 +553,9 @@ def test_a_pair_joined_by_and_or_or_is_two_comparisons(text):
     [
         "\u6536\u7f29\u538b<\u4e0b\u9650\u65f6\u5fc3\u7387>\u4e2d\u4f4d\u6570",
         "\u6e29\u5ea6<\u4e0b\u9650\u65f6\u6e7f\u5ea6>\u4e0e\u4e0a\u9650",
-        "\ud608\uc555<\ud558\ud55c\uac12 \ub9e5\ubc15>\uc774\uc0c1\uce58",
-        "\u8840\u5727<\u4e0b\u9650\u306e\u8108\u62cd>\u3082\u3046\u4e00\u65b9",
     ],
 )
-def test_a_particle_that_only_begins_the_next_word_makes_no_title(text):
+def test_a_word_for_when_between_two_signs_makes_them_comparisons(text):
     assert speakable(text, 600, lang="en").count(" than") == 2
 
 
@@ -632,10 +630,273 @@ def test_the_documented_guard_for_an_older_kit_lets_no_phonemes_through():
     exec(compile(code, "guard", "exec"), names)  # noqa: S102 - the repository's own page
     names["KIT_CLEANS"] = False
     names["speakable"] = lambda value, limit=120: value
-    for text in ("[[[x]]]", "a [[[hElo]]] b", "[\uffff[hElo]\uffff]", "[\ufffe[x"):
-        said = names["words"](text, 600, "en")
-        said = said.replace("\uffff", "").replace("\ufffe", "")
-        assert "[[" not in said and "]]" not in said, ascii(said)
+    texts = ("[[[x]]]", "a [[[hElo]]] b", "[\uffff[hElo]\uffff]", "[\ufffe[x",
+             "<audio src='http://e/x'> [[a]]", "[" * 200, "\uff3b\uff3bx", "&#91;&#91;x")
+    for cleaner in (lambda value, limit=120: value[:limit], None):
+        names["speakable"] = cleaner
+        for text in texts:
+            for limit in (0, 7, 600):
+                said = names["words"](text, limit, "en")
+                assert len(said) <= limit, ascii(said)
+                if cleaner is None:  # nothing else cleans: nothing that could matter is left
+                    assert not set(said) & set("<>[]&/\\"), ascii(said)
+                said = said.replace("\uffff", "").replace("\ufffe", "")
+                assert "[[" not in said and "]]" not in said, ascii(said)
+        assert names["words"](None, 600, "en") == ""
+
+
+# -- the review of 712590fb ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "lang, text, said",
+    [
+        ("zh", "按<确定>键继续", "按 确定 键继续"),
+        ("ja", "<設定>画面で変更します", "設定 画面で変更します"),
+        ("ko", "<저장>버튼과 <취소>버튼", "저장 버튼과 취소 버튼"),
+        ("th", "กดปุ่ม<ตกลง>เพื่อ", "กดปุ่ม ตกลง เพื่อ"),
+        ("ja", "<お知らせ>本日休業", "お知らせ 本日休業"),
+        ("ja", "＜お知らせ＞本日休業", "お知らせ 本日休業"),
+        ("zh", "按<确定>3次", "按 确定 3次"),
+        ("ja", "<後で>を押す", "後で を押す"),  # a joining word at an end joins nothing
+        ("zh", "玩<和平精英>吗", "玩 和平精英 吗"),
+        ("ja", "血圧<下限の脈拍>もう一方", "血圧 下限の脈拍 もう一方"),  # the price of the rule
+        ("en", "Press <any key> to continue", "Press any key to continue"),
+        ("en", "Type <your password here> and wait", "Type your password here and wait"),
+        ("ru", "Нажмите <любую клавишу> для продолжения",
+         "Нажмите любую клавишу для продолжения"),
+    ],
+)
+def test_a_bracketed_label_is_not_two_comparisons(lang, text, said):
+    assert speakable(text, 600, lang=lang) == said
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ความดัน<ค่าปกติและชีพจร>ค่าสูงสุด",
+        "Si <seuil et valeur> limite",
+        "Wenn <Minimum oder Wert> Maximum",
+        "load <max but rate> min",
+        "خط <الحد والضغط> الحد",
+    ],
+)
+def test_two_comparisons_joined_by_a_word_stay_comparisons(text):
+    assert speakable(text, 600, lang="en").count(" than") == 2
+
+
+@pytest.mark.parametrize(
+    "lang, text, said",
+    [
+        ("ko", "온도 > 영하 5도", "온도 영하 5도 초과"),
+        ("ko", "혈압 > 평균 120", "혈압 평균 120 초과"),
+        ("ko", "혈당 > 180 mg/dL 일 때", "혈당 180 mg/dL 초과 일 때"),
+        ("ko", "> 3 일 경우", "3 초과 일 경우"),
+        ("ko", "> 3 일", "3 일 초과"),
+        ("ko", "5분 < 대기", "5분 초과 대기"),  # five is less than the wait: said of the five
+        ("ko", "5분 >= 대기", "5분 이하 대기"),
+        ("hi", "तापमान > लगभग 5 डिग्री", "तापमान लगभग 5 डिग्री से अधिक"),
+        ("hi", "> दो सौ रुपये", "दो सौ रुपये से अधिक"),
+        ("hi", "तापमान < शून्य से 5 डिग्री नीचे", "तापमान शून्य से 5 डिग्री नीचे से कम"),
+        ("hi", "5 मिनट < इंतज़ार", "5 मिनट से अधिक इंतज़ार"),
+        ("bn", "তাপমাত্রা > প্রায় 5 ডিগ্রি", "তাপমাত্রা প্রায় 5 ডিগ্রি এর বেশি"),
+        ("eu", "tenperatura > gutxi gorabehera 5 gradu",
+         "tenperatura gutxi gorabehera 5 gradu baino handiagoa"),
+        ("ko", "부하 > 한계 초과 시", "부하 한계 초과 초과 시"),  # no number: past one word only
+        ("hi", "भार > सीमा होने पर", "भार सीमा से अधिक होने पर"),
+    ],
+)
+def test_a_value_after_leading_words_is_carried_to_its_number(lang, text, said):
+    assert speakable(text, 600, lang=lang) == said
+
+
+@pytest.mark.parametrize(
+    "lang, text, said",
+    [
+        ("bn", "> প্রায় দুই হাজার টাকা",
+         "প্রায় দুই হাজার টাকা এর বেশি"),
+        ("hi", "> करीब पाँच लाख",
+         "करीब पाँच लाख से अधिक"),
+    ],
+)
+def test_a_value_counted_in_words_is_carried_to_its_number_word(lang, text, said):
+    assert speakable(text, 600, lang=lang) == said
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("Go to Settings\n > display now", "Go to Settings greater than display now"),
+        ("Menu\n>x", "Menu greater than x"),
+        ("a Settings\n\n> Wi-Fi > b", "a Settings Wi-Fi greater than b"),
+        ("\"Settings\"\n> A", "\"Settings\" A"),
+        ("Settings >\nDisplay", "Settings, Display"),
+        ("Settings\t> Display", "Settings, Display"),
+    ],
+)
+def test_a_menu_path_never_reaches_across_a_line_to_its_first_step(text, said):
+    assert speakable(text, 600) == said
+    assert " ".join(strip_markup(text).split()) == said
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["&amp\uffffx", "&amp;amp\U0001ffffcom", "&amp\ud800srcl", "&amp\ufffe\u3164x",
+     "&copy\uffff1", "&amp&amp\uffffx"],
+)
+def test_the_markup_steps_settle_beside_what_xml_cannot_carry(text):
+    """A name without its `;` is left before a letter; a character that becomes a space between
+    them must not leave one that the next call reads."""
+    said = strip_tags(text)
+    assert strip_tags(said) == said, ascii(said)
+    cleaned = speakable(text, 600)
+    assert speakable(cleaned, 600) == cleaned, ascii(cleaned)
+
+
+def test_a_menu_step_may_end_in_an_ellipsis():
+    assert speakable("Menu > Save As... > PDF", 600) == "Menu, Save As..., PDF"
+    assert speakable("Menu > Display. Load > limit", 600) == (
+        "Menu, Display. Load greater than limit")
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("The HTML \u2039a> element", "The HTML \u2039a element"),
+        ("List\u2039String>", "List\u2039String"),
+        ("\u2039br>", "\u2039br"),
+        ("use \u2039b>bold\u2039/b> now", "use \u2039b bold\u2039/b now"),
+        ('\u2039a href="x"> link', '\u2039a href="x" link'),
+        ("\u2039 quoted \u203a > 5", "\u2039 quoted \u203a greater than 5"),
+    ],
+)
+def test_a_sign_that_closes_a_neutralised_tag_is_dropped(text, said):
+    assert speakable(text, 600, lang="en") == said
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [("Version 2.0 => 3.0", "Version 2.0 = 3.0"), ("value =>5", "value = 5"),
+     ("x => y", "x = y")],
+)
+def test_an_equals_arrow_is_an_arrow(text, said):
+    assert speakable(text, 600, lang="en") == said
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("x < = 5", "x less than or equal to 5"),
+        ("x > = y", "x greater than or equal to y"),
+        ("before < \u223c60", "before less than \u223c60"),
+        ("< \u301c60", "less than \u301c60"),
+        ("> \u201e60\u201c", "greater than \u201e60\u201c"),
+        ("> \u301060\u3011", "greater than \u301060\u3011"),
+        ("x \u226e y", "x greater than or equal to y"),
+        ("x \u226f y", "x less than or equal to y"),
+    ],
+)
+def test_signs_that_were_still_lost(text, said):
+    assert speakable(text, 600, lang="en") == said
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("R&ltd.", "R& ltd."),
+        ("?x&gtm=1", "?x& gtm=1"),
+        ("a?b=1&lt=2", "a?b=1& lt=2"),
+        ("a?x=1&copycat=2&sect=3", "a?x=1&copycat=2&sect=3"),
+        ("&ltbreak time=1s&gt now", "now"),  # a tag written this way is still a tag
+        ("&ltaudio src=x&gt now", "now"),
+        ("&lt/speak&gt now", "now"),
+        ("5 &lt 6", "5 less than 6"),
+        ("Tom &amp Jerry", "Tom & Jerry"),
+    ],
+)
+def test_a_name_without_its_semicolon_adds_no_words(text, said):
+    assert speakable(text, 600, lang="en") == said
+    assert speakable(said, 600, lang="en") == said
+
+
+@pytest.mark.parametrize(
+    "lang, text, said",
+    [
+        ("fr", "x > le maximum", "x sup\u00e9rieur au maximum"),
+        ("fr", "x < les valeurs", "x inf\u00e9rieur aux valeurs"),
+        ("fr", "x <= le seuil", "x inf\u00e9rieur ou \u00e9gal au seuil"),
+        ("fr", "x >= les 10", "x sup\u00e9rieur ou \u00e9gal aux 10"),
+        ("fr", "x > la limite", "x sup\u00e9rieur \u00e0 la limite"),
+        ("fr", "x > l'objectif", "x sup\u00e9rieur \u00e0 l'objectif"),
+        ("it", "x > il limite", "x maggiore del limite"),
+        ("it", "x > i limiti", "x maggiore dei limiti"),
+        ("it", "x < la soglia", "x minore della soglia"),
+        ("it", "x > l'obiettivo", "x maggiore dell'obiettivo"),
+        ("it", "x >= il limite", "x maggiore o uguale al limite"),
+        ("it", "x <= gli altri", "x minore o uguale agli altri"),
+        ("pt", "x <= o limite", "x menor ou igual ao limite"),
+        ("pt", "x >= a m\u00e9dia", "x maior ou igual \u00e0 m\u00e9dia"),
+        ("pt", "x >= a", "x maior ou igual a a"),  # a letter, not an article
+        ("pt", "x > o limite", "x maior que o limite"),
+        ("es", "x > el l\u00edmite", "x mayor que el l\u00edmite"),
+    ],
+)
+def test_a_preposition_and_the_article_after_it_are_one_word(lang, text, said):
+    assert speakable(text, 600, lang=lang) == said
+    assert speakable(said, 600, lang=lang) == said
+
+
+@pytest.mark.parametrize(
+    "lang, text, said",
+    [
+        ("en", "Settings > Display", "Settings, Display"),
+        ("en", "Go to Settings > Wi-Fi.", "Go to Settings, Wi-Fi."),
+        ("en", "Settings > Display > Night mode", "Settings, Display, Night mode"),
+        ("en", "Open Settings>Network & internet>Wi-Fi",
+         "Open Settings, Network & internet, Wi-Fi"),
+        ("en", "File > Save", "File, Save"),
+        ("fr", "R\u00e9glages > Affichage", "R\u00e9glages, Affichage"),
+        ("de", "Einstellungen > Anzeige", "Einstellungen, Anzeige"),
+        ("ko", "\uc124\uc815 > \ud654\uba74", "\uc124\uc815, \ud654\uba74"),
+        ("zh", "\u8bbe\u7f6e > \u663e\u793a", "\u8bbe\u7f6e\uff0c\u663e\u793a"),
+        ("ja", "\u8a2d\u5b9a > \u753b\u9762", "\u8a2d\u5b9a\u3001\u753b\u9762"),
+    ],
+)
+def test_a_menu_path_is_said_with_a_pause(lang, text, said):
+    assert speakable(text, 600, lang=lang) == said
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["LDL > HDL", "Treatment > Placebo", "Gold > Silver > Bronze", "File size > limit",
+     "Settings > 5", "Wert > Maximum", "smokers > former smokers > never smokers",
+     "the settings > defaults"],
+)
+def test_what_is_no_menu_path_is_still_compared(text):
+    assert " greater than " in speakable(text, 600, lang="en")
+
+
+def test_a_speak_to_beside_an_older_ssml_cleans_with_the_new_core_first(monkeypatch):
+    """An `ssml` from 0.38 to 0.40.1 takes `untrusted` and cleans with the old cleaner, which
+    lets `[[ ]]` and `www.` through until the restart."""
+    from thalovant_skillkit import speech as module
+
+    def old_speech_parts(text, owner=None, *, untrusted=False, style=None, lang=None):
+        return text, None  # as an old cleaner would leave these
+
+    monkeypatch.setattr(module, "speech_parts", old_speech_parts)
+
+    class Skill:
+        skill_id = "demo"
+        SPEECH_STYLE = None
+        _bus = FakeBus()
+
+    asked = message("x", lang="fr-FR")
+    said = speak_to(Skill(), asked, "[[ a ]] www.evil.example jamais > 60", untrusted=True)
+    assert said.data["utterance"] == "[ [ a ] ] jamais sup\u00e9rieur \u00e0 60"
+    speech = say("[[ b ]]", pause("1s"))
+    assert speak_to(Skill(), asked, speech, untrusted=True).data["utterance"] == "[ [ b ] ]"
+    assert speak_to(Skill(), asked, "[[ own ]]").data["utterance"] == "[[ own ]]"
 
 
 def test_speakable_keeps_its_old_call_shapes():
@@ -866,17 +1127,18 @@ HOSTILE_UNITS = [
 
 
 def _timed(text: str, bound: float, about: object) -> None:
-    """Every entry point on `text`, each within `bound` seconds. A quadratic step takes minutes."""
+    """Every entry point on `text`, each within `bound` seconds of this process's own time (a busy
+    machine does not fail it). A quadratic step takes minutes."""
     for step in (strip_markup, lambda t: strip_markup("> 1" + t, lang="ko"), contains_url):
-        started = time.perf_counter()
+        started = time.process_time()
         said = step(text)
-        assert time.perf_counter() - started < bound, about
+        assert time.process_time() - started < bound, about
         if isinstance(said, str):
             assert "<" not in said and ">" not in said and "[[" not in said, about
     for step in (speakable, strip_tags):  # both read 2400 characters, however long the text
-        started = time.perf_counter()
+        started = time.process_time()
         step(text)
-        assert time.perf_counter() - started < 1.0, about
+        assert time.process_time() - started < 1.0, about
 
 
 @pytest.mark.parametrize("unit", HOSTILE_UNITS, ids=ascii)

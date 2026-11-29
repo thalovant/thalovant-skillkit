@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import random
+from collections import Counter
 
 import pytest
 from test_outside_cleaner import unsafe
@@ -31,6 +32,10 @@ PIECES = [
     "می", "\u0600", "क्", "温度", "特集", "한",
     "ㅑ", "\U0001f468", "\U0001f3f4", "\U000e0067", "\U000e0062", "\U000e007f",
     "\U000e0001", "\ufe0f", "\U0001d41a", "\U0001d7d4", "‹", "〈", "≤",
+    "\uffff", "\ufffe", "\U0001ffff", "\u3164", "\u115f", "\u2065", "\ufff0", "/=", "<<", ">>",
+    "\u2013", "**", "`", "›", "=>", "< =", "&ltd", "&gtm", "&ltbreak", " > ", "le ", "il ", "o ",
+    "a ", "l'", "∼", "〜", "„", "【", "】", "일", " 때", "영하", "평균", "लगभग", "दो", "และ", "时",
+    "而", "で", "と", "설정", "设置", "Réglages", "File", " and ",
 ]
 LANGS = [None, "en-US", "fr-FR", "ko-KR", "ja-JP", "zh-TW", "hi-IN", "th-TH", "bn-BD", "eu-ES",
          "xx", "he-IL", "fa-IR"]
@@ -126,6 +131,9 @@ def test_the_markup_steps_are_always_safe_and_settled():
         assert strip_tags(words, lang=lang) == words, (ascii(words), ascii(text), lang)
         marked = strip_markup(text, lang=lang)
         assert strip_markup(marked, lang=lang) == marked, (ascii(text), lang)
+        # it removes and adds words; it never repeats what was written
+        digits = Counter(filter(str.isdecimal, marked)) - Counter(filter(str.isdecimal, text))
+        assert not digits, (ascii(text), ascii(marked), lang)
 
 
 def unsafe_markup(said: str) -> str:

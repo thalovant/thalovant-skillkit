@@ -220,14 +220,18 @@ def speak_to(
     """
     lang = lang or message_lang(message)
     owner = getattr(skill, "skill_id", None)
+    if untrusted:
+        # Cleaned here first, by this release's core, which no older kit can have loaded: a hub
+        # may still hold an `ssml` and a `safety` from before this file, whose cleaner lets raw
+        # phonemes and `www.` addresses through until the restart.
+        words = getattr(text, "plain", text)
+        if isinstance(words, str):
+            text = _outside.speakable(words, _outside.READ_AT_MOST, _outside.READ_AT_MOST, lang)
     if _PARTS_TAKE_UNTRUSTED:
         text, ssml = speech_parts(text, owner, untrusted=untrusted,
                                   style=getattr(skill, "SPEECH_STYLE", None) if untrusted else None,
                                   lang=lang)
-    else:
-        if untrusted:  # cleaned here, from the core no older kit can have loaded; no pacing
-            words = getattr(text, "plain", text)
-            text = _outside.speakable(words, _outside.READ_AT_MOST, _outside.READ_AT_MOST, lang)
+    else:  # an `ssml` from before 0.38: no pacing
         text, ssml = speech_parts(text, owner)
     if not text:
         return None

@@ -1122,7 +1122,10 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
 
 #### What `speakable` does
 
-1. At most 2400 characters are read. HTML entities are read until none is left.
+1. At most 2400 characters are read. HTML entities are read until none is left. A name without its `;` before an ASCII
+   letter, digit or `=` is left as written, as in an attribute (`&copycat`, `?a=1&sect=2`); where that name is `&lt` or
+   `&gt` it is still read when it spells a tag (`&ltbreak`), and is otherwise broken after its `&`, so no words appear
+   from `R&ltd.` or `?x&gtm=1`.
 2. Control, bidirectional and other format characters, surrogates, private-use characters and U+FFFE/U+FFFF become
    spaces. Soft hyphens and word joiners are deleted. A zero-width joiner or non-joiner stays after a character outside
    ASCII or before one; a zero-width space stays beside Thai, Lao, Myanmar or Khmer; tag characters stay in a flag.
@@ -1131,13 +1134,23 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
    boolean words, also left unclosed when that clear; links and addresses in brackets. After "< " only a known tag with
    an attribute of its own, `< br />` or `< /speak >`. Wide and look-alike brackets count.
 4. A `<`, `>`, `<=`, `>=` that compares something is said in words ("Comparison words"). That is a sign with a value
-   after it: a number, a word, a currency or math symbol, also behind markdown marks or its own sign ("< **60**",
-   "< -5", "> |x|"); also `=<` (at most), `=>` before a number (at least), `<<` and `>>` (said once), `≮` and `≯`
-   before a number, a range written "25-<30" and a sign after a long dash ("5 mg—>10 mg"). `!>` after a space is "not
-   greater than" (at most); in French, which spaces its "!", only with a space after the sign too. Not said: arrows and
-   runs (`->`, `=>` before a word, `<>`, `>>>`), faces (`>_<`, "love you <3"; a lone "<3" is "less than 3"), a line quoted with `>` (before a capitalised word), a tag that was cut off (a space,
-   then `<` against a known tag name, as in "a word <b"), brackets around a phrase or a title (`<Le Monde>`,
-   `＜お知らせ＞`, `영화 <기생충>을`) and brackets with no value after them. Every other bracket becomes a space.
+   after it: a number, a word, a currency or math symbol, also behind quotes, brackets, markdown marks or its own sign
+   ("< **60**", "< -5", "> „60“", "> |x|"); also `< =` written apart, `=<` (at most), `<<` and `>>` (said once), `≮`
+   and `≯` (at least, at most) before a number or between two words, a range written "25-<30" and a sign after a long
+   dash ("5 mg—>10 mg"). `!>` after a space is "not greater than" (at most); in French, which spaces its "!", only with
+   a space after the sign too. A **menu path** is said as a pause ("Settings, Display"): a `>` whose step before is
+   where a menu starts (`settings`, `preferences`, `menu`, `file`, `configuration` and their like in the fleet's
+   languages, with a capital where the script has capitals), and each further step of the same path. Other chains
+   ("LDL > HDL", "Gold > Silver > Bronze") are comparisons. In French, Italian, Portuguese and Occitan a preposition
+   that ends the words joins the article after it ("supérieur au seuil", "maggiore del limite", "igual à média").
+   Not said: arrows and runs (`->`, `=>`, `<>`, `>>>`), faces (`>_<`, "love you <3"; a lone "<3" is "less than 3"), a
+   `>` that closes a `‹` (how a service shows a tag it neutralised: "‹br>"), a line quoted with `>` (before a
+   capitalised word), a tag that was cut off (a space, then `<` against a known tag name, as in "a word <b"), brackets
+   around a label, a title or a phrase, and brackets with no value after them. A **label** is a tight pair that holds
+   no digit, no sentence punctuation and no word that joins two comparisons (`and`, `or`, `but`, 且, 而, 和, 或, 时, で,
+   かつ, 이면, 이고, 거나, และ, หรือ ...), and is Chinese, Japanese, Korean or Thai at both ends and short
+   (`按<确定>键`, `<저장>버튼`), or stands apart from the words around it (`<Le Monde>`, `Press <any key>`,
+   `＜お知らせ＞`). Every other bracket becomes a space.
 5. A `www.` address (host and domain) goes whole with its scheme; every other `://` becomes a space (one hidden behind
    marks takes every colon and slash of the text with it).
 6. `[[` and `]]` are broken by a space.
@@ -1146,8 +1159,13 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
    comes right after is left out with whatever is written against it ("1 | 000", "10 | 万", "10^ | 6", "5- | 10mg"),
    unless its sentence ends there. A figure that is whole is sometimes left out too.
 
-These are rules about writing, not a parser of meaning. Some writing reads both ways (a title in angle brackets and two
-comparisons look alike in Chinese; a quoted line and "more than" look alike); the rules lean toward saying the sign.
+These are rules about writing, not a parser of meaning, and some writing reads both ways. Where it does:
+
+- A label in angle brackets and two comparisons look alike in Chinese, Japanese, Korean and Thai. A short pair with no
+  digit and no joining word is taken as a label, so "血圧<下限の脈拍>もう一方" loses both signs.
+- A quoted line and "more than" look alike: before a capitalised word a line's first `>` is the quote.
+- A menu path that does not start at one of the listed roots is said as comparisons.
+- A comparison whose first step is one of those roots, with a word after the sign ("Settings > defaults"), is a pause.
 
 Nothing else is rewritten: the text is **not** NFKC-folded. The rules look at a folded view of it and change only what
 they find.
@@ -1213,11 +1231,12 @@ was written; with the sign dropped it can say the opposite.
 | `zh-Hant` | 小於 | 大於 | 小於等於 | 大於等於 | no |
 
 None of these rows has been checked by a native speaker: they were written with the code. Check first the ones marked
-"unsure". In `bn`, `eu`, `hi` and `ko` the words follow the whole value they compare with: the number, its currency, units, the
-number and unit words listed in `_comparisons.UNIT_WORDS` ("10 만원 초과", "60 डिग्री से अधिक"), which want checking too, and
-before a Korean particle written against it ("200 초과이면"). A value the rules do not know to be longer ends at its first
-word, and the words follow that. The words are one fixed
-form each: nothing agrees them with a noun.
+"unsure". In `bn`, `eu`, `hi` and `ko` the words follow the whole value they compare with: up to three words that lead to its
+number ("영하 5도 초과", "लगभग 5 डिग्री से अधिक"), the number, its currency and units, the number and unit words listed in
+`_comparisons.UNIT_WORDS` ("10 만원 초과"), which want checking too, and they stand before a Korean particle written
+against it ("200 초과이면"). A value with no number takes the next word only; and where the number is before the sign
+instead ("5분 < 대기") the words are said of it, turned round ("5분 초과 대기"). A value the rules do not know to be
+longer ends at its first word, and the words follow that.
 
 ### Handing a sentence back: `pass_on`
 
@@ -1260,10 +1279,11 @@ Ask the loaded function, once, at import:
 ```python
 import inspect
 import re
+import unicodedata
 
 try:
     from thalovant_skillkit.safety import speakable
-except ImportError:  # a kit before 0.37 has no cleaner: the skill's own fallback
+except ImportError:  # a kit before 0.37 has no cleaner
     speakable = None
 
 #: The 0.41 cleaner is loaded: it says comparisons in words and needs no wrapper.
@@ -1273,12 +1293,27 @@ KIT_CLEANS = speakable is not None and "lang" in inspect.signature(speakable).pa
 def words(value, limit, lang):
     if KIT_CLEANS:
         return speakable(value, limit, lang=lang)
-    # An older kit, still loaded until the pod restarts. Its cleaner lets raw phonemes through,
-    # and U+FFFE/U+FFFF, which the SSML escaper deletes: both are closed here. It also drops
-    # comparison signs and folds some writing, which ends with the restart.
-    said = speakable(value, limit).replace("\ufffe", " ").replace("\uffff", " ")
-    return re.sub(r"([\[\]])(?=\1)", r"\1 ", said)  # every "[[" and "]]", overlapping ones too
+    if not isinstance(value, str):
+        return ""
+    if speakable is None:
+        # Nothing else cleans: only letters, marks, digits and plain punctuation are kept.
+        said = "".join(
+            c if c in " .,;:!?'\"()%\u00b0+-" or unicodedata.category(c)[0] in "LMN" else " "
+            for c in value[:2400]
+        )
+    else:
+        # An older kit, still loaded until the pod restarts. Its cleaner lets raw phonemes
+        # through, and U+FFFE/U+FFFF, which the SSML escaper deletes: both are closed here. It
+        # also drops comparison signs and folds some writing, which ends with the restart.
+        said = speakable(value, limit).replace("\ufffe", " ").replace("\uffff", " ")
+    said = " ".join(said.split())
+    said = re.sub(r"([\[\]])(?=\1)", r"\1 ", said)  # every "[[" and "]]", overlapping ones too
+    return said[: max(limit, 0)]
 ```
+
+On an older kit the stand-in breaks what could make a voice read phonemes or markup, never exceeds `limit`, and with no
+cleaner at all (before 0.37) keeps only letters, digits and plain punctuation (a `www.` address is then still said).
+`speak_to(..., untrusted=True)` needs no guard: 0.41's cleans with its own core first, also beside an older `ssml`.
 
 Test the signature, not `kit_version()` or `kit_at_least`: they report the package that was imported first, and the
 signature is that of the function the skill will call. Import no new name for this: there is none. `strip_markup` and
