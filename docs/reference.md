@@ -1180,58 +1180,67 @@ sees wide and styled letters as written: until 0.41 it saw them folded. Match on
 with no row, and a call with no `lang`, get the English words: said in the wrong language the sentence still says what
 was written; with the sign dropped it can say the opposite.
 
-| Language | `<` | `>` | `<=` | `>=` | Checked by a speaker |
+| Language | `<` | `>` | `<=` | `>=` | Against written sources |
 |---|---|---|---|---|---|
-| `an` | menor que | mayor que | menor u igual que | mayor u igual que | no, unsure |
-| `ar` | أصغر من | أكبر من | أصغر من أو يساوي | أكبر من أو يساوي | no |
-| `ast` | menor que | mayor que | menor o igual que | mayor o igual que | no, unsure |
-| `az` | kiçikdir | böyükdür | kiçik və ya bərabərdir | böyük və ya bərabərdir | no, unsure |
-| `bg` | по-малко от | по-голямо от | по-малко или равно на | по-голямо или равно на | no |
-| `bn` | এর কম | এর বেশি | বা তার কম | বা তার বেশি | no, unsure (word order) |
-| `ca` | menor que | major que | menor o igual que | major o igual que | no |
-| `cs` | menší než | větší než | menší nebo rovno | větší nebo rovno | no |
-| `da` | mindre end | større end | mindre end eller lig med | større end eller lig med | no |
-| `de` | kleiner als | größer als | kleiner oder gleich | größer oder gleich | no |
-| `el` | μικρότερο από | μεγαλύτερο από | μικρότερο ή ίσο με | μεγαλύτερο ή ίσο με | no |
+| `an` | menor que | mayor que | menor u igual que | mayor u igual que | partly unverified |
+| `ar` | أصغر من | أكبر من | أصغر من أو يساوي | أكبر من أو يساوي | checked |
+| `ast` | menor que | mayor que | menor o igual que | mayor o igual que | checked |
+| `az` | kiçikdir | böyükdür | kiçik və ya bərabərdir | böyük və ya bərabərdir | checked, needs a suffix |
+| `bg` | по-малко от | по-голямо от | по-малко или равно на | по-голямо или равно на | checked |
+| `bn` | এর কম | এর বেশি | বা তার কম | বা তার বেশি | checked |
+| `ca` | menor que | major que | menor o igual que | major o igual que | checked |
+| `cs` | menší než | větší než | menší nebo rovno | větší nebo rovno | checked |
+| `da` | mindre end | større end | mindre end eller lig med | større end eller lig med | checked |
+| `de` | kleiner als | größer als | kleiner oder gleich | größer oder gleich | checked |
+| `el` | μικρότερο από | μεγαλύτερο από | μικρότερο ή ίσο με | μεγαλύτερο ή ίσο με | checked |
 | `en` | less than | greater than | less than or equal to | greater than or equal to | n/a (source) |
-| `es` | menor que | mayor que | menor o igual que | mayor o igual que | no |
-| `et` | väiksem kui | suurem kui | väiksem või võrdne kui | suurem või võrdne kui | no, unsure |
-| `eu` | baino txikiagoa | baino handiagoa | edo txikiagoa | edo handiagoa | no, unsure (word order) |
-| `fa` | کوچک‌تر از | بزرگ‌تر از | کوچک‌تر یا مساوی | بزرگ‌تر یا مساوی | no, unsure |
-| `fi` | pienempi kuin | suurempi kuin | pienempi tai yhtä suuri kuin | suurempi tai yhtä suuri kuin | no |
-| `fr` | inférieur à | supérieur à | inférieur ou égal à | supérieur ou égal à | no |
-| `gl` | menor que | maior que | menor ou igual que | maior ou igual que | no |
-| `he` | קטן מאשר | גדול מאשר | לכל היותר | לפחות | no, unsure |
-| `hi` | से कम | से अधिक | या उससे कम | या उससे अधिक | no, unsure (word order) |
-| `hr` | manje od | veće od | manje ili jednako | veće ili jednako | no |
-| `hu` | kisebb, mint | nagyobb, mint | kisebb vagy egyenlő, mint | nagyobb vagy egyenlő, mint | no, unsure (commas) |
-| `id` | lebih kecil dari | lebih besar dari | lebih kecil dari atau sama dengan | lebih besar dari atau sama dengan | no |
-| `it` | minore di | maggiore di | minore o uguale a | maggiore o uguale a | no |
-| `ja` | 小なり | 大なり | 小なりイコール | 大なりイコール | no, unsure (reads the sign's name) |
-| `ko` | 미만 | 초과 | 이하 | 이상 | no, unsure (word order) |
-| `lt` | mažiau nei | daugiau nei | mažiau arba lygu | daugiau arba lygu | no, unsure |
-| `lv` | mazāks nekā | lielāks nekā | mazāks vai vienāds ar | lielāks vai vienāds ar | no, unsure |
-| `ms` | lebih kecil daripada | lebih besar daripada | lebih kecil daripada atau sama dengan | lebih besar daripada atau sama dengan | no, unsure |
-| `nb` | mindre enn | større enn | mindre enn eller lik | større enn eller lik | no |
-| `nl` | kleiner dan | groter dan | kleiner dan of gelijk aan | groter dan of gelijk aan | no |
-| `oc` | inferior a | superior a | inferior o egal a | superior o egal a | no, unsure |
-| `pl` | mniejsze niż | większe niż | mniejsze lub równe | większe lub równe | no |
-| `pt` | menor que | maior que | menor ou igual a | maior ou igual a | no |
-| `ro` | mai mic decât | mai mare decât | mai mic sau egal cu | mai mare sau egal cu | no |
-| `ru` | меньше чем | больше чем | меньше или равно | больше или равно | no |
-| `sk` | menšie ako | väčšie ako | menšie alebo rovné | väčšie alebo rovné | no |
-| `sl` | manjše od | večje od | manjše ali enako | večje ali enako | no |
-| `sv` | mindre än | större än | mindre än eller lika med | större än eller lika med | no |
-| `sw` | chini ya | zaidi ya | chini ya au sawa na | zaidi ya au sawa na | no, unsure |
-| `th` | น้อยกว่า | มากกว่า | น้อยกว่าหรือเท่ากับ | มากกว่าหรือเท่ากับ | no |
-| `tr` | küçüktür | büyüktür | küçük eşittir | büyük eşittir | no, unsure (reads the sign's name) |
-| `uk` | менше ніж | більше ніж | менше або дорівнює | більше або дорівнює | no |
-| `vi` | nhỏ hơn | lớn hơn | nhỏ hơn hoặc bằng | lớn hơn hoặc bằng | no |
-| `zh` | 小于 | 大于 | 小于等于 | 大于等于 | no |
-| `zh-Hant` | 小於 | 大於 | 小於等於 | 大於等於 | no |
+| `es` | menor que | mayor que | menor o igual que | mayor o igual que | checked |
+| `et` | väiksem kui | suurem kui | väiksem kui või võrdne | suurem kui või võrdne | checked, changed |
+| `eu` | baino txikiagoa | baino handiagoa | edo txikiagoa | edo handiagoa | checked |
+| `fa` | کوچک‌تر از | بزرگ‌تر از | کوچک‌تر یا مساوی | بزرگ‌تر یا مساوی | checked |
+| `fi` | pienempi kuin | suurempi kuin | pienempi tai yhtä suuri kuin | suurempi tai yhtä suuri kuin | checked |
+| `fr` | inférieur à | supérieur à | inférieur ou égal à | supérieur ou égal à | checked |
+| `gl` | menor que | maior que | menor ou igual que | maior ou igual que | checked |
+| `he` | קטן מאשר | גדול מאשר | לכל היותר | לפחות | partly unverified |
+| `hi` | से कम | से अधिक | या उससे कम | या उससे अधिक | checked |
+| `hr` | manje od | veće od | manje ili jednako | veće ili jednako | checked |
+| `hu` | kisebb, mint | nagyobb, mint | kisebb vagy egyenlő, mint | nagyobb vagy egyenlő, mint | checked |
+| `id` | lebih kecil dari | lebih besar dari | lebih kecil dari atau sama dengan | lebih besar dari atau sama dengan | checked |
+| `it` | minore di | maggiore di | minore o uguale a | maggiore o uguale a | checked |
+| `ja` | 小なり | 大なり | 小なりイコール | 大なりイコール | partly unverified |
+| `ko` | 미만 | 초과 | 이하 | 이상 | checked, needs a particle |
+| `lt` | mažiau nei | daugiau nei | mažiau arba lygu | daugiau arba lygu | checked |
+| `lv` | mazāks nekā | lielāks nekā | mazāks vai vienāds ar | lielāks vai vienāds ar | checked |
+| `ms` | lebih kecil daripada | lebih besar daripada | lebih kecil daripada atau sama dengan | lebih besar daripada atau sama dengan | partly unverified |
+| `nb` | mindre enn | større enn | mindre enn eller lik | større enn eller lik | checked |
+| `nl` | kleiner dan | groter dan | kleiner dan of gelijk aan | groter dan of gelijk aan | checked |
+| `oc` | inferior a | superior a | inferior o egal a | superior o egal a | checked |
+| `pl` | mniejsze niż | większe niż | nie większe niż | nie mniejsze niż | checked, changed; weakest evidence |
+| `pt` | menor que | maior que | menor ou igual a | maior ou igual a | checked |
+| `ro` | mai mic decât | mai mare decât | mai mic sau egal cu | mai mare sau egal cu | checked |
+| `ru` | меньше чем | больше чем | не больше чем | не меньше чем | checked, changed |
+| `sk` | menšie ako | väčšie ako | menšie alebo rovné | väčšie alebo rovné | checked |
+| `sl` | manjše od | večje od | manjše ali enako | večje ali enako | checked |
+| `sv` | mindre än | större än | mindre än eller lika med | större än eller lika med | checked |
+| `sw` | chini ya | zaidi ya | chini ya au sawa na | zaidi ya au sawa na | partly unverified |
+| `th` | น้อยกว่า | มากกว่า | น้อยกว่าหรือเท่ากับ | มากกว่าหรือเท่ากับ | checked |
+| `tr` | küçüktür | büyüktür | küçük eşittir | büyük eşittir | checked |
+| `uk` | менше ніж | більше ніж | менше або дорівнює | більше або дорівнює | checked |
+| `vi` | nhỏ hơn | lớn hơn | nhỏ hơn hoặc bằng | lớn hơn hoặc bằng | checked |
+| `zh` | 小于 | 大于 | 小于等于 | 大于等于 | checked |
+| `zh-Hant` | 小於 | 大於 | 小於等於 | 大於等於 | checked |
 
-None of these rows has been checked by a native speaker: they were written with the code. Check first the ones marked
-"unsure". In `bn`, `eu`, `hi` and `ko` the words follow the whole value they compare with: up to three words that lead to its
+No native speaker has checked any row. A separate agent checked them against written sources (2026-11-28), and
+three changed: `et` (eki.ee, "Arvukirjutus"), `pl` (a PWN language advice, number 20242, read only as search text: the
+weakest evidence here) and `ru` (gramota.ru 252837, 246327 and 316456, which are about "<=" and ">="). Known limits:
+
+- `az` needs a case suffix on what is compared, which a fixed phrase cannot add.
+- `ko` lacks the particle a bare number would take before these words.
+- `an`, `ms`, `he`, `sw` and `ja` are partly unverified.
+
+The words are one fixed form each: nothing agrees them with a noun.
+
+In `bn`, `eu`, `hi` and `ko` the words follow the whole value they compare with: up to three words that lead to its
 number ("영하 5도 초과", "लगभग 5 डिग्री से अधिक"), the number, its currency and units, the number and unit words listed in
 `_comparisons.UNIT_WORDS` ("10 만원 초과"), which want checking too, and they stand before a Korean particle written
 against it ("200 초과이면"). A value with no number takes the next word only; and where the number is before the sign
@@ -1323,8 +1332,10 @@ whose floor is below 0.37 keeps its own stand-in for `speakable is None`.
 
 #### Where the hub's cleaner differs
 
-The home router speaks a relayed answer through `thalovant_connector_spec.speech.clean_speech` (spec 0.6.0) and keeps no
-copy of its own. Since 0.41 the two differ; the hub's:
+The home router speaks a relayed answer through `thalovant_connector_spec.speech.clean_speech` and keeps no copy of its
+own. Spec 0.7.0 (thalovant-connector-spec#17, open at this writing) brings it a copy of this kit's core; the copy was
+taken before the changes of the review of 0.41.0, so labels, menu paths, `=>`, neutralised tags, the postposed words and
+the contractions may still differ until it is updated. With spec 0.6.0 the two differ more; the 0.6.0 cleaner:
 
 - drops comparison signs ("temp > limit" is "temp limit", "x < -5" is "x -5");
 - lets `[[ ... ]]` through (also from `&#91;&#91;`), and U+FFFE/U+FFFF inside `[[` or `://`;

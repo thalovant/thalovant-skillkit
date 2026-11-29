@@ -212,6 +212,21 @@ def test_the_words_are_the_reply_languages_and_stand_where_it_puts_them(lang, sa
     assert speakable("jamais > 60 °C", 600, lang=lang) == said
 
 
+@pytest.mark.parametrize(
+    "lang, said",
+    [
+        # checked against written sources: eki.ee "Arvukirjutus", PWN advice, gramota.ru
+        ("et-EE", ["väiksem kui", "suurem kui", "väiksem kui või võrdne",
+                   "suurem kui või võrdne"]),
+        ("pl-PL", ["mniejsze niż", "większe niż", "nie większe niż", "nie mniejsze niż"]),
+        ("ru-RU", ["меньше чем", "больше чем", "не больше чем", "не меньше чем"]),
+    ],
+)
+def test_the_rows_corrected_against_written_sources(lang, said):
+    for sign, words in zip(("<", ">", "<=", ">="), said, strict=True):
+        assert speakable(f"x {sign} 5", 600, lang=lang) == f"x {words} 5"
+
+
 def test_a_script_without_spaces_gets_none_added():
     assert speakable("温度<60度", 600, lang="zh-CN") == "温度小于60度"
     assert speakable("温度 < 60", 600, lang="ja-JP") == "温度 小なり 60"

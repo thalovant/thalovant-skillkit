@@ -1,8 +1,9 @@
 """The connector spec's shared speech vectors: the hub-side cleaner (`clean_speech`) and this one
 (`speakable`) are held to the same corpus. Read from an installed spec; skipped without it.
 
-Since 0.41 this cleaner says a comparison sign in words, which the spec's does not yet: the cases
-that differ for that reason are listed here with what this cleaner says, and only those."""
+A spec from 0.7.0 says comparisons in words as this cleaner does: its `cases` are cleaned with no
+language and its `lang_cases` with the `lang` they name, except those it marks `"kit": false`. An
+older spec drops comparisons, and the cases that differ for that reason are listed here."""
 
 import json
 from importlib import resources
@@ -13,20 +14,23 @@ from thalovant_skillkit.safety import speakable
 from thalovant_skillkit.ssml import strip_tags
 
 
-def _cases() -> list[dict]:
+def _vectors() -> dict:
     try:
         text = (
             (resources.files("thalovant_connector_spec") / "vectors" / "speech.json")
             .read_text(encoding="utf-8")
         )
     except (ModuleNotFoundError, FileNotFoundError, OSError):
-        return []
-    return json.loads(text)["cases"]
+        return {}
+    return json.loads(text)
 
 
-CASES = _cases()
-#: By case name. When the spec says comparisons in words too, these go.
-SAID_IN_WORDS_HERE = {
+VECTORS = _vectors()
+CASES = VECTORS.get("cases", [])
+#: Everything this cleaner is held to.
+HELD = [case for case in CASES + VECTORS.get("lang_cases", []) if case.get("kit", True)]
+#: By case name, for a spec before 0.7.0 (it has no `lang_cases`).
+SAID_IN_WORDS_HERE = {} if "lang_cases" in VECTORS else {
     "a comparison is words": "5 less than 6 and 7 greater than 3",
     "a lone bracket is a space": "a less than b",
     # "<a<a<a...": after the first, a sign between two letters, over and over
@@ -40,9 +44,9 @@ def test_the_vectors_were_found_or_this_run_says_why_it_skips():
     assert len(CASES) >= 27
 
 
-@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+@pytest.mark.parametrize("case", HELD, ids=[c["name"] for c in HELD])
 def test_speakable_gives_what_the_shared_vector_expects(case):
-    said = speakable(case["input"], case.get("limit", 120))
+    said = speakable(case["input"], case.get("limit", 120), lang=case.get("lang"))
     assert said == SAID_IN_WORDS_HERE.get(case["name"], case["expect"])
 
 

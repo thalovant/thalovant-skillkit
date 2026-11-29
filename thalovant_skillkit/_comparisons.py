@@ -6,7 +6,8 @@ them after what is compared with ("60 초과"). A language with no row gets the 
 reply that says "greater than" in the wrong language still says what was written, and one that
 says nothing may say the opposite ("never 60 °C").
 
-Who has checked which row is in `docs/reference.md`, "Comparison words".
+Which rows were checked against written sources, and what is still doubtful, is in
+`docs/reference.md`, "Comparison words". No native speaker has checked any.
 """
 from __future__ import annotations
 
@@ -41,7 +42,7 @@ WORDS: dict[str, Words] = {
     "en": Words("less than", "greater than", "less than or equal to",
                 "greater than or equal to"),
     "es": Words("menor que", "mayor que", "menor o igual que", "mayor o igual que"),
-    "et": Words("väiksem kui", "suurem kui", "väiksem või võrdne kui", "suurem või võrdne kui"),
+    "et": Words("väiksem kui", "suurem kui", "väiksem kui või võrdne", "suurem kui või võrdne"),
     "eu": Words("baino txikiagoa", "baino handiagoa", "edo txikiagoa", "edo handiagoa"),
     "fa": Words("کوچک\u200cتر از", "بزرگ\u200cتر از", "کوچک\u200cتر یا مساوی",
                 "بزرگ\u200cتر یا مساوی"),
@@ -69,11 +70,11 @@ WORDS: dict[str, Words] = {
     "nl": Words("kleiner dan", "groter dan", "kleiner dan of gelijk aan",
                 "groter dan of gelijk aan"),
     "oc": Words("inferior a", "superior a", "inferior o egal a", "superior o egal a"),
-    "pl": Words("mniejsze niż", "większe niż", "mniejsze lub równe", "większe lub równe"),
+    "pl": Words("mniejsze niż", "większe niż", "nie większe niż", "nie mniejsze niż"),
     "pt": Words("menor que", "maior que", "menor ou igual a", "maior ou igual a"),
     "ro": Words("mai mic decât", "mai mare decât", "mai mic sau egal cu",
                 "mai mare sau egal cu"),
-    "ru": Words("меньше чем", "больше чем", "меньше или равно", "больше или равно"),
+    "ru": Words("меньше чем", "больше чем", "не больше чем", "не меньше чем"),
     "sk": Words("menšie ako", "väčšie ako", "menšie alebo rovné", "väčšie alebo rovné"),
     "sl": Words("manjše od", "večje od", "manjše ali enako", "večje ali enako"),
     "sv": Words("mindre än", "större än", "mindre än eller lika med", "större än eller lika med"),
