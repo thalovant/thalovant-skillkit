@@ -1,6 +1,6 @@
 # Quick facts: thalovant-skillkit
 
-Read from the package source and metadata for 0.40.0, owner and sync (2026-11-25).
+Read from the package source and metadata for 0.41.0, visual cards (2026-12-02).
 
 | Fact | Value |
 | :--- | :--- |

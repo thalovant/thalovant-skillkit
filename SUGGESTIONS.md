@@ -5,3 +5,10 @@
 Problem: an emitted-message unit test does not prove that the actual core consumed the replay. The strict-core regression now checks delivery, but a deployed bus can add protocol translation or filtering.
 
 Next step: validate a denied generic music request followed by the News reply on the intended runtime, then repeat a valid music request to verify its route remains intact. Keep the shared library change scoped to that runtime until verified. Expected impact: catches compatibility failures without changing global intent priority. See [handback.py](thalovant_skillkit/handback.py) and [test_handback.py](test/test_handback.py).
+
+## Visual cards on a satellite (2026-12-02)
+
+- **Problem:** the visual cards (`display.chart` and the rest) are drawn by the web Board; a Mark II shows only the caption, since the fallback layout is minimal and no screen layout exists.
+- **Proposal:** ship `chart.rfwtxt`, `stat.rfwtxt` and the others in thalovant-screen's widget library and let `display.chart(...)` default to them.
+- **Impact:** the same card on the wall screen and in the browser.
+

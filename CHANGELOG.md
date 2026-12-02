@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.41.0
+
+- **New: visual cards**, `display.chart`, `stat`, `split`, `bars`, `dial`, `rings`, `heat`, `timeline`, `table` and `stack` (with `display.series` and `display.ring` to build their parts), in `thalovant_skillkit.visuals`. Each is a `layout` card named for its shape, with the shape's data, which the Thalovant web Board draws by itself as a chart, a figure with its trend, a ring, a calendar and so on (`thalovant-web: docs/cards.md`). A screen that does not know the name shows the card's `body` (the caption unless given). A minimal layout that only prints the caption rides along; pass `layout=display.layout_file(self, "chart")` for a look of the skill's own on a satellite.
+- The sizes are the page's own (24 points, 3 series, 6 parts or rows, 4 columns, 3 rings, 62 days, 3 cards in a stack) and are refused here with `CardError`, as are non-finite numbers, a share outside 0 to 1, and a goal of zero. A zero is a value and is sent.
+- The names are found on `display` on first use (a module `__getattr__`), so importing `display` costs nothing more and a hub that still has the older kit loaded is unaffected.
+
 ## 0.40.0
 
 - **New: `thalovant_skillkit.owner`**, whose items a message reaches: `owner_of` reads only what hivemind-core stamps (`context["peer"]`, and the session id for the public preview bridge), never what a device says (`site_id`, a claimed name). Also `LOCAL`, `hub_client`, `limit_group`, `owns`, `asked_by`, `recorded_owner`, `migrate`, `SCHEME`. It is the one copy of the `owner.py` the alarm, reminder, timer, stopwatch and lists skills each carried (identical, docstrings aside); those skills import it from here from their next release.

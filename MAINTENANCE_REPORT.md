@@ -1,3 +1,13 @@
+## 2026-12-02 — 0.41.0 visual cards
+
+`thalovant_skillkit.visuals` (reached as `display.chart`, `display.stat`, ...): ten helpers that build `layout` cards named for a shape the Thalovant web Board draws by itself, with the sizes the page enforces checked here first. Verification: `test/test_visuals.py` (13 tests); the cards the helpers build were also read by the web page's own reader (`thalovant-web: test/fixtures/skillkit-visual-cards.json`, `test/shapes.test.mjs`) and each came back as its shape. The full suite shows the same 15 failures with and without the change (`test_testing_ovos`, `test_cli_check` and others, in this environment); the change adds 13 passing tests and no failure. Not verified: a real skill sending one, and a satellite (the Mark II) drawing the fallback layout, which prints only the caption and has not been run on a screen.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (Claude Code).
+- **Actions Taken**: wrote `visuals.py`, its tests, the changelog and reference entries on the branch `feat/visual-cards`; compared the output with the web page's reader.
+- **Oversight**: the owner asked for the helpers ("do all"); no person has reviewed the code. Not pushed, no pull request.
+
 ## 2026-11-21 — 0.39.0 records through thalovant-api
 
 `RecordStore` gains `ApiBackend`, the store of a tenant's runtime, which never gets a login to the shared hub Redis (a tenant's code could fill a `noeviction` Redis every hub writes to). It is chosen only when no Redis and no PostgreSQL are configured and the platform set `THALOVANT_RECORDS_API_URL`; the token is the runtime group's skill-index token from its netrc, sent only as a Bearer header, never followed through a redirect, never logged. thalovant-api decides the workspace, the skill (a Skill Studio skill attached to the runtime's own skill set) and the owners (the connections its hubs serve). Reads that fail answer None, so a skill keeps its settings; failures and refusals pause the calls so a dead API does not cost every turn its timeout. The whole record suite runs on the new backend against a stand-in of the API, beside 22 tests of its own (selection, token handling, pauses, refusals, batching). Not released or tagged here.
