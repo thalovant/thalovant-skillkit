@@ -472,3 +472,13 @@ def tap(data: Any) -> Tap | None:
         return None
     skill = data.get("skill")
     return Tap(card, act, skill if isinstance(skill, str) else "", when)
+
+
+def __getattr__(name: str) -> Any:
+    """The visual cards (`display.chart`, `display.stat`, ...) live in `visuals`,
+    which builds on this module; they are found here, on first use."""
+    from thalovant_skillkit import visuals
+
+    if name in visuals.VISUALS or name == "series" or name == "ring":
+        return getattr(visuals, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

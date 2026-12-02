@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.42.0
+
+- **New: visual cards**, `display.chart`, `stat`, `split`, `bars`, `dial`, `rings`, `heat`, `timeline`, `table` and `stack` (with `display.series` and `display.ring` to build their parts), in `thalovant_skillkit.visuals`. Each is a `layout` card named for its shape, with the shape's data, which the Thalovant web Board draws by itself as a chart, a figure with its trend, a ring, a calendar and so on (`thalovant-web: docs/cards.md`). A screen that does not know the name shows the card's `body` (the caption unless given). A minimal layout that only prints the caption rides along; pass `layout=display.layout_file(self, "chart")` for a look of the skill's own on a satellite.
+- The sizes are the page's own (24 points, 3 series, 6 parts or rows, 4 columns, 3 rings, 62 days, 3 cards in a stack) and are refused here with `CardError`, as are non-finite numbers, a share outside 0 to 1, and a goal of zero. A zero is a value and is sent.
+- A series or a ring written out by hand (a dict given to `chart` or `rings`) is checked exactly like one made by `series()` or `ring()`, and a skill's own layout keeps its text and hash but carries the shape's name, so `stack` still takes the card.
+- The names are found on `display` on first use (a module `__getattr__`), so importing `display` costs nothing more and a hub that still has the older kit loaded is unaffected.
+
 ## 0.41.1
 
 Security patch of the speech cleaner: ways an address, raw phonemes or markup still came out of `speakable`, `ssml.strip_tags` and `speak_to(untrusted=True)` in 0.41.0. No new public name or signature; the Python floor and the dependencies are unchanged.

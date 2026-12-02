@@ -1,3 +1,13 @@
+## 2026-12-02 — 0.42.0 visual cards
+
+`thalovant_skillkit.visuals` (reached as `display.chart`, `display.stat`, ...): ten helpers that build `layout` cards named for a shape the Thalovant web Board draws by itself, with the sizes the page enforces checked here first. Verification: `test/test_visuals.py` (13 tests); the cards the helpers build were also read by the web page's own reader (`thalovant-web: test/fixtures/skillkit-visual-cards.json`, `test/shapes.test.mjs`) and each came back as its shape. The full suite shows the same 15 failures with and without the change (`test_testing_ovos`, `test_cli_check` and others, in this environment); the change adds 13 passing tests and no failure. Not verified: a real skill sending one, and a satellite (the Mark II) drawing the fallback layout, which prints only the caption and has not been run on a screen.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (Claude Code).
+- **Actions Taken**: wrote `visuals.py`, its tests, the changelog and reference entries on the branch `feat/visual-cards`; compared the output with the web page's reader.
+- **Oversight**: the owner asked for the helpers ("do all"); no person has reviewed the code. Not pushed, no pull request.
+
 ## 2026-12-02 — require ovos-date-parser 0.41.6a4
 
 `ovos-date-parser` 0.29.0, the newest stable release, imports ten private names from `ovos-number-parser` (`_tokenize_ar` and nine more), and `ovos-number-parser` 0.32.0a3 removed them. `import ovos_date_parser` raised `ImportError`, and 14 tests in [test_moments.py](test/test_moments.py) failed on py3.11, 3.12 and 3.14, on `main` and on every pull request. The `ovos-number-parser` maintainer's answer to an attempt to restore the names (OpenVoiceOS/ovos-number-parser#632): private names are not an API, the bug is in the consumer, and numtag and chronologia replace the number and date parsers. So the fix is here: [pyproject.toml](pyproject.toml) asks for `ovos-date-parser>=0.41.6a4`, the first release that no longer imports them. First tried as a cap `ovos-number-parser<0.32.0a3`; replaced because it only held the old date parser in place.

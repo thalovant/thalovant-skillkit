@@ -588,6 +588,15 @@ README).
 | `action(identifier, label)` | a button; `identifier` comes back in the tap |
 | `clear(skill="")` | takes every card down, or one skill's |
 
+Charts and other visuals: `chart(labels, [series(name, values)], style="line|area|bars", unit=, figure=, caption=)`,
+`stat(figure, unit=, delta=, direction=, good=, vs=, trend=)`, `split(parts)`, `bars(rows, unit=, maximum=)`,
+`dial(figure, share, level=, low=, high=)`, `rings([ring(label, value, goal, unit)])`,
+`heat(values, labels=, start=, heads=, low=, high=)`, `timeline(rows, now=)`, `table(columns, rows)` and
+`stack(card, ...)`. Each is a `layout` card named for its shape, carrying the shape's data; the Thalovant web
+Board draws it itself (its `docs/cards.md`), and any other screen shows the `body`. They take the common
+arguments (`title`, `body`, `layout`, `identifier`, `actions`, `ttl`, `lang`). The sizes are refused with
+`CardError`: 24 points, 3 series, 6 parts or rows, 4 columns, 3 rings, 62 days, 3 cards in a stack.
+
 `ttl` is seconds (up to a day); `None` keeps the card until it is cleared,
 replaced or closed; the default leaves it to the satellite (two minutes). An
 `identifier` names the card so a later one replaces it; without one the
@@ -725,7 +734,7 @@ callbacks or produce replies for `wait_for_response`. `spoken()` and
 `spoken_ssml()` read back each sentence and its markup. Use it for small unit
 tests, and the following optional helpers for framework integration.
 
-Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.41.1"`;
+Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.42.0"`;
 this selects the OVOScope prerelease test stack. The old `[skill]` and `[fleet]`
 extras are empty compatibility
 names: their dependencies are already included in the base install.
