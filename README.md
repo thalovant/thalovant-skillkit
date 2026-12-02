@@ -27,7 +27,7 @@ already exist:
 ```bash
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install --pre "thalovant-skillkit==0.41.0"
+python -m pip install --pre "thalovant-skillkit==0.42.0"
 thalovant-skillkit new garden-watering
 cd thalovant-skill-garden-watering
 python -m pip install --pre -e ".[test]" build
@@ -35,7 +35,7 @@ thalovant-skillkit check
 python -m pytest -q
 ```
 
-This example pins SkillKit 0.41.0. `--pre` allows the current OVOS prerelease
+This example pins SkillKit 0.42.0. `--pre` allows the current OVOS prerelease
 stack; see the [reference](docs/reference.md#tested-ovos-environments) for legacy
 Workshop 8 compatibility.
 
@@ -122,9 +122,12 @@ names nobody, and an id is never compared with a name. On a hub that does not lo
 stamp, so a client could forge it: keep the one-server route off a shared hub.
 
 **Words that are somebody else's.** `thalovant_skillkit.safety.speakable` is the one cleaner for text a skill did not
-write (a title, a player's name, an answer a home relayed): entities read, tags and every angle bracket gone, no
-address, no control or bidi character, cut at a word. Clean a value before it goes into a dialog, and say a whole
-relayed answer with `self.speak_to(message, text, untrusted=True)`: it is never promoted to `utterance_ssml`.
+write (a title, a player's name, an answer a home relayed): entities read, tags and every angle bracket gone,
+comparison signs beside a number said in words (`speakable(value, lang=lang)`, 0.41: check the signature on a hub that may hold an older
+kit), no phoneme syntax, no `://` or `www.` address (mail addresses stay), no control or bidi character, cut at a word, and ordinary writing
+left as it was.
+Clean a value before it goes into a dialog, and say a whole relayed answer with
+`self.speak_to(message, text, untrusted=True)`: it is never promoted to `utterance_ssml`.
 `self.pass_on(message)` hands a sentence the skill must not answer back to the other skills, silently, once.
 `safety` also refuses a server URL that would leak the token, reach this machine or reach inside the cluster
 (`url_problem`), and `dial_vetted` connects to the address that was checked, never to the name again. `device` and

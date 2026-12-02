@@ -1,4 +1,4 @@
-## 2026-12-02 — 0.41.0 visual cards
+## 2026-12-02 — 0.42.0 visual cards
 
 `thalovant_skillkit.visuals` (reached as `display.chart`, `display.stat`, ...): ten helpers that build `layout` cards named for a shape the Thalovant web Board draws by itself, with the sizes the page enforces checked here first. Verification: `test/test_visuals.py` (13 tests); the cards the helpers build were also read by the web page's own reader (`thalovant-web: test/fixtures/skillkit-visual-cards.json`, `test/shapes.test.mjs`) and each came back as its shape. The full suite shows the same 15 failures with and without the change (`test_testing_ovos`, `test_cli_check` and others, in this environment); the change adds 13 passing tests and no failure. Not verified: a real skill sending one, and a satellite (the Mark II) drawing the fallback layout, which prints only the caption and has not been run on a screen.
 
@@ -7,6 +7,62 @@
 - **AI Model**: Claude Sonnet 5.5 (Claude Code).
 - **Actions Taken**: wrote `visuals.py`, its tests, the changelog and reference entries on the branch `feat/visual-cards`; compared the output with the web page's reader.
 - **Oversight**: the owner asked for the helpers ("do all"); no person has reviewed the code. Not pushed, no pull request.
+
+## 2026-11-29 — 0.41.1 what still came through the cleaner
+
+`speakable("Morning\\nwww.evil.example")` returned its input on 0.40.0 and 0.41.0: the letter of a written `\n` made the address look like part of a word, and a caller that turns the sequence into a break was left with a clean address. The same family: backslashes in place of `//` after a web scheme, an address with "-", "_", "." or a folding sign written against it, an unassigned code point between `[` and `[`, and references left as written that a later reader, or a later cut, turns into markup (the cut case came from a review of the hub router; a list of exact inputs from the skill work added the network path `\\\\host.example\\share`, kept by 0.41.0, and is a test of its own). All are in [_outside.py](thalovant_skillkit/_outside.py), with tests written first in [test_outside_cleaner.py](test/test_outside_cleaner.py) and [test_outside_fuzz.py](test/test_outside_fuzz.py). The reference breaking follows the hub's (`thalovant-connector-spec`, `_references.py`) and adds the cut-short rule.
+
+Kept on purpose: mail addresses; `www.` right after a letter or digit; written escapes that spell a character (`\x5b`) are not decoded. Found while writing it and fixed before the pull request: a quadratic walk in the new mail-address check; the documented older-kit guard having the written-escape gap too; and, by the differential fuzz, four ways the first version kept what 0.41.0 removed (the mail exemption, the sign rule splitting a run, and unassigned code points dropped from the view, which joined a letter to the address after it). The detection of 0.41.0 now runs unchanged and the new rules only add to it.
+
+CodeRabbit's review of ec710518 found: the cut-anywhere test oracle not looking past unassigned and format characters (fixed); a mail address with more after the `www.` part of its local part ("john.www.example.com+tag@...") cut in two (fixed); and "www.example.com™" losing the "™" with the address, which is what 0.41.0 does and is left, the reference now saying so.
+
+Verification: `ruff check thalovant_skillkit test scripts`, `pytest -q`, the installed-wheel check, and a differential fuzz against the released 0.41.0 in which every difference is attributed to one of the new rules and, with them off, the output is 0.41.0's (see the pull request for counts). Not verified: no speech engine heard the output; no skill or live hub ran it.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
+- **Actions Taken**: wrote the change, tests, version and documentation in a worktree; opened the pull request. No merge, tag, release or publication.
+- **Oversight**: none by a person before the pull request; an independent review comes before merging.
+
+## 2026-11-28 — 0.41.0 one cleaner for outside text
+
+The cleaner dropped comparison signs (changing what a safety answer said), rewrote Thai, CJK and Persian writing, was not idempotent, let `[[ ... ]]` phonemes and `www.` addresses through, and about thirty skills had wrapped it to work around this. The core moved to [_outside.py](thalovant_skillkit/_outside.py) with [_comparisons.py](thalovant_skillkit/_comparisons.py); `speakable`, `strip_markup` and `ssml.strip_tags` take `lang`. Tests: [test_outside_cleaner.py](test/test_outside_cleaner.py) and the seeded [test_outside_fuzz.py](test/test_outside_fuzz.py).
+
+Two rounds of independent adversarial review. The first found: U+FFFE/U+FFFF rejoining `[[` and `://` in the pacing twin (present before this change too); comparisons dropped by heuristics for paths and East Asian titles; postposed words splitting quantities; entity reading rewriting the text after a name without `;`. The second found: the documented older-kit guard leaving `[[`; more comparisons read as titles, hearts or arrows; "!>5" said as its opposite; cuts leaving part of a figure; accented words removed as tags; deep nesting raising `RecursionError`. All are fixed with tests, except what is listed as open. A third independent review (of 712590fb) found: bracketed labels said as comparisons; postposed words splitting values ("영하 5도") or reversing one ("5분 < 대기"); a `>` closing a neutralised `‹tag>` said; `=>` said; the older-kit guard raising without a cleaner; `speak_to` beside an older `ssml` letting `[[ ]]` through; signs still lost; entities adding words; missing French and Italian contractions; menu paths said as comparisons. All are fixed with tests; two comparisons written with no joining word in Japanese or Korean are now taken as a label, the price of the label rule. CodeRabbit's review (of 9711585f) found: quadratic copying in the pacing rules; deeply nested markup losing its words in `to_plain`; a `str` subclass without a hash raising; `www.` addresses in other scripts kept; a cut after a Chinese or Korean multiplier; a private-use subtag choosing traditional Chinese; the `compat` stand-in dropping a comparison; a wrong `speak_to` guard statement; and three weak tests. All are fixed with tests.
+
+Verification: `ruff check thalovant_skillkit test scripts`, `pytest -q` and the installed-wheel check on the versions the pull request names. Not verified: no translation was checked by a native speaker; no speech engine heard the output; no skill or live hub ran it.
+
+**The comparison rule was then narrowed** (owner decision): a sign is said only where a number stands right next to it, and the rules about labels, menu paths, joining words, titles and carrying the words to a later number were deleted with their tests. An independent review of fc89f461 had found words moved onto a number that was not compared ("if sugar is above normal take 2 pills" said as "more than 2 pills" in Hindi, Basque, Bengali and Korean), a `‹` in running text silencing a later sign, a bracketed pair swallowing the sign before a number, and `&lt`/`&gt` before a digit left unread. All are tests now. CodeRabbit's review of 79e0c16c then found: a following word placed between a number and its unit ("1 초과 시간30분"); a "≤" reaching a number past another sign; "1e-3 >" not read as a number; a `www.` host removed only in part; a cut leaving the numeral and multiplier before cut digits; the older-kit guard saying `www.` addresses; an unlisted native top-level domain claimed; and weak test oracles. All are fixed with tests.
+
+Open: comparisons between words are no longer said. A tag-shaped run with a quoted value (`a<b and c="x" then d>e`) is still removed, as before. Not the cleaner's: OVOS expands `(a|b)` and `[x]` after filling dialog values; the hub's `clean_speech` still lets `[[ ]]` through until spec 0.7.0; `uv.lock` records 0.39.0.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`), also for the independent review agent (two rounds).
+- **Actions Taken**: wrote the change, tests, translations and documentation in a worktree.
+- **Oversight**: none by a person before the pull request.
+
+## 2026-11-28 — what `mark` and `phoneme` do on Thalovant voices
+
+Documentation and two docstrings only; no code changed. `mark` said the voice reports when its audio reaches it: no Thalovant voice, satellite or app reports a mark (thalovant-voice, the Android and iOS apps, thalovant-devices and the SDKs were searched). `phoneme` did not say which voices hear it. Checked in the code: a default Thalovant Voice install speaks through its local thalovant-tts (0.1.10, phoonnx 1.94.7a1) with Piper voices, and its satellite sends IPA as phonemes and the written word for X-SAMPA; that server refuses phonemes that open a text. The Android and iOS apps read the written word. Measured on a local copy of a phoonnx speech server, whose default voice is SuperTonic, with a phoneme recogniser, twenty English and French words, two takes each: the pronunciation a skill would ask was heard in 21 of 40 clips of the written word (cases where the default was already that one included) and in 38 of 40 of a respelling given through `sub` (20 and 36 when the word must also appear in the phonemes the recogniser wrote). The Piper voices of the default install were not measured here.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (Claude Code).
+- **Actions Taken**: searched the clients for mark and phoneme handling, measured SuperTonic, edited the reference page and docstrings; ran the SSML and packaging tests and Ruff. A first version of this text called SuperTonic the default voice; an independent review corrected it.
+- **Oversight**: requested by the owner (SSML gaps); reviewed by a second agent, not by a person yet.
+
+## 2026-11-28 — 0.40.1 a provider id is outside words
+
+`provider_name` re-capitalised an unknown provider id and kept any tag in it; the "From …" line goes to a skill's callback, often `speak_to` without `untrusted`. It is cleaned now, and an id with no words is not announced. `knowledge_reply` still returns the service's answer as sent: the caller cleans it, as `docs/reference.md` says of outside words.
+
+Verification: `ruff check thalovant_skillkit test scripts` and `pytest -q` (see the pull request for counts). Not verified: no live service or hub.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
+- **Actions Taken**: found the path while reviewing the knowledge skills; made the change, the tests, the version pins and this entry.
+- **Oversight**: none by a person before the pull request.
 
 ## 2026-11-21 — 0.39.0 records through thalovant-api
 
