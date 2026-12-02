@@ -8,6 +8,18 @@
 - **Actions Taken**: wrote `visuals.py`, its tests, the changelog and reference entries on the branch `feat/visual-cards`; compared the output with the web page's reader.
 - **Oversight**: the owner asked for the helpers ("do all"); no person has reviewed the code. Not pushed, no pull request.
 
+## 2026-12-02 — require ovos-date-parser 0.41.6a4
+
+`ovos-date-parser` 0.29.0, the newest stable release, imports ten private names from `ovos-number-parser` (`_tokenize_ar` and nine more), and `ovos-number-parser` 0.32.0a3 removed them. `import ovos_date_parser` raised `ImportError`, and 14 tests in [test_moments.py](test/test_moments.py) failed on py3.11, 3.12 and 3.14, on `main` and on every pull request. The `ovos-number-parser` maintainer's answer to an attempt to restore the names (OpenVoiceOS/ovos-number-parser#632): private names are not an API, the bug is in the consumer, and numtag and chronologia replace the number and date parsers. So the fix is here: [pyproject.toml](pyproject.toml) asks for `ovos-date-parser>=0.41.6a4`, the first release that no longer imports them. First tried as a cap `ovos-number-parser<0.32.0a3`; replaced because it only held the old date parser in place.
+
+Verification: a fresh environment with `ovos-date-parser` 0.41.6a4 and `ovos-number-parser` 0.32.0a3 passes the 56 tests of `test_moments.py`; the Test run is this pull request's checks. Not verified: the date parser's other languages beyond what the suite covers; the alpha is not a stable release.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
+- **Actions Taken**: traced the failure to the dependency releases, tried the cap, then the floor, wrote this entry and the AUDIT entry, pushed to the pull request. No merge, tag or release.
+- **Oversight**: none by a person before the pull request.
+
 ## 2026-11-29 — 0.41.1 what still came through the cleaner
 
 `speakable("Morning\\nwww.evil.example")` returned its input on 0.40.0 and 0.41.0: the letter of a written `\n` made the address look like part of a word, and a caller that turns the sequence into a break was left with a clean address. The same family: backslashes in place of `//` after a web scheme, an address with "-", "_", "." or a folding sign written against it, an unassigned code point between `[` and `[`, and references left as written that a later reader, or a later cut, turns into markup (the cut case came from a review of the hub router; a list of exact inputs from the skill work added the network path `\\\\host.example\\share`, kept by 0.41.0, and is a test of its own). All are in [_outside.py](thalovant_skillkit/_outside.py), with tests written first in [test_outside_cleaner.py](test/test_outside_cleaner.py) and [test_outside_fuzz.py](test/test_outside_fuzz.py). The reference breaking follows the hub's (`thalovant-connector-spec`, `_references.py`) and adds the cut-short rule.
