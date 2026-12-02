@@ -4,7 +4,7 @@
 
 Documentation only: no code change, and no new name or signature.
 
-- **Dependency: `ovos-date-parser>=0.41.6a4`.** `ovos-date-parser` 0.29.0, the newest stable release, imports private names (`_tokenize_ar` and nine more) from `ovos-number-parser`, and `ovos-number-parser` 0.32.0a3 removed them, so `import ovos_date_parser` raised `ImportError` and the `moments` functions failed with it. 0.41.6a4 is the first release that does not import them. The floor came in after 0.42.0 was written (#84) and was left out of its entry above. Because 0.41.6a4 is an alpha, pip now takes a prerelease of `ovos-date-parser`.
+- **Dependency: `ovos-date-parser>=0.41.6a4`.** `ovos-date-parser` 0.29.0, the newest stable release, imports private names (`_tokenize_ar` and nine more) from `ovos-number-parser`, and `ovos-number-parser` 0.32.0a3 removed them, so `import ovos_date_parser` raised `ImportError` and the `moments` functions failed with it. 0.41.6a4 is the first release that does not import them. The floor came in after 0.42.0 was written (#84) and was left out of its entry below. Because 0.41.6a4 is an alpha, pip now takes a prerelease of `ovos-date-parser`.
 
 ## 0.42.0
 

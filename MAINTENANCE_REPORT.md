@@ -1,13 +1,25 @@
+## 2026-12-02 — 0.42.1 review fixes (docs only)
+
+CodeRabbit's review of #85 found three text errors, each checked before changing anything. The 0.42.1 changelog entry said the 0.42.0 entry was "above" when it is below. The 0.42.1 report entry said the sdist carries the changelog; the published 0.42.1 sdist has no changelog file (`MANIFEST.in` and `pyproject.toml` do not add it), so the entry now says where the floor can be read. The report recorded the merge and release as done while the pull request was still open; both have since happened and the entry gives the merge commit and the PyPI check. No code or version change, so no release.
+
+Verification: the sdist file list read from PyPI; `test/test_packaging.py` and `ruff check`; the Test run is this pull request's checks.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
+- **Actions Taken**: checked each review finding against the repository and the published sdist; corrected the three texts.
+- **Oversight**: the owner asked for these fixes; no person reviewed the text.
+
 ## 2026-12-02 — 0.42.1 the changelog says what 0.42.0 required
 
-The 0.42.0 CHANGELOG entry did not mention the `ovos-date-parser>=0.41.6a4` floor that #84 added, so the sdist's changelog, which is what a reader of an installed package has, said the dependencies were as before. Added an entry for the floor and bumped to 0.42.1 (`version.py`, `pyproject.toml`, the pins in README.md, docs/reference.md and QUICK_FACTS.md). No code changed.
+The 0.42.0 CHANGELOG entry did not mention the `ovos-date-parser>=0.41.6a4` floor that #84 added, so the changelog, which is what a reader of the repository or the GitHub release has, said the dependencies were as before. (The sdist and wheel do not carry `CHANGELOG.md`; an installed package shows the floor in its `Requires-Dist`.) Added an entry for the floor and bumped to 0.42.1 (`version.py`, `pyproject.toml`, the pins in README.md, docs/reference.md and QUICK_FACTS.md). No code changed.
 
 Verification: `test/test_packaging.py` (it reads the pins) and `ruff check`; the Test run is this pull request's checks. Not verified: nothing beyond the text changed.
 
 ### Transparency Report
 
 - **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
-- **Actions Taken**: wrote the changelog entry and bumped the version; opened the pull request; after it passed, merged it and published the release, as the owner asked.
+- **Actions Taken**: wrote the changelog entry and bumped the version; opened the pull request; after its checks passed, merged it (9fba8121) and published the GitHub release v0.42.1, as the owner asked; the Publish workflow succeeded and 0.42.1 is on PyPI with `ovos-date-parser>=0.41.6a4` in `Requires-Dist`.
 - **Oversight**: the owner asked for this patch; no person reviewed the text.
 
 ## 2026-12-02 — 0.42.0 visual cards
