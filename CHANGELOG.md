@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.42.1
+
+Documentation only: no code change, and no new name or signature.
+
+- **Dependency: `ovos-date-parser>=0.41.6a4`.** `ovos-date-parser` 0.29.0, the newest stable release, imports private names (`_tokenize_ar` and nine more) from `ovos-number-parser`, and `ovos-number-parser` 0.32.0a3 removed them, so `import ovos_date_parser` raised `ImportError` and the `moments` functions failed with it. 0.41.6a4 is the first release that does not import them. The floor came in after 0.42.0 was written (#84) and was left out of its entry above. Because 0.41.6a4 is an alpha, pip now takes a prerelease of `ovos-date-parser`.
+
 ## 0.42.0
 
 - **New: visual cards**, `display.chart`, `stat`, `split`, `bars`, `dial`, `rings`, `heat`, `timeline`, `table` and `stack` (with `display.series` and `display.ring` to build their parts), in `thalovant_skillkit.visuals`. Each is a `layout` card named for its shape, with the shape's data, which the Thalovant web Board draws by itself as a chart, a figure with its trend, a ring, a calendar and so on (`thalovant-web: docs/cards.md`). A screen that does not know the name shows the card's `body` (the caption unless given). A minimal layout that only prints the caption rides along; pass `layout=display.layout_file(self, "chart")` for a look of the skill's own on a satellite.

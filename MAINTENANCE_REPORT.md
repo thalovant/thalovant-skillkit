@@ -1,3 +1,15 @@
+## 2026-12-02 — 0.42.1 the changelog says what 0.42.0 required
+
+The 0.42.0 CHANGELOG entry did not mention the `ovos-date-parser>=0.41.6a4` floor that #84 added, so the sdist's changelog, which is what a reader of an installed package has, said the dependencies were as before. Added an entry for the floor and bumped to 0.42.1 (`version.py`, `pyproject.toml`, the pins in README.md, docs/reference.md and QUICK_FACTS.md). No code changed.
+
+Verification: `test/test_packaging.py` (it reads the pins) and `ruff check`; the Test run is this pull request's checks. Not verified: nothing beyond the text changed.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
+- **Actions Taken**: wrote the changelog entry and bumped the version; opened the pull request; after it passed, merged it and published the release, as the owner asked.
+- **Oversight**: the owner asked for this patch; no person reviewed the text.
+
 ## 2026-12-02 — 0.42.0 visual cards
 
 `thalovant_skillkit.visuals` (reached as `display.chart`, `display.stat`, ...): ten helpers that build `layout` cards named for a shape the Thalovant web Board draws by itself, with the sizes the page enforces checked here first. Verification: `test/test_visuals.py` (13 tests); the cards the helpers build were also read by the web page's own reader (`thalovant-web: test/fixtures/skillkit-visual-cards.json`, `test/shapes.test.mjs`) and each came back as its shape. The full suite shows the same 15 failures with and without the change (`test_testing_ovos`, `test_cli_check` and others, in this environment); the change adds 13 passing tests and no failure. Not verified: a real skill sending one, and a satellite (the Mark II) drawing the fallback layout, which prints only the caption and has not been run on a screen.
