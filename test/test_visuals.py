@@ -156,3 +156,41 @@ def test_the_data_stays_under_the_limit_and_is_plain_json():
 def test_an_unknown_name_is_an_error_not_a_card():
     with pytest.raises(AttributeError):
         _ = display.sparkle
+
+
+def test_a_chart_series_written_by_hand_is_checked_like_one_that_was_built():
+    with pytest.raises(CardError, match="finite number"):
+        display.chart(["a"], [{"name": "x", "values": ["abc"]}])
+    with pytest.raises(CardError, match="longer than 24"):
+        display.chart(["a"], [{"name": "x" * 25, "values": [1]}])
+    with pytest.raises(CardError, match="missing values"):
+        display.chart(["a"], [{"name": "x"}])
+    with pytest.raises(CardError, match="display.series"):
+        display.chart(["a"], ["not a series"])
+    data = display.chart(["a", "b"], [{"name": "x", "values": [0, None]}]).as_dict()["data"]
+    assert data["series"] == [{"name": "x", "values": [0, None]}], "a zero and a gap are kept"
+
+
+def test_a_ring_written_by_hand_is_checked_like_one_that_was_built():
+    with pytest.raises(CardError, match="goal"):
+        display.rings([{"label": "Move", "value": 1, "goal": 0}])
+    with pytest.raises(CardError, match="missing goal"):
+        display.rings([{"label": "Move", "value": 1}])
+    data = display.rings([{"label": "Move", "value": 0, "goal": 600}]).as_dict()["data"]
+    assert data["rings"][0] == {"label": "Move", "value": 0, "goal": 600, "unit": ""}
+
+
+def test_a_skills_layout_takes_the_shapes_name_and_keeps_its_text(tmp_path):
+    folder = tmp_path / "gui" / "thalovant"
+    folder.mkdir(parents=True)
+    (folder / "my-stat.rfwtxt").write_text(
+        "import thalovant.widgets;\nwidget root = Title(text: data.caption);\n"
+    )
+    own = display.layout_file(object(), "my-stat", root=tmp_path)
+    card = display.stat(1, layout=own)
+    assert card.layout.name == "stat"
+    assert card.layout.text == own.text and card.layout.sha256 == own.sha256
+    assert [
+        part["kind"]
+        for part in display.stack(card, display.bars({"a": 1})).as_dict()["data"]["parts"]
+    ] == ["stat", "bars"]

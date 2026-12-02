@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import math
 from collections.abc import Iterable, Sequence
+from dataclasses import replace
 from typing import Any
 
 from thalovant_skillkit import display
@@ -92,9 +93,24 @@ def _make(
         k: v for k, v in data.items() if v is not None and not (isinstance(v, str | list) and not v)
     }
     data["caption"] = caption or body or title
-    return display.layout(
-        layout or _fallback(name), data=data, title=title, body=body or caption or title, **common
-    )
+    # A skill's own layout keeps its text and hash but takes the shape's name, which is
+    # how a screen, and `stack`, know what the data is.
+    own = replace(layout, name=name) if layout is not None else _fallback(name)
+    return display.layout(own, data=data, title=title, body=body or caption or title, **common)
+
+
+def _entry(
+    one: Any, build: Any, required: tuple[str, ...], optional: tuple[str, ...] = ()
+) -> dict[str, Any]:
+    """A part written by hand, rebuilt by its own helper so every check applies to it."""
+    if not isinstance(one, dict):
+        raise CardError(f"make each one with display.{build.__name__}()")
+    missing = [key for key in required if key not in one]
+    if missing:
+        raise CardError(
+            f"a {build.__name__} needs {', '.join(required)}; missing {', '.join(missing)}"
+        )
+    return build(**{key: one[key] for key in (*required, *optional) if key in one})
 
 
 def series(name: str, values: Iterable[float | None]) -> dict[str, Any]:
@@ -126,7 +142,11 @@ def chart(
     if style not in STYLES:
         raise CardError(f"a chart style is one of {', '.join(STYLES)}")
     names = [_words(label, 10, "a chart label") for label in _count(labels, MAX_POINTS, "labels")]
-    lines = _count(lines, MAX_SERIES, "a chart's series")
+    # Each entry is read again through `series()`, built by it or written by hand.
+    lines = [
+        _entry(one, series, ("name", "values"))
+        for one in _count(lines, MAX_SERIES, "a chart's series")
+    ]
     if not lines:
         raise CardError("a chart needs a series")
     for one in lines:
@@ -286,7 +306,10 @@ def rings(
     **common: Any,
 ) -> Card:
     """Up to three goals as rings inside each other."""
-    found = _count(goals, MAX_RINGS, "rings")
+    found = [
+        _entry(one, ring, ("label", "value", "goal"), ("unit",))
+        for one in _count(goals, MAX_RINGS, "rings")
+    ]
     if not found:
         raise CardError("rings need a goal")
     return _make(

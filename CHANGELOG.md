@@ -4,6 +4,7 @@
 
 - **New: visual cards**, `display.chart`, `stat`, `split`, `bars`, `dial`, `rings`, `heat`, `timeline`, `table` and `stack` (with `display.series` and `display.ring` to build their parts), in `thalovant_skillkit.visuals`. Each is a `layout` card named for its shape, with the shape's data, which the Thalovant web Board draws by itself as a chart, a figure with its trend, a ring, a calendar and so on (`thalovant-web: docs/cards.md`). A screen that does not know the name shows the card's `body` (the caption unless given). A minimal layout that only prints the caption rides along; pass `layout=display.layout_file(self, "chart")` for a look of the skill's own on a satellite.
 - The sizes are the page's own (24 points, 3 series, 6 parts or rows, 4 columns, 3 rings, 62 days, 3 cards in a stack) and are refused here with `CardError`, as are non-finite numbers, a share outside 0 to 1, and a goal of zero. A zero is a value and is sent.
+- A skill's own layout passed as `layout=` keeps its text and hash and takes the shape's name, so `stack` and a screen still know what the data is. A series or a ring written by hand is read again through `series()` or `ring()`, so every check applies to it.
 - The names are found on `display` on first use (a module `__getattr__`), so importing `display` costs nothing more and a hub that still has the older kit loaded is unaffected.
 
 ## 0.41.1
