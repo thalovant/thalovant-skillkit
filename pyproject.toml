@@ -37,6 +37,11 @@ dependencies = [
     # duration. Both are imported lazily, so a skill that never formats one
     # pays nothing for them at boot.
     "ovos-date-parser>=0.0.9",
+    # ovos-date-parser imports `_tokenize_ar` from `ovos_number_parser.numbers_ar`;
+    # 0.32.0a3 (2026-12) removed it, so every `moments` call raised ImportError.
+    # 0.31.7a3 is the last release the Test workflow passed with. Lift the cap
+    # once ovos-date-parser or ovos-number-parser fixes it.
+    "ovos-number-parser<0.32.0a3",
     "babel>=2.12",
     # The fleet check: the fleet's intent classifier and its sentence index.
     "model2vec>=0.9",
