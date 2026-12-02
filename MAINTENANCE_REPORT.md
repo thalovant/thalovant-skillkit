@@ -1,13 +1,13 @@
-## 2026-12-02 — cap ovos-number-parser below 0.32.0a3
+## 2026-12-02 — require ovos-date-parser 0.41.6a4
 
-`ovos-number-parser` 0.32.0a3 removed `_tokenize_ar` from `numbers_ar.py`, which `ovos-date-parser` 0.29.0 still imports. Every `moments` call that reaches the date parser raised `ImportError`: 14 tests in [test_moments.py](test/test_moments.py) failed on py3.11, 3.12 and 3.14, on `main` and on every pull request. Found by re-running main's Test workflow with today's dependencies and no code change; the last green run had 0.31.7a3. Checked the wheels of 0.31.7a3, 0.31.8a1, 0.32.0a1, 0.32.0a2 (all have the name) and 0.32.0a3 (does not). The cap is in [pyproject.toml](pyproject.toml). No code change, no version bump.
+`ovos-date-parser` 0.29.0, the newest stable release, imports ten private names from `ovos-number-parser` (`_tokenize_ar` and nine more), and `ovos-number-parser` 0.32.0a3 removed them. `import ovos_date_parser` raised `ImportError`, and 14 tests in [test_moments.py](test/test_moments.py) failed on py3.11, 3.12 and 3.14, on `main` and on every pull request. The `ovos-number-parser` maintainer's answer to an attempt to restore the names (OpenVoiceOS/ovos-number-parser#632): private names are not an API, the bug is in the consumer, and numtag and chronologia replace the number and date parsers. So the fix is here: [pyproject.toml](pyproject.toml) asks for `ovos-date-parser>=0.41.6a4`, the first release that no longer imports them. First tried as a cap `ovos-number-parser<0.32.0a3`; replaced because it only held the old date parser in place.
 
-Verification: see the pull request for the Test run. Not verified: whether a later `ovos-date-parser` fixes the import; the cap is to be lifted then.
+Verification: a fresh environment with `ovos-date-parser` 0.41.6a4 and `ovos-number-parser` 0.32.0a3 passes the 56 tests of `test_moments.py`; the Test run is this pull request's checks. Not verified: the date parser's other languages beyond what the suite covers; the alpha is not a stable release.
 
 ### Transparency Report
 
 - **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
-- **Actions Taken**: traced the CI failure to the dependency release, wrote the cap and this entry, opened the pull request. No merge, tag or release.
+- **Actions Taken**: traced the failure to the dependency releases, tried the cap, then the floor, wrote this entry and the AUDIT entry, pushed to the pull request. No merge, tag or release.
 - **Oversight**: none by a person before the pull request.
 
 ## 2026-11-29 — 0.41.1 what still came through the cleaner

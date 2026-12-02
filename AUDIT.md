@@ -1,6 +1,6 @@
-## 2026-12-02 — ovos-number-parser 0.32.0a3 breaks `moments`
+## 2026-12-02 — ovos-date-parser 0.29.0 imported private names that ovos-number-parser removed
 
-Open until upstream fixes it. `ovos-date-parser` 0.29.0 imports `_tokenize_ar` from `ovos_number_parser.numbers_ar`, which 0.32.0a3 no longer has; [test_moments.py](test/test_moments.py) fails 14 tests with `ImportError` without the cap in [pyproject.toml](pyproject.toml). Unpinned prereleases of a dependency of a dependency reach `pip install` because `ovos-date-parser` asks for `ovos-number-parser>=0.31.4a9`.
+Fixed by the floor in [pyproject.toml](pyproject.toml) (`ovos-date-parser>=0.41.6a4`); [test_moments.py](test/test_moments.py) passes with `ovos-number-parser` 0.32.0a3. Left open: 0.41.6a4 is an alpha, and `pip install ovos-date-parser` alone still picks 0.29.0 for anyone not using this package.
 
 ## 2026-11-18 — Handback entry-topic compatibility
 
