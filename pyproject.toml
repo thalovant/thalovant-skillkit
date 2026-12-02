@@ -36,7 +36,11 @@ dependencies = [
     # `moments`: the spoken and written forms of a date, a clock and a
     # duration. Both are imported lazily, so a skill that never formats one
     # pays nothing for them at boot.
-    "ovos-date-parser>=0.0.9",
+    # 0.41.6a4 is the first release that no longer imports private names from
+    # ovos_number_parser (0.29.0 imports `_tokenize_ar` and nine more, which
+    # ovos-number-parser 0.32.0a3 removed, so `import ovos_date_parser` raised
+    # ImportError). It reads dates through chronologia and numtag instead.
+    "ovos-date-parser>=0.41.6a4",
     "babel>=2.12",
     # The fleet check: the fleet's intent classifier and its sentence index.
     "model2vec>=0.9",
