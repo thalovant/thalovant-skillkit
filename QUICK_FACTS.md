@@ -5,7 +5,7 @@ Read from the package source and metadata for 0.41.0, visual cards (2026-12-02).
 | Fact | Value |
 | :--- | :--- |
 | Package | `thalovant-skillkit` |
-| Version | 0.40.0 (`thalovant_skillkit/version.py`, `pyproject.toml`) |
+| Version | 0.41.0 (`thalovant_skillkit/version.py`, `pyproject.toml`) |
 | Python | 3.11 or newer (classifiers 3.11 to 3.14) |
 | Licence | Apache-2.0 |
 | Build backend | `setuptools>=68` |

@@ -156,3 +156,50 @@ def test_the_data_stays_under_the_limit_and_is_plain_json():
 def test_an_unknown_name_is_an_error_not_a_card():
     with pytest.raises(AttributeError):
         _ = display.sparkle
+
+
+def test_a_chart_series_written_by_hand_is_checked_like_one_made_by_series():
+    with pytest.raises(CardError, match="finite number"):
+        display.chart(["a"], [{"name": "x", "values": ["abc"]}])
+    with pytest.raises(CardError, match="at most 24 characters|longer than 24"):
+        display.chart(["a"], [{"name": "n" * 25, "values": [1]}])
+    with pytest.raises(CardError, match="dict with"):
+        display.chart(["a"], [{"values": [1]}])
+    with pytest.raises(CardError, match="dict with"):
+        display.chart(["a"], ["not a series"])
+    with pytest.raises(CardError, match="list of values"):
+        display.chart(["a"], [{"name": "x", "values": "123"}])
+    with pytest.raises(CardError, match="at least one value"):
+        display.chart(["a"], [{"name": "x", "values": [None]}])
+    # Zeros and gaps stay what they are.
+    card = display.chart(["a", "b"], [{"name": "x", "values": [0, None]}])
+    assert card.as_dict()["data"]["series"] == [{"name": "x", "values": [0, None]}]
+
+
+def test_rings_written_by_hand_are_checked_like_ones_made_by_ring():
+    with pytest.raises(CardError, match="goal"):
+        display.rings([{"label": "Move", "value": 1, "goal": 0}])
+    with pytest.raises(CardError, match="goal"):
+        display.rings([{"label": "Move", "value": -1, "goal": 5}])
+    with pytest.raises(CardError, match="dict with"):
+        display.rings([{"label": "Move", "value": 1}])
+    with pytest.raises(CardError, match="finite number"):
+        display.rings([{"label": "Move", "value": "1", "goal": 5}])
+    card = display.rings([{"label": "Move", "value": 0, "goal": 5}])
+    assert card.as_dict()["data"]["rings"] == [{"label": "Move", "value": 0, "goal": 5, "unit": ""}]
+
+
+def test_a_skills_own_layout_keeps_the_shape_name_so_a_stack_still_takes_it(tmp_path):
+    folder = tmp_path / "gui" / "thalovant"
+    folder.mkdir(parents=True)
+    (folder / "my-stat.rfwtxt").write_text(
+        "import thalovant.widgets;\nwidget root = Title(text: data.caption);\n// mine\n"
+    )
+    own = display.layout_file(object(), "my-stat", root=tmp_path)
+    card = display.stat(1, layout=own)
+    entry = card.as_dict()
+    assert entry["layout"]["name"] == "stat"
+    assert "// mine" in entry["layout"]["rfw"]
+    assert card.layout.sha256 == own.sha256
+    parts = display.stack(card, display.bars({"a": 1})).as_dict()["data"]["parts"]
+    assert [part["kind"] for part in parts] == ["stat", "bars"]

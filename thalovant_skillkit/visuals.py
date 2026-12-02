@@ -92,9 +92,10 @@ def _make(
         k: v for k, v in data.items() if v is not None and not (isinstance(v, str | list) and not v)
     }
     data["caption"] = caption or body or title
-    return display.layout(
-        layout or _fallback(name), data=data, title=title, body=body or caption or title, **common
-    )
+    # A skill's own layout keeps its text and hash but carries the shape's name: the name is
+    # how the Board and `stack` know which shape the data is.
+    chosen = _fallback(name) if layout is None else Layout(name, layout.text, layout.sha256)
+    return display.layout(chosen, data=data, title=title, body=body or caption or title, **common)
 
 
 def series(name: str, values: Iterable[float | None]) -> dict[str, Any]:
@@ -106,6 +107,21 @@ def series(name: str, values: Iterable[float | None]) -> dict[str, Any]:
     if not any(v is not None for v in found):
         raise CardError("a series needs at least one value")
     return {"name": _words(name, 24, "a series name"), "values": found}
+
+
+def _entry(one: Any, keys: tuple[str, ...], what: str) -> Any:
+    """The fields of a dict given for `what`, or `CardError` for anything else."""
+    if not isinstance(one, dict) or not all(key in one for key in keys):
+        raise CardError(f"{what} is a dict with {', '.join(keys)}")
+    return [one[key] for key in keys]
+
+
+def _series_of(one: Any) -> dict[str, Any]:
+    """A series as `series()` makes it, whether it was made by it or written out by hand."""
+    name, values = _entry(one, ("name", "values"), "a chart series")
+    if isinstance(values, str | bytes) or not isinstance(values, Iterable):
+        raise CardError("a series holds a list of values")
+    return series(name, values)
 
 
 def chart(
@@ -126,7 +142,7 @@ def chart(
     if style not in STYLES:
         raise CardError(f"a chart style is one of {', '.join(STYLES)}")
     names = [_words(label, 10, "a chart label") for label in _count(labels, MAX_POINTS, "labels")]
-    lines = _count(lines, MAX_SERIES, "a chart's series")
+    lines = [_series_of(one) for one in _count(lines, MAX_SERIES, "a chart's series")]
     if not lines:
         raise CardError("a chart needs a series")
     for one in lines:
@@ -275,6 +291,12 @@ def ring(label: str, value: float, goal: float, unit: str = "") -> dict[str, Any
     }
 
 
+def _ring_of(one: Any) -> dict[str, Any]:
+    """A ring as `ring()` makes it, whether it was made by it or written out by hand."""
+    label, value, goal = _entry(one, ("label", "value", "goal"), "a ring")
+    return ring(label, value, goal, one.get("unit", ""))
+
+
 def rings(
     goals: Sequence[dict[str, Any]],
     *,
@@ -286,7 +308,7 @@ def rings(
     **common: Any,
 ) -> Card:
     """Up to three goals as rings inside each other."""
-    found = _count(goals, MAX_RINGS, "rings")
+    found = [_ring_of(one) for one in _count(goals, MAX_RINGS, "rings")]
     if not found:
         raise CardError("rings need a goal")
     return _make(
