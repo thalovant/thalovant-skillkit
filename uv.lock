@@ -1,14 +1,11 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.13'",
     "python_full_version == '3.12.*'",
     "python_full_version < '3.12'",
 ]
-
-[options]
-prerelease-mode = "allow"
 
 [manifest]
 overrides = [{ name = "filelock", specifier = ">=4.2.1" }]
@@ -270,15 +267,15 @@ wheels = [
 
 [[package]]
 name = "chronologia"
-version = "0.31.7a2"
+version = "0.60.20a2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ovos-number-parser" },
+    { name = "numtag" },
     { name = "ovos-spec-tools" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/90/d4/5c37de8f6880713b298a72cc604d3f8b12c064dddb110beee12fc9087686/chronologia-0.31.7a2.tar.gz", hash = "sha256:805e8308b0dbd19b6c1266189c6069cb98dfb57032b024cc4e81a8e51f743cb0", size = 1726746, upload-time = "2026-10-25T17:20:35.084Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d8/1e/fb3bda6a6ace4abb6c9a4aee41d38c5695b52fa0d650c1672bca4aecbcee/chronologia-0.60.20a2.tar.gz", hash = "sha256:3af77d82adec6d38eae6508c7b5ebb557062ad756f76d2389de848edf7f7a900", size = 2210161, upload-time = "2026-12-06T14:21:04.696Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/58/56/8af975c4e82913c874343675f1cd4b111bf3cd012334b973ccf158271e3a/chronologia-0.31.7a2-py3-none-any.whl", hash = "sha256:6e4d957e286deb043a2d33b270160599474fef3b215fc37c10e7879c6f784d04", size = 3129978, upload-time = "2026-10-25T17:20:33.378Z" },
+    { url = "https://files.pythonhosted.org/packages/89/c1/a5690f53b73109364422dfca5da70437cc9f0743dfee8f3cbb63f1108664/chronologia-0.60.20a2-py3-none-any.whl", hash = "sha256:60db48264551aa3e060dc08865e4e42cfb7d4ee1196c7fb428bdde6093c5283b", size = 3543953, upload-time = "2026-12-06T14:21:02.866Z" },
 ]
 
 [[package]]
@@ -335,11 +332,11 @@ wheels = [
 
 [[package]]
 name = "filelock"
-version = "4.2.9"
+version = "4.3.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/a3/1d/d730c664fcb4f1d264a722722a3134cf0881854f73c1fd58abf87572f232/filelock-4.2.9.tar.gz", hash = "sha256:96530b7c538d4ea08493ab067247aab7948c54d8cd622cce711c97cccc5d9896", size = 663116, upload-time = "2026-11-04T18:37:10.014Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6c/bf/a895b0b8e83d0a64d134f658e393e83998abfc22bbb8b58181ce55268706/filelock-4.3.0.tar.gz", hash = "sha256:143407310acf479e82d88068e3b9a6486f45fb410c0ed8729fe7359eaabeb6f1", size = 742199, upload-time = "2026-11-22T02:15:03.187Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/00/05/76184fe08339723d643ab47887a8e4de8f2921ca4e008617ab7490af7857/filelock-4.2.9-py3-none-any.whl", hash = "sha256:a379c50a729e5b68c8519a4d26489f755d9769960a236ecd838190e2a78db2e9", size = 164734, upload-time = "2026-11-04T18:37:08.273Z" },
+    { url = "https://files.pythonhosted.org/packages/68/66/870b527908a06c7ec0e91239bd2c4d0bb22921efd4f915428b4e47d461a6/filelock-4.3.0-py3-none-any.whl", hash = "sha256:f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979", size = 244553, upload-time = "2026-11-22T02:15:01.667Z" },
 ]
 
 [[package]]
@@ -562,16 +559,11 @@ wheels = [
 
 [[package]]
 name = "linguatag"
-version = "0.1.5a1"
+version = "2.0.2a1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/cc/17/72aa5efb5f9c198d0a82f9d5c5e8d87d4fa6be93e797efc59e2c99c6d762/linguatag-0.1.5a1.tar.gz", hash = "sha256:4b13badc62c53e16adb0ef266ba7064d2c9f917b9f40a9ef4ad383fafae5391e", size = 28735, upload-time = "2026-11-04T11:44:34.466Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c4/b6/f1e9964e3498e4451e6ea7e96b3ed0431d8f0d45205532079f527105a5ed/linguatag-2.0.2a1.tar.gz", hash = "sha256:4384400a4b5333f67da0088c88e304faf78322ff5ead8ab97e86dc349c32bd5a", size = 421968, upload-time = "2026-12-06T03:14:37.334Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f8/50/61a8748b4022a588b58245efe123b00c0a1c960bf5ef39b8cea838fb9124/linguatag-0.1.5a1-py3-none-any.whl", hash = "sha256:b702624f2b51dab90675f07c18b9c384bdc84cbb72b25c53d16f5c476c82d150", size = 22618, upload-time = "2026-11-04T11:44:33.473Z" },
-]
-
-[package.optional-dependencies]
-langcodes = [
-    { name = "langcodes" },
+    { url = "https://files.pythonhosted.org/packages/b7/a9/6e5c2482da947c3252b75e18243ec9f516206157c1dff1b41b8d02946938/linguatag-2.0.2a1-py3-none-any.whl", hash = "sha256:e84fdd1a966de6f7aa74aab46274d0cc16e3e3402e91b69d2b24fb121be54342", size = 376169, upload-time = "2026-12-06T03:14:36.037Z" },
 ]
 
 [[package]]
@@ -995,6 +987,18 @@ wheels = [
 ]
 
 [[package]]
+name = "numtag"
+version = "4.1.0a1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "linguatag" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/44/54/31c023381c8ffe403c5e4ca7795c1d1345f0823a71cf7ed9cdcd44a1c562/numtag-4.1.0a1.tar.gz", hash = "sha256:1641edcee05f0eeb14a690b223c5bec915e5a8e8cb4dfe87b3bdfb509ad68e0c", size = 1066253, upload-time = "2026-12-06T17:19:35.485Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2c/0c/53ba2024169ff190db3c27b7af517ad35bd248a85647f4f5209ec0e64ac0/numtag-4.1.0a1-py3-none-any.whl", hash = "sha256:e3f89257cf4064dcec571c771de56c7ca5ceb8dd294fa156b22761554605c0b0", size = 839661, upload-time = "2026-12-06T17:19:33.824Z" },
+]
+
+[[package]]
 name = "ovos-adapt-parser"
 version = "1.6.8a1"
 source = { registry = "https://pypi.org/simple" }
@@ -1134,20 +1138,22 @@ plugins = [
 
 [[package]]
 name = "ovos-date-parser"
-version = "0.35.7a1"
+version = "0.45.2a2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "chronologia" },
     { name = "dateparser" },
+    { name = "linguatag" },
     { name = "ovos-config" },
     { name = "ovos-number-parser" },
     { name = "ovos-spec-tools" },
+    { name = "ovos-utils" },
     { name = "python-dateutil" },
     { name = "quebra-frases" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/da/7f/55e95a3812e9e9dfed9fd3b55a9e37385e17f5f5d702bf69b094ebd0cf33/ovos_date_parser-0.35.7a1.tar.gz", hash = "sha256:4cf7f41156119753eec7bcb455da2a4809c7ab0d22ac4b57b8d637bb651e2be2", size = 548512, upload-time = "2026-10-24T21:35:03.936Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c1/1e/6b4c5c58838a9bd558b81fc09efd9f6207a67a103e141c3cee0d3d207362/ovos_date_parser-0.45.2a2.tar.gz", hash = "sha256:94c4904426150fa73c19804b0710c764ec773cf63dc8ee429a0b94c4806cafaf", size = 406057, upload-time = "2026-12-06T12:24:49.649Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ec/33/23cd70a84c881f56079b89c2b6459601044204f85d0871d8638c49f01305/ovos_date_parser-0.35.7a1-py3-none-any.whl", hash = "sha256:6cce1670d4d0a323194e6801c792fb91b294b8b3aea774a6cae7d1d38b181fed", size = 471244, upload-time = "2026-10-24T21:35:01.857Z" },
+    { url = "https://files.pythonhosted.org/packages/f4/96/e94d3fda623af2f67d97469e18e5de6f336f8e550e4d410fd305c5892f2d/ovos_date_parser-0.45.2a2-py3-none-any.whl", hash = "sha256:9c299f4d459564113627c63cb89a602cb09786eccd47cebc7ed78a50e9c9c2da", size = 264432, upload-time = "2026-12-06T12:24:48.358Z" },
 ]
 
 [[package]]
@@ -1216,15 +1222,16 @@ wheels = [
 
 [[package]]
 name = "ovos-number-parser"
-version = "0.24.3a1"
+version = "0.32.2a2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "quebra-frases" },
+    { name = "linguatag" },
+    { name = "numtag" },
     { name = "unicode-rbnf" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/13/d5/469f9494f60f8de0850b8afc75ee0d13113223ecfaf3968c627393ce52d6/ovos_number_parser-0.24.3a1.tar.gz", hash = "sha256:dbfac06a48f4c0a5c099d951cc5023fe040c81d8c5053b822d499147d492b5dd", size = 464412, upload-time = "2026-10-19T04:45:49.081Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a2/ca/c747852e6dc7c0c885b9660fe4b097ddd4582f0472f61cbdf42592f2587e/ovos_number_parser-0.32.2a2.tar.gz", hash = "sha256:50e0f99c2784a1feea0955a9f86bb59050e18416dc0da6738df944c24815df62", size = 450542, upload-time = "2026-12-05T13:44:58.635Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2d/b2/76363915dec0e2d887bfc2dee06eff5706f9627a257133d0828fde845e67/ovos_number_parser-0.24.3a1-py3-none-any.whl", hash = "sha256:f05519d01ccb973f54ea2c9fbf332c486728b82a6d47be75568abfe190d88279", size = 332925, upload-time = "2026-10-19T04:45:47.468Z" },
+    { url = "https://files.pythonhosted.org/packages/a6/b2/3c864c6381a77571244b8f54e9e118667e93a421634ead813b3beaa9bb53/ovos_number_parser-0.32.2a2-py3-none-any.whl", hash = "sha256:9e5419d69bafe63519b78844eda7aa9237c2bea0b5b02bbdb9ffcba5e3040977", size = 222388, upload-time = "2026-12-05T13:44:56.967Z" },
 ]
 
 [[package]]
@@ -1368,7 +1375,7 @@ wheels = [
 
 [package.optional-dependencies]
 langcodes = [
-    { name = "linguatag", extra = ["langcodes"] },
+    { name = "linguatag" },
 ]
 
 [[package]]
@@ -2338,7 +2345,7 @@ resolution-markers = [
     "python_full_version < '3.12'",
 ]
 dependencies = [
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7a/97/5a3609c4f8d58b039179648e62dd220f89864f56f7357f5d4f45c29eb2cc/scipy-1.17.1.tar.gz", hash = "sha256:95d8e012d8cb8816c226aef832200b1d45109ed4464303e997c5b13122b297c0", size = 30573822, upload-time = "2026-02-23T00:26:24.851Z" }
 wheels = [
@@ -2413,7 +2420,7 @@ resolution-markers = [
     "python_full_version == '3.12.*'",
 ]
 dependencies = [
-    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "numpy", version = "2.5.4", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7e/74/66de6258867beb2ef08f35f9f2ac017a52cacd5081714d239ff1a442d458/scipy-1.18.1.tar.gz", hash = "sha256:52c4b7422442aba924d03ad4019852b08a92e64ea187b933135687bfe2747307", size = 30781235, upload-time = "2026-08-21T23:28:50.599Z" }
 wheels = [
@@ -2550,8 +2557,8 @@ name = "standard-aifc"
 version = "3.13.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "audioop-lts", marker = "python_full_version >= '3.13'" },
-    { name = "standard-chunk", marker = "python_full_version >= '3.13'" },
+    { name = "audioop-lts" },
+    { name = "standard-chunk" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c4/53/6050dc3dde1671eb3db592c13b55a8005e5040131f7509cef0215212cb84/standard_aifc-3.13.0.tar.gz", hash = "sha256:64e249c7cb4b3daf2fdba4e95721f811bde8bdfc43ad9f936589b7bb2fae2e43", size = 15240, upload-time = "2024-10-30T16:01:31.772Z" }
 wheels = [
@@ -2582,7 +2589,7 @@ wheels = [
 
 [[package]]
 name = "thalovant-skillkit"
-version = "0.39.0"
+version = "0.42.1"
 source = { editable = "." }
 dependencies = [
     { name = "babel" },
@@ -2614,7 +2621,7 @@ requires-dist = [
     { name = "model2vec", specifier = ">=0.9" },
     { name = "numpy", specifier = ">=1.24" },
     { name = "ovos-bus-client", marker = "extra == 'testing'", specifier = ">=2.11.15a1" },
-    { name = "ovos-date-parser", specifier = ">=0.0.9" },
+    { name = "ovos-date-parser", specifier = ">=0.41.6a4" },
     { name = "ovos-spec-tools", specifier = ">=1.12.0a1" },
     { name = "ovos-utils", specifier = ">=0.8.5" },
     { name = "ovos-workshop", specifier = ">=8.0.0" },
@@ -2735,11 +2742,11 @@ wheels = [
 
 [[package]]
 name = "unicode-rbnf"
-version = "2.4.1"
+version = "2.5.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/a6/97/ee2a969ddfd3988a11b5e026060dffb60f59e99c9906cff0ffe3384b9345/unicode_rbnf-2.4.1.tar.gz", hash = "sha256:17621d76cb9dd22eac493f667317b8563820b3d674374af130017ab281ca8648", size = 98405, upload-time = "2026-10-06T21:02:08.138Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a8/d1/9525689eca5c731151e5b8505ed424bf94cb2114a7980a9e774208d46580/unicode_rbnf-2.5.2.tar.gz", hash = "sha256:768546f4b0a866aef8ece83e1053e690636eae66284449757cec5b70b0284d37", size = 108924, upload-time = "2026-11-30T20:08:34.117Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e5/f7/a19bcc91afc3155023c906c85321e456f67936feab151ef808cc5b8ebfe2/unicode_rbnf-2.4.1-py3-none-any.whl", hash = "sha256:545a10c40316b49a6f14a1470e51a217c75438569c352abdbc5da11fef273498", size = 150370, upload-time = "2026-10-06T21:02:06.807Z" },
+    { url = "https://files.pythonhosted.org/packages/ac/83/8c9fcaef1244a10b52767f3bc60370e0a2d9e1fe31031de904d4e59b606e/unicode_rbnf-2.5.2-py3-none-any.whl", hash = "sha256:70611f5c2fb4f2a8b82c510df08e73a6bc79832803e212ac117e01fd49e34314", size = 153622, upload-time = "2026-11-30T20:08:32.789Z" },
 ]
 
 [[package]]
