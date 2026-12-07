@@ -570,21 +570,29 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
 
 
-def _declared(table: dict | None, package: Path, relative: str, *, excluding=False) -> bool:
-    """Whether a `package-data` style table names `package/relative`. setuptools applies an
-    exclusion with `fnmatch`, where `*` also crosses directories."""
-    for key, patterns in (table or {}).items():
-        if key in ("", "*", package.name):
-            inside = relative
-        elif key.startswith(f"{package.name}."):
-            prefix = key[len(package.name) + 1:].replace(".", "/") + "/"
-            if not relative.startswith(prefix):
-                continue
-            inside = relative[len(prefix):]
-        else:
+def _declared(table: dict | None, name: str, inside: str, *, excluding=False) -> bool:
+    """Whether a `package-data` style table names `inside` for package `name` (or for every
+    package). setuptools applies an exclusion with `fnmatch`, where `*` crosses directories."""
+    return any(
+        fnmatchcase(inside, pattern) if excluding else _glob(pattern).fullmatch(inside)
+        for key in ("", "*", name)
+        for pattern in (table or {}).get(key, ())
+    )
+
+
+def _from_a_subpackage(include: dict | None, exclude: dict | None, package: Path,
+                       relative: str) -> bool:
+    """Whether a package below `package` puts `package/relative` in the wheel by its own
+    `package-data`. setuptools collects and excludes for each package separately."""
+    for name, patterns in (include or {}).items():
+        if not name.startswith(f"{package.name}."):
             continue
-        if any(fnmatchcase(inside, pattern) if excluding else _glob(pattern).fullmatch(inside)
-               for pattern in patterns):
+        prefix = name[len(package.name) + 1:].replace(".", "/") + "/"
+        if not relative.startswith(prefix):
+            continue
+        inside = relative[len(prefix):]
+        if (any(_glob(pattern).fullmatch(inside) for pattern in patterns)
+                and not _declared(exclude, name, inside, excluding=True)):
             return True
     return False
 
@@ -607,12 +615,16 @@ def _in_wheel(skill_root: Path, package: Path, relative: str) -> bool:
     if backend and not backend.startswith("setuptools"):
         return True
     setuptools = project.get("tool", {}).get("setuptools", {})
-    # An exclusion wins over every way in.
-    if _declared(setuptools.get("exclude-package-data"), package, relative, excluding=True):
+    include = setuptools.get("package-data")
+    exclude = setuptools.get("exclude-package-data")
+    if _from_a_subpackage(include, exclude, package, relative):
+        return True
+    # The package's own exclusion wins over every way it has in.
+    if _declared(exclude, package.name, relative, excluding=True):
         return False
     if any("setuptools" in need and "scm" in need for need in build.get("requires", [])):
         return True
-    if _declared(setuptools.get("package-data"), package, relative):
+    if _declared(include, package.name, relative):
         return True
     setup = _read(skill_root / "setup.py")
     if "rfwtxt" in setup or re.search(r"""["']gui\b""", setup):

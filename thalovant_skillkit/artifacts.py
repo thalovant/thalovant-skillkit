@@ -37,6 +37,16 @@ def _member_name(name: str) -> str:
     return str(path)
 
 
+def _measured(stream: BinaryIO) -> tuple[bytes, int]:
+    """The hash and the length of `stream`, read in pieces."""
+    digest = hashlib.sha256()
+    total = 0
+    for chunk in iter(lambda: stream.read(64 * 1024), b""):
+        digest.update(chunk)
+        total += len(chunk)
+    return digest.digest(), total
+
+
 def _digest(stream: BinaryIO, limit: int | None = None) -> bytes:
     """The hash of `stream`. Past `limit` bytes it already differs, and the rest is not read."""
     digest = hashlib.sha256()
@@ -112,8 +122,8 @@ def _check_contents(files: set[str], read: Callable[[str], BinaryIO],
             continue
         try:
             with source.open("rb") as original, read(name) as bundled:
-                wanted = original.read()  # the limit is the length that was hashed
-                if hashlib.sha256(wanted).digest() != _digest(bundled, len(wanted)):
+                wanted, length = _measured(original)  # the limit is the length that was hashed
+                if wanted != _digest(bundled, length):
                     problems.append(f"resource bytes differ from source: {name}")
         except _ARCHIVE_ERRORS as failure:
             problems.append(f"cannot read resource {name}: {failure}")

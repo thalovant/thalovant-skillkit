@@ -316,3 +316,25 @@ def test_a_lookup_worker_stops_after_its_deadline(monkeypatch):
     with knowledge.lookup_notice(lambda line: None), pytest.raises(requests.Timeout):
         knowledge.ask_service(service_url="http://k", request_payload={}, headers={}, timeout=0.1)
     assert closed.wait(3), "the reader went on after its caller had left"
+
+
+def test_a_packaged_resource_is_compared_without_holding_the_whole_file():
+    from thalovant_skillkit.artifacts import _check_contents
+
+    asked = []
+
+    class Stream(io.BytesIO):
+        def read(self, size=-1):
+            asked.append(size)
+            return super().read(size)
+
+    class Source:
+        def open(self, mode):
+            return Stream(b"x" * 200_000)
+
+    def bundled(name):
+        return Stream(b"x" * 200_000)
+
+    assert _check_contents({"a"}, bundled, {"a": Source()}, [], {}) == []
+    assert asked and all(0 < size <= 64 * 1024 for size in asked)
+

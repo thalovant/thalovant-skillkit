@@ -11,7 +11,9 @@ scratch servers); otherwise they are skipped.
 from __future__ import annotations
 
 import copy
+import json
 import logging
+import math
 import os
 import sqlite3
 import threading
@@ -60,7 +62,25 @@ class StrictBackend(MemoryBackend):
                 if "\x00" in part:
                     raise ValueError("a NUL cannot be stored")
                 part.encode("utf-8")
+        self._jsonb(puts)
         return super().apply(puts, deletes)
+
+    def put_if_absent(self, items):
+        self._jsonb(items)
+        return super().put_if_absent(items)
+
+    def _jsonb(self, rows):
+        def check(value):
+            if isinstance(value, str) and "\x00" in value:
+                raise ValueError("a NUL cannot be stored")
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError("NaN cannot be stored")
+            for part in (value.values() if isinstance(value, dict)
+                         else value if isinstance(value, list) else ()):
+                check(part)
+
+        for row in rows:
+            check(json.loads(row[2]))
 
 
 def by_id(records):
@@ -490,6 +510,26 @@ def test_an_id_less_record_already_stored_does_not_block_a_strict_store(odd):
     store = make(StrictBackend())
     assert store.save_changes(held, [*held, rec("bob", "2")]).puts == 1
     assert store.save_changes([*held, rec("bob", "2")], held).deletes == 1
+
+
+@pytest.mark.parametrize("odd", ["a\x00b", float("nan")], ids=["nul", "nan"])
+@pytest.mark.parametrize("write", ["save", "add", "migrate"])
+def test_beside_redis_a_strict_database_alone_goes_without_what_it_cannot_hold(odd, write):
+    loose, strict = MemoryBackend(), StrictBackend()
+    store = RecordStore(SCOPE, {}, env_prefix="X", default_key=KEY, backends=[loose, strict])
+    records = [rec("anna", "a", score=odd), rec("bob", "b")]
+    if write == "save":
+        assert store.save_changes([], records).rejected == 1
+    elif write == "add":
+        assert store.add_missing(records).rejected == 1
+    else:
+        assert store.migrate_legacy(LegacyDocument(records)) == 2
+        assert strict.migration_state() == "done"
+
+    def held(backend):
+        return sorted(r["id"] for r in make(backend).load_all())
+
+    assert held(loose) == ["a", "b"] and held(strict) == ["b"]
 
 
 def test_the_text_backslash_u0000_is_not_a_nul():

@@ -1179,9 +1179,38 @@ class RecordStore:
         return str(rid)
 
     def _strict(self) -> bool:
-        """Whether one of the databases holds strict JSON only (PostgreSQL, the records API;
-        Redis takes any text)."""
-        return any(getattr(backend, "strict", False) for backend in self._backend_list())
+        """Whether every database holds strict JSON only (PostgreSQL, the records API; Redis
+        takes any text). Only then is such a record refused before a database is asked."""
+        built = self._backend_list()
+        return bool(built) and all(getattr(backend, "strict", False) for backend in built)
+
+    def _rows_for(self, backend: Any, rows: list) -> list:
+        """The rows `backend` can hold. A strict database beside Redis is not offered a record
+        with an id that it cannot take: its refusal would fail the other records with it. One
+        with no id is offered, and its refusal fails the save."""
+        if not getattr(backend, "strict", False):
+            return rows
+        return [row for row in rows if self._fits_strict(row[2])]
+
+    def _fits_strict(self, body: str) -> bool:
+        if not ("NaN" in body or "Infinity" in body or "\\u0000" in body):
+            return True
+        record = json.loads(body)
+        if record.get(self.id_field) in (None, ""):
+            return True
+        try:
+            _body(record, True)
+        except _Unstorable:
+            return False
+        return True
+
+    def _say_left_out(self, left: set) -> int:
+        if left:
+            LOG.error(
+                "record store %s: %d record(s) are not written to a database that cannot "
+                "hold them", self.scope, len(left),
+            )
+        return len(left)
 
     def _index(self, records: Iterable[dict]) -> dict[tuple[str, str], tuple[dict, str | None]]:
         """The records by (owner key, id). A body of None is a record no database can hold."""
@@ -1254,6 +1283,7 @@ class RecordStore:
         failures: list[str] = []
         refused = False
         skipped = 0
+        left: set = set()
         for backend in backends:
             try:
                 if self._owes_marker(backend):
@@ -1263,13 +1293,16 @@ class RecordStore:
                 # asking it would fail the whole save.
                 gone = ([d for d in deletes if "\x00" not in d[1]]
                         if getattr(backend, "strict", False) else deletes)
-                result = backend.apply(puts, gone)
+                taken = self._rows_for(backend, puts)
+                left |= {row[:2] for row in puts} - {row[:2] for row in taken}
+                result = backend.apply(taken, gone)
                 if isinstance(result, int) and not isinstance(result, bool):
                     skipped = max(skipped, result)
             except Exception as error:  # noqa: BLE001 - reported below, the other backend is still tried
                 acl = self._failed(backend, "save", error)
                 refused = refused or acl
                 failures.append(f"{backend.name}: {type(error).__name__}: {error}")
+        rejected += self._say_left_out(left)
         if failures:
             raise RecordStoreError("; ".join(failures), acl=refused)
         return Changes(len(puts), len(deletes), skipped, rejected)
@@ -1292,18 +1325,22 @@ class RecordStore:
         added = skipped = 0
         failures: list[str] = []
         refused = False
+        left: set = set()
         for index, backend in enumerate(backends):
             try:
+                taken = self._rows_for(backend, rows)
+                left |= {row[:2] for row in rows} - {row[:2] for row in taken}
                 put_new = getattr(backend, "put_new", None)
                 if callable(put_new):
-                    made, missed = put_new(rows)
+                    made, missed = put_new(taken)
                 else:
-                    made, missed = backend.put_if_absent(rows), 0
+                    made, missed = backend.put_if_absent(taken), 0
                 if index == 0:
                     added, skipped = made, missed
             except Exception as error:  # noqa: BLE001 - reported below
                 refused = self._failed(backend, "add", error) or refused
                 failures.append(f"{backend.name}: {type(error).__name__}: {error}")
+        rejected += self._say_left_out(left)
         if len(failures) == len(backends):
             raise RecordStoreError("; ".join(failures), acl=refused)
         return Changes(puts=added, skipped=skipped, rejected=rejected)
@@ -1431,9 +1468,13 @@ class RecordStore:
                     "the document still holds them", self.scope, len(indexed) - len(rows),
                 )
             imported = 0
+            left: set = set()
             for index, backend in enumerate(backends):
-                put = backend.put_if_absent(rows) if rows else 0
+                taken = self._rows_for(backend, rows)
+                left |= {row[:2] for row in rows} - {row[:2] for row in taken}
+                put = backend.put_if_absent(taken) if taken else 0
                 imported = put if index == 0 else imported
+            self._say_left_out(left)
             self._finish_migration(backends)
         except RecordStoreError:
             raise

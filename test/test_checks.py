@@ -482,6 +482,23 @@ def test_an_exclusion_reaches_into_directories_as_setuptools_applies_it(skill, p
     assert len(check_layouts(skill)) == 1
 
 
+_CHILD = "thalovant_skill_demo.gui.thalovant"
+
+
+@pytest.mark.parametrize("include, exclude, problems", [
+    # Each package's files are collected, then excluded, on their own (checked on real wheels).
+    ('thalovant_skill_demo = ["gui/**/*"]', '"thalovant_skill_demo.gui" = ["thalovant/*"]', 0),
+    (f'"{_CHILD}" = ["*.rfwtxt"]', 'thalovant_skill_demo = ["gui/*"]', 0),
+    (f'"{_CHILD}" = ["*.rfwtxt"]', f'"{_CHILD}" = ["*.rfwtxt"]', 1),
+    (f'"{_CHILD}" = ["*.rfwtxt"]', '"*" = ["*.rfwtxt"]', 1),
+], ids=["child-excludes", "child-includes", "child-both", "star-excludes-child"])
+def test_an_exclusion_belongs_to_its_own_package(skill, include, exclude, problems):
+    _layout(skill)
+    _pyproject(skill, f"[tool.setuptools.package-data]\n{include}\n"
+                      f"[tool.setuptools.exclude-package-data]\n{exclude}\n")
+    assert len(check_layouts(skill)) == problems
+
+
 def test_an_excluded_layout_is_not_in_a_wheel_built_with_setuptools_scm(skill):
     _layout(skill)
     _pyproject(skill, '[build-system]\nrequires = ["setuptools", "setuptools-scm"]\n'
