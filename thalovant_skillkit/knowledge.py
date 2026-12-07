@@ -348,6 +348,9 @@ MAX_LOOKUP_SECONDS = 60.0
 #: Held here: a test may patch `requests`.
 _RESPONSE = requests.Response
 _SESSION_REQUEST = requests.Session.request
+#: What `requests` itself passes over in the body of a redirect.
+_UNREADABLE = (requests.exceptions.ContentDecodingError,
+               requests.exceptions.ChunkedEncodingError)
 
 
 def _from_requests(response) -> bool:
@@ -517,13 +520,15 @@ def _bound_redirect(response, **_: object) -> None:
     or not; this runs first, reads it no further than a reply, and leaves nothing to read."""
     if not (_from_requests(response) and response.is_redirect):
         return
+    body = b""
     try:
-        for _chunk in _chunks(response, 64 * 1024):
-            pass
+        body = b"".join(_chunks(response, 64 * 1024))
+    except _UNREADABLE:  # first: a decoding error of `requests` may be a ValueError too
+        response.raw.close()  # `requests` follows such a redirect: leave the rest unread
     except ValueError:
         response.close()
         raise
-    response._content, response._content_consumed = b"", True
+    response._content, response._content_consumed = body, True
 
 
 def _redirect_hooks() -> dict:

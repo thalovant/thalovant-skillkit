@@ -488,12 +488,13 @@ def _strip_tags_once(text: str) -> str:
     seen, source = view(text)
     seen = _without_negations(text, seen, source)
     broken = _breaks_as_spaces(seen)
+    two_readings = broken != seen  # asked once: asked for every tag, it was quadratic
     comments = _Comments(seen)
     edits = []
     start = seen.find("<")
     while start >= 0:
         end = _tag_end(text, seen, source, start, comments)
-        if broken != seen:
+        if two_readings:
             # `<a\\nhref=...>` is the tag it is with a real line break; the longer reading holds.
             end = max(end, _tag_end(text, broken, source, start, comments))
         if end > start:

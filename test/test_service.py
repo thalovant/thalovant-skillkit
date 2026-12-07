@@ -1,9 +1,12 @@
 """Talking to a service, and staying quiet when it does not answer."""
 from __future__ import annotations
 
+import gzip
 import io
 
+import pytest
 import requests
+import urllib3
 
 from thalovant_skillkit import post_json, request_headers
 
@@ -222,6 +225,48 @@ def test_the_limit_holds_for_the_body_of_a_redirect():
     session, wire = redirecting(b"x" * (4 * 1024 * 1024))
     assert post_json("http://x/v1", {}, client=session, attempts=3) is None
     assert len(wire.sent) == 1 and wire.raw[0].closed
+
+
+def test_a_sessions_hook_still_reads_the_body_of_a_redirect():
+    """The bound reads it first; what it read is left for the hooks that follow."""
+    session, wire = redirecting(b'{"moved": true}')
+    seen = []
+    session.hooks["response"].append(
+        lambda response, **_: seen.append(response.json()) if response.is_redirect else None)
+    assert post_json("http://x/v1", {}, client=session) == {"ok": True}
+    assert seen == [{"moved": True}] and len(wire.sent) == 2
+
+
+def zipped(body: bytes):
+    """A reply read through urllib3, which unpacks what the header says is packed."""
+    return urllib3.HTTPResponse(body=io.BytesIO(body), headers={"content-encoding": "gzip"},
+                                status=302, preload_content=False)
+
+
+class PackedRedirect(Redirects):
+    def send(self, request, **kwargs):
+        response = super().send(request, **kwargs)
+        if len(self.sent) == 1:
+            response.raw = zipped(self.bodies[0])
+        return response
+
+
+@pytest.mark.parametrize("body", [b"moved, and not packed at all", gzip.compress(b"moved")],
+                         ids=["says gzip, is not", "gzip"])
+def test_a_redirect_is_followed_whatever_its_packing(body):
+    """`requests` throws such a body away and follows; the bound must not stop that."""
+    session, wire = requests.Session(), PackedRedirect(body)
+    session.mount("http://", wire)
+    assert post_json("http://x/v1", {}, client=session, attempts=1) == {"ok": True}
+    assert len(wire.sent) == 2
+
+
+def test_a_packed_redirect_that_unpacks_past_the_limit_is_still_refused():
+    session = requests.Session()
+    wire = PackedRedirect(gzip.compress(b"0" * (8 * 1024 * 1024)))
+    session.mount("http://", wire)
+    assert post_json("http://x/v1", {}, client=session, attempts=3) is None
+    assert len(wire.sent) == 1
 
 
 def test_no_limit_given_as_none_is_the_usual_limit():

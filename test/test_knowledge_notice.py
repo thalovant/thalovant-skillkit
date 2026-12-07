@@ -6,6 +6,7 @@ import time
 
 import pytest
 import requests
+import urllib3
 
 from thalovant_skillkit import knowledge
 from thalovant_skillkit.knowledge import (
@@ -572,6 +573,24 @@ def test_the_limit_holds_for_the_body_of_a_redirect(monkeypatch, noticed, status
 @pytest.mark.parametrize("noticed", [False, True])
 def test_a_short_redirect_is_still_followed(monkeypatch, noticed):
     wire = _redirected(monkeypatch, b"moved")
+    assert _ask_once(noticed) == ANSWER
+    assert len(wire.raw) == 2
+
+
+@pytest.mark.parametrize("noticed", [False, True])
+def test_a_redirect_that_says_it_is_packed_and_is_not_is_followed(monkeypatch, noticed):
+    wire = _redirected(monkeypatch, b"")
+    send = wire.send
+
+    def packed(request, **kwargs):
+        response = send(request, **kwargs)
+        if len(wire.raw) == 1:
+            response.raw = urllib3.HTTPResponse(
+                body=io.BytesIO(b"not packed"), headers={"content-encoding": "gzip"},
+                status=302, preload_content=False)
+        return response
+
+    wire.send = packed
     assert _ask_once(noticed) == ANSWER
     assert len(wire.raw) == 2
 
