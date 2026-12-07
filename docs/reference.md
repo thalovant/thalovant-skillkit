@@ -894,7 +894,7 @@ HTTP 5xx and unusable JSON up to the attempt limit without backoff. Timeout is
 passed to each request; it is not a total wall-clock deadline. A reply longer
 than `max_bytes` (2 MiB unless you ask for more; the argument is new in this
 release, so an older kit refuses it) is not asked for again and answers `None`.
-The limit applies to `requests` and a `requests.Session`, not to another
+`max_bytes=None` is the usual 2 MiB, not no limit. The limit applies to `requests` and a `requests.Session`, not to another
 `client`. The decoded JSON
 is **not validated as a dictionary**, despite the return annotation. Validate
 the response your skill requires; `None` can also be a decoded JSON null.
@@ -965,7 +965,8 @@ source. With `Accept: application/x-ndjson` the service announces the source
 first (`{"event": "source", "provider": "wikipedia", "pending": true}`), then
 the answer or an error. `ask_service(*, service_url, request_payload, headers,
 timeout, lang=None)` posts one question and returns the answer document,
-raising what `requests` raises, and `ValueError` for a reply over 2 MiB. A
+raising what `requests` raises, and `ValueError` for a reply over 2 MiB, the
+body of a redirect included. A
 `timeout` of `None` (or a pair holding one) is given to `requests` as 60 seconds,
 so a service that stops sending cannot hold the call for good. Inside a
 `lookup_notice` the whole lookup ends after 60 seconds, or a longer number you

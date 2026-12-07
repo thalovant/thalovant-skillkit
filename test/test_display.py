@@ -720,6 +720,50 @@ def test_a_good_hand_made_card_says_nothing(punchline, entry, caplog):
     assert not [r for r in caplog.records if "written by hand" in r.getMessage()]
 
 
+@pytest.mark.parametrize("name", ["stat", "table"])
+def test_a_card_the_kit_built_is_never_called_hand_written(punchline, name, caplog):
+    """A skill's own layout may take a visual card's name. `display.layout` says so when it is
+    built; sending it is not a card written by hand."""
+    mine = display.Layout(name, LAYOUT, hashlib.sha256(LAYOUT.encode()).hexdigest())
+    card = display.layout(mine, data={"anything": "1234567890123456"})
+    caplog.clear()
+
+    def answer(message):
+        harness.skill.speak("one", display=card)
+        harness.skill.speak_to(message, "two", display=card)
+        harness.skill.speak_to(message, "three", display=card, untrusted=True)
+        speech.speak_to(harness.skill, message, "four", meta=display.attach(None, card))
+        with display.showing(card):
+            harness.skill.speak("five")
+            harness.skill.speak_to(message, "six")
+            speech.speak_to(harness.skill, message, "seven")
+            speech.speak_to(harness.skill, message, "eight", untrusted=True)
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, answer)
+    assert len(heard) == 8 and all("display" in m.data["meta"] for m in heard)
+    assert not [r.getMessage() for r in caplog.records if "written by hand" in r.getMessage()]
+
+
+def test_a_hand_made_card_is_still_looked_at_after_one_the_kit_built(punchline, caplog):
+    bad = {"kind": "poster", "title": "x"}
+
+    def answer(message):
+        harness.skill.speak("one", display=display.text("Hello"))
+        harness.skill.speak("two", meta={"display": dict(bad)})
+        harness.skill.speak_to(message, "three", display=display.text("Hello"))
+        harness.skill.speak_to(message, "four", meta={"display": dict(bad)})
+        speech.speak_to(harness.skill, message, "five", meta={"display": dict(bad)},
+                        untrusted=False)
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, answer)
+    assert len(heard) == 5
+    assert len([r for r in caplog.records if "written by hand" in r.getMessage()]) == 3
+
+
 def test_checking_a_hand_made_card_never_costs_the_words(punchline, monkeypatch):
     def explode(entry):
         raise RuntimeError("a defect in the check")

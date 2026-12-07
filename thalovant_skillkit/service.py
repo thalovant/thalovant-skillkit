@@ -138,7 +138,7 @@ def post_json(
     timeout: float = 2.4,
     attempts: int = 2,
     client: Any = requests,
-    max_bytes: int = MAX_REPLY_BYTES,
+    max_bytes: int | None = MAX_REPLY_BYTES,
 ) -> dict | None:
     """POST and return the decoded body, or None if the service did not answer.
 
@@ -153,9 +153,12 @@ def post_json(
     token; it does not count as an attempt.
 
     A reply longer than ``max_bytes`` (2 MiB unless the caller asks for more) is
-    refused, and not asked for again: it answers None. The limit holds for
-    `requests` and a `requests.Session`; another ``client`` reads as it likes.
+    refused, and not asked for again: it answers None. ``max_bytes=None`` is
+    the usual limit, not no limit. The limit holds for `requests` and a
+    `requests.Session`; another ``client`` reads as it likes.
     """
+    if max_bytes is None:
+        max_bytes = MAX_REPLY_BYTES
     headers = with_service_token(url, headers)
     reauthorized = False
     for attempt in range(max(1, attempts)):

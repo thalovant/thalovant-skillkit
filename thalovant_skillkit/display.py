@@ -646,11 +646,11 @@ def warn_if_unfit(meta: Any) -> None:
 
     The speak path calls it. The entry is sent as it is: what the kit did not build it does not
     take off a reply, since another screen may read what the satellite would not. A card passed
-    as `display=` or set with `showing` was checked when it was attached.
+    as `display=` or set with `showing` was checked when it was attached (`built`).
     """
     try:
         entry = meta.get("display") if isinstance(meta, dict) else None
-        if entry is None:
+        if entry is None or built(entry):
             return
         if not isinstance(entry, dict):
             raise CardError("it is not a dict; write it with card.as_dict(), or pass display=card")
@@ -704,7 +704,18 @@ def attach(meta: dict | None, card: Card | Clear | None) -> dict | None:
     except Exception as error:  # noqa: BLE001 - a card never costs the words
         LOG.warning("a card was left off a reply: %s", error)
         return meta
+    _attached.entry = entry
     return {**(meta or {}), "display": entry}
+
+
+#: The entry `attach` last wrote on this thread. The speak path attaches and then looks.
+_attached = threading.local()
+
+
+def built(entry: Any) -> bool:
+    """Whether `entry` is the very one `attach` has just written on this thread, and so was not
+    written by hand."""
+    return entry is not None and entry is getattr(_attached, "entry", None)
 
 
 _pending = threading.local()

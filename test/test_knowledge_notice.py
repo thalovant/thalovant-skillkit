@@ -1,5 +1,6 @@
 """Telling the visitor which source is answering, once, and only when the answer is slow."""
 import contextlib
+import io
 import json
 import time
 
@@ -513,3 +514,72 @@ def test_a_source_that_can_be_named_is_still_told_after_one_that_cannot(served):
         assert ask() == ANSWER
     assert said == ["From Wikipedia…"] and notice.names("wikipedia")
 
+
+
+# -- a redirect on the way ----------------------------------------------------------------
+
+
+class _Redirected(requests.adapters.BaseAdapter):
+    """Stands where the connection would: a redirect with `first` for a body, then an answer."""
+
+    def __init__(self, first: bytes, status: int = 302):
+        super().__init__()
+        self.first, self.status, self.raw = first, status, []
+
+    def send(self, request, **_):
+        response = requests.Response()
+        response.url, response.request = request.url, request
+        if not self.raw:
+            response.status_code = self.status
+            response.headers["Location"] = "http://knowledge.invalid/elsewhere"
+            body = self.first
+        else:
+            response.status_code = 200
+            response.headers["Content-Type"] = "application/json"
+            body = json.dumps(ANSWER).encode()
+        response.raw = io.BytesIO(body)
+        self.raw.append(response.raw)
+        return response
+
+    def close(self):
+        return None
+
+
+def _redirected(monkeypatch, first: bytes, status: int = 302) -> _Redirected:
+    wire = _Redirected(first, status)
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send",
+                        lambda adapter, request, **kwargs: wire.send(request, **kwargs))
+    return wire
+
+
+def _ask_once(noticed: bool):
+    spoken = []
+    with lookup_notice(spoken.append) if noticed else contextlib.nullcontext():
+        return ask_service(service_url="http://knowledge.invalid", request_payload={},
+                           headers={}, timeout=5)
+
+
+@pytest.mark.parametrize("noticed", [False, True])
+@pytest.mark.parametrize("status", [302, 307])
+def test_the_limit_holds_for_the_body_of_a_redirect(monkeypatch, noticed, status):
+    """`requests` reads that one whole by itself before it follows, `stream=True` or not."""
+    wire = _redirected(monkeypatch, b"x" * (knowledge.MAX_REPLY_BYTES * 2), status)
+    with pytest.raises(ValueError, match="too large"):
+        _ask_once(noticed)
+    assert len(wire.raw) == 1 and wire.raw[0].closed
+
+
+@pytest.mark.parametrize("noticed", [False, True])
+def test_a_short_redirect_is_still_followed(monkeypatch, noticed):
+    wire = _redirected(monkeypatch, b"moved")
+    assert _ask_once(noticed) == ANSWER
+    assert len(wire.raw) == 2
+
+
+def test_a_patched_session_request_gets_no_hooks(monkeypatch):
+    def request(self, method, url, data=None, json=None, headers=None, timeout=None,
+                stream=None):
+        return Plain(ANSWER)
+
+    monkeypatch.setattr(requests.Session, "request", request)
+    assert _ask_once(False) == ANSWER
