@@ -4,6 +4,20 @@
 
 Fixes from a review of 0.42.1 for security, speed and accuracy. The Python floor is unchanged.
 
+### Screens
+
+- **Fix: a reply to a tap on a card never reached the screen.** `speak`, `speak_dialog` and `speak_to` from a tap handler are now addressed to the screen the hub named, and only to it. Handlers still receive the message as it arrived. `Tap.peer` is new. Not yet tried on a live hub.
+- **Fix: numbers on a card were cut to one decimal** (2.99 was shown as 3.0). Up to four decimals print as given; a longer tail is rounded to two, or to three significant digits below 1.
+- **Fix: a visual card showed no figures on a screen that does not know its shape.** It now lists the caption, the body and every figure.
+- **Changed: a card a screen would drop, or show with a number or a row changed, is left off the reply with a warning, and the words are sent** (a value beyond 1e9, a stat or dial figure over 12 characters, an unnamed row, a blank button label, picture bytes that are not their type, a card changed after it was built, and the like: `docs/reference.md`, "What the screen shows"). The builders accept and refuse what they did.
+- **Fix: a list row or weather day with a blank label is left out** instead of the satellite dropping the whole card.
+- **New: `speak(..., display=card)` and `speak_dialog(..., display=card)`.**
+- **Fix: `display.showing()` reaches `speech.speak_to` and `moments.speak_with_written`**, and a long skill id no longer loses the card.
+- **Fix (security): `speak_to(untrusted=True)` cleans the card's words and `written`**, not only the speech.
+- **Fix: `new` packages `gui/thalovant/*.rfwtxt`**, and `check` reports a layout the wheel would leave out or a screen would not take.
+- **Fix: a backslash-n inside a value passed to `dialog()` is no longer turned into a line break.**
+- `display.layout` warns when a skill's own layout takes a visual card's name.
+
 ### Security and robustness
 
 - **Fix: one record no database can hold stopped everyone's saves.** A skill keeps every owner's records in one list, and a record over `MAX_BODY_BYTES` (or with a lone surrogate, a NUL or a NaN) raised for the whole `save_changes`, so other people's new records were not written and their cancelled ones came back after a restart. Now that record alone is left out, logged, and counted in the new `Changes.rejected` (use `getattr`; a hub may hold an older `records`). A value that is not a dict, or cannot be serialised at all, still raises.

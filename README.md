@@ -171,10 +171,15 @@ with display.showing(card):
 
 `display.text`, `display.list_card`, `display.weather` and `display.media`
 build the four kinds; `display.showing(card)` attaches it to every reply
-spoken inside the block (`speak` and `speak_dialog` keep OVOS's signatures),
-and `speak_to(message, text, display=card)` to one. `display.clear()` takes
-the cards down. The sizes the satellite enforces are checked here first, so
-a card that will not be shown raises `CardError` with the reason.
+spoken inside the block, and `speak`, `speak_dialog` and `speak_to` take
+`display=card` for one reply. `display.clear()` takes the cards down. The sizes
+the satellite enforces are checked as the card is built (`CardError`); a card
+that a screen would still drop is left off the reply with a warning, and the
+words are sent.
+
+Figures have visual cards of their own (`display.chart`, `stat`, `split`,
+`bars`, `dial`, `rings`, `heat`, `timeline`, `table`, `stack`), which the
+Thalovant web Board draws: see `docs/reference.md`, "What the screen shows".
 
 **A layout of your own.** Ship `gui/thalovant/<name>.rfwtxt`, a Remote
 Flutter Widgets file composed from the screen's widget library (`Title`,
@@ -196,8 +201,9 @@ thank-you mosaic; an ordinary card keeps its frame.
 **When a button is tapped**, the satellite reports it as
 `thalovant.display.action`; `self.add_display_action_handler(handler)`
 delivers `handler(tap, message)` for this skill's cards (`display.Tap`:
-`card`, `action`, `skill`, `at`). Answer with `speak_to(message, ...,
-display=...)`, so the reply reaches the screen that was tapped. The
+`card`, `action`, `skill`, `at`, `peer`). Answer with `speak`, `speak_dialog` or
+`speak_to(message, ..., display=...)`: the reply reaches the screen that was
+tapped. The
 contract, with every size, is in thalovant-voice's README, "What the screen
 shows".
 

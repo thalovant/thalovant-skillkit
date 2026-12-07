@@ -583,7 +583,7 @@ README).
 |---|---|
 | `text(body, *, title, subtitle, identifier, actions, ttl, lang)` | a title and a body |
 | `list_card(items, *, title, subtitle, ...)` | up to 12 `item(label, value, icon=, identifier=)` rows, or bare labels |
-| `weather(place, *, condition, icon, temperature, high, low, feels_like, unit, wind, humidity, precipitation, days, ...)` | the forecast; numbers are printed as given, `icon` is one of `WEATHER_ICONS` |
+| `weather(place, *, condition, icon, temperature, high, low, feels_like, unit, wind, humidity, precipitation, days, ...)` | the forecast; a number keeps up to four decimals as given and a longer tail is rounded to two (three significant digits below 1), so pass text to format it yourself; `icon` is one of `WEATHER_ICONS` |
 | `media(image_bytes, mime, *, title, body, ...)` | a PNG, JPEG or WebP under 512 kB, embedded |
 | `layout(layout, *, data, body, actions, image, fullscreen=False, ...)` | the skill's own layout bound to `data` (strict JSON: no `NaN`, at most 16 kB); `body` is shown where it cannot be drawn; `image=(bytes, mime)` is checked as `media` checks one; `fullscreen=True` gives it the whole screen, with no frame and no time along the top |
 | `layout_file(skill, name, *, root=None)` | reads `gui/thalovant/<name>.rfwtxt` beside the skill, hashed |
@@ -595,25 +595,37 @@ Charts and other visuals: `chart(labels, [series(name, values)], style="line|are
 `dial(figure, share, level=, low=, high=)`, `rings([ring(label, value, goal, unit)])`,
 `heat(values, labels=, start=, heads=, low=, high=)`, `timeline(rows, now=)`, `table(columns, rows)` and
 `stack(card, ...)`. Each is a `layout` card named for its shape, carrying the shape's data; the Thalovant web
-Board draws it itself (its `docs/cards.md`), and any other screen shows the `body`. They take the common
+Board draws it itself (its `docs/cards.md`), and a screen that does not know the shape lists the caption, the
+body and every figure (a layout of your own replaces that list). They take the common
 arguments (`title`, `body`, `layout`, `identifier`, `actions`, `ttl`, `lang`). The sizes are refused with
-`CardError`: 24 points, 3 series, 6 parts or rows, 4 columns, 3 rings, 62 days, 3 cards in a stack.
+`CardError`: 24 points, 3 series, 6 parts or rows, 4 columns, 3 rings, 62 days, 3 cards in a stack. A card the
+Board would show changed is built, then left off the reply with a warning while the words are sent: a value beyond
+1 000 000 000 either way, a stat or dial figure that is empty or over 12 characters, a negative share or heat
+value, a row with no label, empty bars or a maximum of zero or less, more cells than columns, a table with no words.
 
 `ttl` is seconds (up to a day); `None` keeps the card until it is cleared,
 replaced or closed; the default leaves it to the satellite (two minutes). An
 `identifier` names the card so a later one replaces it; without one the
-satellite uses `<skill_id>:<kind>`. Every size the satellite enforces
+satellite uses `<skill_id>:<kind>`. The satellite's sizes
 (`TITLE_LIMIT`, `TEXT_LIMIT`, `ITEM_LIMIT`, `ACTION_LIMIT`, `MAX_IMAGE_BYTES`,
-`MAX_LAYOUT_BYTES`, `MAX_DATA_BYTES`) is checked when the card is built and
-raises `CardError` with the reason, as is a figure or a value a screen cannot
-print (a non-finite number, or an integer too large for a float). `lang` names
+`MAX_LAYOUT_BYTES`, `MAX_DATA_BYTES`) are checked when the card is built and
+raise `CardError` with the reason, as does a non-finite number. What else a
+screen would drop (a blank button label, picture bytes that are not their type,
+a card changed after it was built) is found as the card is attached
+(`card.check()` says why): the card is left off with a warning and the words
+are sent. A row with a blank label is left out of the card. An entry written
+into `meta["display"]` by hand is not checked. `lang` names
 the card's language for the screen's typography; the satellite drops a value
 that is not a language tag.
 
 Putting it on a reply: `showing(card)` is a context manager that attaches the
-card to every reply spoken inside it, through `speak`, `speak_dialog` and the
-kit's helpers alike; `speak_to(message, text, display=card)` and
-`speak_varied_dialog(key, display=card)` take one directly. `attach(meta,
+card to every reply spoken inside it on the same thread, through `speak`,
+`speak_dialog` and the kit's helpers alike; `speak(..., display=card)`,
+`speak_dialog(..., display=card)`, `speak_to(message, text, display=card)` and
+`speak_varied_dialog(key, display=card)` take one directly. `speak` and
+`speak_dialog` take `display=` from this release: a skill with a lower floor
+uses `showing(card)`. With `untrusted=True`, `speak_to` also cleans the card's
+words and `written`; it does not read picture bytes or the layout file. `attach(meta,
 card)` returns `meta` with the entry, for a skill that builds its own speak
 message. A layout's text is always sent inline, with its `sha256`, since
 0.29.1 (0.29.0 sent it once per process, and the satellites that were not the
@@ -627,7 +639,13 @@ calls `handler(tap, message)` with a `Tap` (`card`, `action`, `skill`, `at` as
 a float) for this skill's cards only: the report's `skill` is this skill's id,
 or its `card` starts with `<skill_id>:`. `tap(data)` is the parser, `None` for
 a report that cannot be believed: ids that are not plain ids, or an `at` that
-is not a finite number.
+is not a finite number. Card and action ids are input from a screen, and card
+ids are shared by every skill, so prefix your own.
+
+Answer a tap with `speak`, `speak_dialog` or `speak_to`: the reply goes to the
+screen that was tapped. Do not rewrite the message. For a message you emit
+yourself, or a plain `speak` from a worker thread, set `destination=[tap.peer]`
+(`Tap.peer` is the screen the hub named, empty when it named none).
 
 ## Non-repeating choices
 
