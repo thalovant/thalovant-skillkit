@@ -306,7 +306,6 @@ def test_a_gap_keeps_its_place_in_a_skills_own_layout(tmp_path):
     (lambda: display.stat("$1,234,567.89"), "over 12 characters"),
     (lambda: display.dial(1234567890123, 0.5), "over 12 characters"),
     (lambda: display.stat(""), "no figure"),
-    (lambda: display.stat(1, caption="c" * 121), "over 120 characters"),
     (lambda: display.heat([-3, -1]), "below zero"),
     (lambda: display.split({"a": 5, "b": -1}), "below zero"),
     (lambda: display.split({"": 5}), "no label"),
@@ -362,3 +361,8 @@ def test_minus_zero_is_zero_and_numbers_in_a_table_are_printed_as_figures():
     assert json.dumps(entry["series"][0]["values"]) == "[0.0]"
     rows = display.table(["a", "b"], [["x", 11.333333333333334], ["y", 0.1 + 0.2]]).data["rows"]
     assert rows == [["x", "11.33"], ["y", "0.3"]]
+
+
+def test_a_long_caption_does_not_cost_the_card(caplog):
+    entry = display.attach(None, display.stat(1, caption="c" * 121))["display"]
+    assert entry["data"]["caption"] == "c" * 121 and "left off" not in caplog.text

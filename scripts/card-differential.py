@@ -500,11 +500,12 @@ def main() -> int:
         wire = after["wire"]
         if wire is not None:
             totals["attached"] += 1
-            for key, skill, said in (("wire", "thalovant-skill-x.thalovant", ""),
-                                     ("long", LONG_SKILL, ""), ("clean", "s.x", "")):
+            for key, skill in (("wire", "thalovant-skill-x.thalovant"),
+                               ("long", LONG_SKILL), ("clean", "s.x")):
                 sent = after.get(key)
                 if sent is not None:
-                    why = taken(sent, said, skill)
+                    # A card goes with words, which the satellite puts in a blank text card.
+                    why = taken(sent, "Words said.", skill)
                     if why:
                         broken[f"{name}: the satellite refuses the {key} card: {why}"] += 1
         else:

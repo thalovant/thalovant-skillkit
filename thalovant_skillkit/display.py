@@ -617,7 +617,7 @@ def _vet(entry: dict) -> None:
         raise CardError(f"kind {kind!r} is not one a screen knows")
     if entry.get("id") is not None:
         _plain_id(entry["id"], "a card id")
-    title = _words_of(entry, "title", "a title")
+    _words_of(entry, "title", "a title")
     _words_of(entry, "subtitle", "a subtitle")
     body = _words_of(entry, "body", "a body")
     ttl = entry.get("ttl")
@@ -625,9 +625,8 @@ def _vet(entry: dict) -> None:
             isinstance(ttl, bool) or not isinstance(ttl, int | float) or not ttl > 0):
         raise CardError("ttl is not a number of seconds")
     _vet_actions(entry.get("actions"))
-    if kind == "text" and _blank(title) and _blank(body):
-        raise CardError("a text card needs a title or a body")
-    elif kind == "list":
+    # A text card with blank words is sent: the satellite fills its body with what was said.
+    if kind == "list":
         if not _vet_rows(entry.get("items")):
             raise CardError("a list card needs items")
     elif kind == "weather":

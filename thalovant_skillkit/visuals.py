@@ -55,8 +55,8 @@ DIRECTIONS = ("up", "down", "flat")
 
 #: The web page draws a larger value as this one.
 MAX_VALUE = 1_000_000_000
-#: The web page cuts a stat or a dial figure after this many characters, and a caption after
-#: the other.
+#: The web page cuts a stat or a dial figure after this many characters, which changes a
+#: number; it cuts a caption after the other, which only trims words.
 MAX_HEADLINE = 12
 MAX_CAPTION = 120
 
@@ -272,9 +272,7 @@ def flaw(shape: str, data: Any) -> str:
     """
     if not isinstance(data, dict):
         return ""
-    caption = data.get("caption")
-    if isinstance(caption, str) and len(caption) > MAX_CAPTION:
-        return f"a caption over {MAX_CAPTION} characters is cut"
+    # A long caption is not a flaw: the page trims words and still draws the figures.
     if shape == "stack":
         for part in _each(data, "parts"):
             if isinstance(part, dict) and part.get("kind") != "stack":

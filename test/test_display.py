@@ -346,8 +346,6 @@ GOOD = display.Layout("w", LAYOUT, SHA)
     (lambda: display.text("x", actions=[display.action("a", "  \n")]), "action label is empty"),
     (lambda: display.list_card([""]), "needs items"),
     (lambda: display.list_card([display.Item(" ")]), "needs items"),
-    (lambda: display.text("   "), "title or a body"),
-    (lambda: display.text(" ", title=" "), "title or a body"),
     (lambda: display.weather("x", condition="   "), "needs figures"),
     (lambda: display.weather("x", days=[display.item("")]), "needs figures"),
     (lambda: display.media(b"GIF89a" + bytes(20), "image/png"), "not image/png"),
@@ -373,6 +371,13 @@ def test_a_card_that_must_not_be_sent_is_built_and_left_off(build, why, caplog):
         card.check()
     assert display.attach({"a": 1}, card) == {"a": 1}
     assert "left off" in caplog.text
+
+
+@pytest.mark.parametrize("card", [display.text("   "), display.text(" ", title=" ")],
+                         ids=["body", "both"])
+def test_a_text_card_with_blank_words_is_sent_for_the_screen_to_fill(card, caplog):
+    assert display.attach(None, card)["display"]["kind"] == "text"
+    assert "left off" not in caplog.text
 
 
 @pytest.mark.parametrize("build, error", [

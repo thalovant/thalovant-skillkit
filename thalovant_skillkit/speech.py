@@ -295,8 +295,10 @@ def _outside_card(entry: dict, lang: str | None) -> dict | None:
 
 
 def _still_a_card(entry: dict) -> bool:
-    """False when cleaning left a card the satellite would drop."""
+    """False when cleaning left nothing of a card, or one the satellite would drop."""
     if entry.get("kind") == "list" and "items" not in entry:
+        return False
+    if entry.get("kind") == "text" and not entry.get("title") and not entry.get("body"):
         return False
     try:
         from . import display
