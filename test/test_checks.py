@@ -534,3 +534,21 @@ def test_an_exclusion_holds_in_a_wheel_built_with_setuptools_scm(skill, listed, 
                       '[tool.setuptools.exclude-package-data]\n'
                       'thalovant_skill_demo = ["gui/thalovant/*"]\n')
     assert len(check_layouts(skill)) == problems
+
+
+@pytest.mark.parametrize("excluded, regular, problems", [
+    # With `namespaces = false` only a folder with an __init__.py is a package (real wheels).
+    (f'{_PARENT} = ["gui/thalovant/*"]', False, 1),
+    (f'"{_CHILD}" = ["*"]', False, 0),
+    (f'{_PARENT} = ["gui/thalovant/*"]', True, 0),
+], ids=["root-excludes", "no-such-package", "regular-packages"])
+def test_the_packaging_check_knows_when_a_folder_is_no_package(skill, excluded, regular,
+                                                               problems):
+    _layout(skill)
+    if regular:
+        for folder in ("gui", "gui/thalovant"):
+            (skill / _PARENT / folder / "__init__.py").touch()
+    _pyproject(skill, "[tool.setuptools.packages.find]\nnamespaces = false\n"
+                      f"[tool.setuptools.exclude-package-data]\n{excluded}\n")
+    (skill / "MANIFEST.in").write_text(f"recursive-include {_PARENT} *.rfwtxt\n")
+    assert len(check_layouts(skill)) == problems

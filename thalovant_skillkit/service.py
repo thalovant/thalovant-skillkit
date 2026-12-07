@@ -25,6 +25,7 @@ MAX_REPLY_BYTES = 2 * 1024 * 1024
 #: Held here: a test may patch `requests`.
 _RESPONSE = requests.Response
 _SESSION_POST = requests.Session.post
+_SESSION_REQUEST = requests.Session.request
 
 
 class _TooLarge(ValueError):
@@ -46,9 +47,45 @@ def _close(response: Any) -> None:
         response.close()
 
 
+def _redirect_hooks(client: Any, max_bytes: int) -> dict[str, list] | None:
+    """Response hooks that bound the body of a redirect, or None for a client that gets no
+    new argument.
+
+    `requests` reads such a body whole, `stream=True` or not, before it follows. A hook runs
+    before that. Hooks given to one request replace the session's, so those are kept.
+    """
+    if getattr(client, "post", None) is requests.api.post:
+        plain, own = requests.Session.request is _SESSION_REQUEST, []
+    else:
+        plain = getattr(getattr(client, "request", None), "__func__", None) is _SESSION_REQUEST
+        hooks = getattr(client, "hooks", None)
+        own = (hooks.get("response") or []) if isinstance(hooks, dict) else []
+    if not plain:
+        return None
+
+    def bound(response: Any, **_: Any) -> None:
+        if not (issubclass(type(response), _RESPONSE) and getattr(response, "raw", None)
+                is not None and response.is_redirect):
+            return
+        size = 0
+        for chunk in response.iter_content(chunk_size=64 * 1024):
+            size += len(chunk)
+            if size > max_bytes:
+                response.close()
+                raise _TooLarge(f"the reply is longer than {max_bytes} bytes")
+        response._content, response._content_consumed = b"", True  # nothing reads it
+
+    return {"response": [bound, *([own] if callable(own) else own)]}
+
+
 def _send(client: Any, url: str, payload: dict, timeout: float,
-          headers: dict[str, str] | None):
-    options = {"stream": True} if _takes_stream(client) else {}
+          headers: dict[str, str] | None, max_bytes: int):
+    options: dict[str, Any] = {}
+    if _takes_stream(client):
+        options["stream"] = True
+        hooks = _redirect_hooks(client, max_bytes)
+        if hooks is not None:
+            options["hooks"] = hooks
     return client.post(url, json=payload, timeout=timeout, headers=headers, **options)
 
 
@@ -123,13 +160,13 @@ def post_json(
     reauthorized = False
     for attempt in range(max(1, attempts)):
         try:
-            response = _send(client, url, payload, timeout, headers)
+            response = _send(client, url, payload, timeout, headers, max_bytes)
             status = getattr(response, "status_code", None)
             fresh = None if reauthorized else retry_headers(url, headers, status)
             if fresh is not None:
                 reauthorized, headers = True, fresh
                 _close(response)
-                response = _send(client, url, payload, timeout, headers)
+                response = _send(client, url, payload, timeout, headers, max_bytes)
             _take_body(response, max_bytes)
         except _TooLarge as failure:
             LOG.warning("POST %s refused: %s", url, failure)

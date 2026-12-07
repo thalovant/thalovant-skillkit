@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from thalovant_skillkit import display, moments, speech
+from thalovant_skillkit import display, moments, speech, visuals
 from thalovant_skillkit.testing_ovos import skill_harness
 
 FIXTURE = Path(__file__).parent / "fixtures" / "thalovant-skill-punchline"
@@ -672,6 +672,9 @@ UNFIT = [
     ({"kind": "media", "image": {"mime": "image/png", "data": "%%%"}}, "base64"),
     ({"kind": "layout", "layout": {"name": "Bad Name", "rfw": LAYOUT}}, "plain name"),
     ("a card", "as_dict"),
+    # A visual card's shape: the screen would draw it with something changed.
+    ({"kind": "layout", "layout": {"name": "stat", "rfw": LAYOUT},
+      "data": {"figure": "1234567890123"}}, "is cut"),
 ]
 
 
@@ -706,9 +709,10 @@ def test_a_hand_made_card_a_screen_would_drop_is_warned_about_and_still_sent(pun
     display.list_card(["milk"]).as_dict(),
     display.media(PNG, "image/png").as_dict(),
     display.clear().as_dict(),
+    visuals.stat(12.5, caption="now").as_dict(),
     {"kind": "text"},  # the satellite fills its body with what was said
     None,
-], ids=["text", "list", "media", "clear", "blank-text", "none"])
+], ids=["text", "list", "media", "clear", "visual", "blank-text", "none"])
 def test_a_good_hand_made_card_says_nothing(punchline, entry, caplog):
     with _live(punchline) as harness:
         heard = _hand_made_replies(harness, entry)

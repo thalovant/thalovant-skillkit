@@ -199,7 +199,9 @@ card = display.layout(layout, data={"place": "Toronto", "temperature": "11"},
 
 The file travels with every card, with its hash. It must be in your wheel:
 `new` names `gui/thalovant/*.rfwtxt` in the package data, and `check` reports a
-layout the wheel would leave out. A screen that cannot read the file shows
+layout it can tell the wheel would leave out. It reads the declared packaging and
+builds nothing: a `setup.py` that names `gui` or `rfwtxt` is taken at its word, so
+after changing the packaging look inside a built wheel. A screen that cannot read the file shows
 `body`, the words that were said; a widget the screen does not have is drawn as
 an error, so use only the widgets it lists. `display.layout(...,
 fullscreen=True)` gives the layout the whole screen, with no frame and no
