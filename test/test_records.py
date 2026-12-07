@@ -455,19 +455,31 @@ def test_an_id_no_database_can_hold_does_not_stop_later_saves(bad):
     store = make(StrictBackend())
     first = [rec("anna", bad)]
     assert store.save_changes([], first).rejected == 1
-    result = store.save_changes(first, [rec("bob", "2")])
-    assert (result.puts, result.deletes) == (1, 0)
+    assert store.save_changes(first, [rec("bob", "2")]).puts == 1
+    assert store.load_all() == [rec("bob", "2")]
 
 
-def test_a_record_without_an_id_that_grows_too_large_keeps_what_was_stored():
+def test_a_record_without_an_id_that_cannot_be_written_is_refused_as_before():
+    # Its stored version has no known slot: going on would bring it back after a restart.
     store = make(StrictBackend())
     first = [{"owner": "anna", "note": "short"}]
     store.save_changes([], first)
     grown = [{"owner": "anna", "note": "x" * (MAX_BODY_BYTES + 1)}]
-    result = store.save_changes(first, grown)
-    assert (result.puts, result.deletes, result.rejected) == (0, 0, 1)
+    with pytest.raises(RecordStoreError, match="over"):
+        store.save_changes(first, grown)
     assert store.load_all() == first
-    assert store.save_changes(grown, []).deletes == 0
+    # The caller kept its snapshot, so cancelling it later removes what was stored.
+    assert store.save_changes(first, []).deletes == 1 and store.load_all() == []
+
+
+def test_an_id_only_a_strict_database_refuses_is_still_deleted_from_the_others():
+    loose, strict = MemoryBackend(), StrictBackend()
+    held = [rec("anna", "a\x00")]
+    make(loose).save_changes([], held)  # written while Redis was alone, or by 0.42.1
+    store = RecordStore("alarm", {}, env_prefix="THALOVANT_ALARM", default_key=KEY,
+                        backends=[loose, strict])
+    store.save_changes(held, [rec("bob", "2")])
+    assert [r["id"] for r in make(loose, scope="alarm").load_all()] == ["2"]
 
 
 def test_the_text_backslash_u0000_is_not_a_nul():

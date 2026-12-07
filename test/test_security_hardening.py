@@ -224,3 +224,31 @@ def test_a_refused_requests_body_is_still_there_to_read(monkeypatch):
     with pytest.raises(requests.HTTPError) as refused:
         knowledge.ask_service(service_url="http://k", request_payload={}, headers={}, timeout=1)
     assert refused.value.response.json() == {"detail": "why"}
+
+
+class _OwnJson(requests.Response):
+    def json(self, **kwargs):
+        return {"text": "ada"}
+
+
+def _hand_built(kind):
+    response = _OwnJson() if kind == "subclass" else requests.Response()
+    response.status_code = 404 if kind == "404" else 200
+    if kind == "content":
+        response._content = b'{"text":"ada"}'
+    return response
+
+
+@pytest.mark.parametrize("kind", ["404", "content", "subclass"])
+def test_a_reply_built_by_hand_is_read_as_it_always_was(monkeypatch, kind):
+    monkeypatch.setattr(knowledge.requests, "post", lambda *a, **k: _hand_built(kind))
+
+    def ask():
+        return knowledge.ask_service(service_url="http://k", request_payload={}, headers={},
+                                     timeout=1)
+
+    if kind == "404":
+        with pytest.raises(requests.HTTPError):
+            ask()
+    else:
+        assert ask() == {"text": "ada"}

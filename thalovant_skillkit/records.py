@@ -124,10 +124,6 @@ class RecordStoreError(Exception):
         self.acl = acl
 
 
-#: The slot of a record that has no id and cannot be written.
-_NO_ID = "~unstorable-"
-
-
 class _Unstorable(RecordStoreError):
     """One record's own content cannot be stored: what a person said or a client sent can cause
     it, so it costs that record only, never the other records of the same save."""
@@ -189,12 +185,13 @@ def _text(value: Any) -> str:
     return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
 
-def _storable_id(rid: str, strict: bool) -> bool:
+def _is_text(rid: str) -> bool:
+    """Whether any database can be asked for this id: a lone surrogate cannot be sent."""
     try:
         rid.encode("utf-8")
     except UnicodeEncodeError:
         return False
-    return not (strict and "\x00" in rid)
+    return True
 
 
 def _body(record: Any, strict: bool) -> str:
@@ -1197,10 +1194,12 @@ class RecordStore:
                 body = _body(record, strict)
                 slot = (self.owner_key_of(record), self._id_of(record, body))
             except _Unstorable as error:
-                LOG.error("record store %s: one record is not written: %s", self.scope, error)
                 rid = record.get(self.id_field)
                 if rid is None or str(rid) == "":
-                    rid = f"{_NO_ID}{len(found)}"
+                    # Where its earlier version is stored cannot be known, so going on would
+                    # bring that back after a restart: the whole save is refused.
+                    raise
+                LOG.error("record store %s: one record is not written: %s", self.scope, error)
                 found[(self.owner_key_of(record), str(rid))] = (record, None)
                 continue
             if slot in found:
@@ -1224,17 +1223,7 @@ class RecordStore:
             if body is not None and ((ok, rid) not in old or old[(ok, rid)][1] != body)
         ]
         # A record that cannot be written keeps its slot: what is stored there is not deleted.
-        # Without an id its slot is unknown, so none of that owner's id-less records is.
-        held = {ok for (ok, rid), (_, body) in new.items()
-                if body is None and rid.startswith(_NO_ID)}
-        strict = self._strict()
-        deletes = [
-            (ok, rid) for (ok, rid) in old
-            if (ok, rid) not in new
-            and not rid.startswith(_NO_ID)  # nothing was ever stored there
-            and not (ok in held and rid.startswith("~"))
-            and _storable_id(rid, strict)  # nor under an id no database takes
-        ]
+        deletes = [(ok, rid) for (ok, rid) in old if (ok, rid) not in new and _is_text(rid)]
         return puts, deletes, sum(1 for _, body in new.values() if body is None)
 
     def save_changes(self, before: Iterable[dict], after: Iterable[dict]) -> Changes:
@@ -1267,7 +1256,11 @@ class RecordStore:
                 if self._owes_marker(backend):
                     backend.migration_finish()
                     self._settle_marker(backend)
-                result = backend.apply(puts, deletes)
+                # Another database may hold an id with a NUL; a strict one never did, and
+                # asking it would fail the whole save.
+                gone = ([d for d in deletes if "\x00" not in d[1]]
+                        if getattr(backend, "strict", False) else deletes)
+                result = backend.apply(puts, gone)
                 if isinstance(result, int) and not isinstance(result, bool):
                     skipped = max(skipped, result)
             except Exception as error:  # noqa: BLE001 - reported below, the other backend is still tried

@@ -350,9 +350,10 @@ _RESPONSE = requests.Response
 
 
 def _from_requests(response) -> bool:
-    """Whether `requests` made this reply. A skill's test double is read as it always was: a
-    `Mock` has every method, `iter_content` among them."""
-    return issubclass(type(response), _RESPONSE)
+    """Whether `requests` made this reply from a connection. A skill's test double is read as
+    it always was: a `Mock` has every method, `iter_content` among them, and a `Response`
+    built by hand has no connection to read."""
+    return issubclass(type(response), _RESPONSE) and response.raw is not None
 
 
 def _chunks(response, size: int) -> Iterator[bytes]:
@@ -439,9 +440,8 @@ def ask_service(*, service_url: str, request_payload: dict, headers: dict[str, s
             response.raise_for_status()
             return _document(_reply_json(response))
         finally:
-            close = getattr(response, "close", None)
-            if callable(close):
-                close()
+            if _from_requests(response):
+                response.close()
     events: queue.Queue = queue.Queue()
     worker = threading.Thread(
         target=contextvars.copy_context().run,

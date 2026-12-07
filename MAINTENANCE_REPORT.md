@@ -1,3 +1,15 @@
+## 2026-12-07 — review of 0.42.1 for security, speed and screens
+
+The owner asked for a review of the kit and the skills, then that the kit be secure, accurate and fast. The fixes are listed under "Unreleased" in `CHANGELOG.md`: screen cards (tap replies, numbers, visual cards, refusals that never cost the words), record store, network, knowledge, URL guard, language and owner handling, and much faster vocabulary matching. No version change and no release.
+
+Verification: the kit suite on Linux; the record tests against a real Redis 7 and PostgreSQL 16; every one of the 51 skill repositories' own tests on 0.42.1 and on this branch, compared by count and failing test name (many fail alike on both in a local environment, and those parts prove less); `scripts/card-differential.py` for the card builders; old and new vocabulary matching compared answer by answer. An independent review of the combined change found eleven defects over two rounds, each fixed with a test that failed first. Not verified: no live hub, satellite, screen or device; the URL guard changes were checked by parsing only, with no connection made.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`), including the delegated reviews and fixes.
+- **Actions Taken**: reviewed, fixed and tested on the branch `fix/review-2026-12-06`; opened the pull request. Nothing was merged or released.
+- **Oversight**: the owner asked for the work; no person has reviewed the code yet.
+
 ## 2026-12-02 — 0.42.1 review fixes (docs only)
 
 CodeRabbit's review of #85 found three text errors, each checked before changing anything. The 0.42.1 changelog entry said the 0.42.0 entry was "above" when it is below. The 0.42.1 report entry said the sdist carries the changelog; the published 0.42.1 sdist has no changelog file (`MANIFEST.in` and `pyproject.toml` do not add it), so the entry now says where the floor can be read. The report recorded the merge and release as done while the pull request was still open; both have since happened and the entry gives the merge commit and the PyPI check. No code or version change, so no release.
