@@ -342,6 +342,40 @@ def run_noticing(work: Callable[[], T], *, lang: str | None = None, mode: str = 
     return work()
 
 
+#: One reply of the knowledge service, at most, and how long a streamed one may take in all.
+MAX_REPLY_BYTES = 2 * 1024 * 1024
+MAX_LOOKUP_SECONDS = 60.0
+
+
+def _chunks(response, size: int) -> Iterator[bytes]:
+    total = 0
+    for chunk in response.iter_content(chunk_size=size):
+        total += len(chunk)
+        if total > MAX_REPLY_BYTES:
+            raise ValueError("the knowledge service's reply is too large")
+        yield chunk
+
+
+def _reply_json(response) -> object:
+    if not callable(getattr(response, "iter_content", None)):  # a test's double
+        return response.json()
+    return json.loads(b"".join(_chunks(response, 64 * 1024)))
+
+
+def _reply_lines(response) -> Iterator[str]:
+    """`iter_lines`, with the whole reply bounded: a line without an end grew without one."""
+    if not callable(getattr(response, "iter_content", None)):
+        yield from response.iter_lines(decode_unicode=True)
+        return
+    pending = b""
+    for chunk in _chunks(response, 512):
+        *lines, pending = (pending + chunk).split(b"\n")
+        for line in lines:
+            yield line.rstrip(b"\r").decode("utf-8")
+    if pending:
+        yield pending.decode("utf-8")
+
+
 def ask_service(*, service_url: str, request_payload: dict, headers: dict[str, str],
                 timeout: float, lang: str | None = None) -> dict:
     """Post one question to the knowledge service and return its response document.
@@ -373,9 +407,14 @@ def ask_service(*, service_url: str, request_payload: dict, headers: dict[str, s
     headers = with_service_token(url, headers)
     notice = _CURRENT.get()
     if notice is None:
-        response = _post(url, request_payload, headers, timeout)
-        response.raise_for_status()
-        return _document(response.json())
+        response = _post(url, request_payload, headers, timeout, stream=True)
+        try:
+            response.raise_for_status()
+            return _document(_reply_json(response))
+        finally:
+            close = getattr(response, "close", None)
+            if callable(close):
+                close()
     events: queue.Queue = queue.Queue()
     worker = threading.Thread(
         target=contextvars.copy_context().run,
@@ -383,7 +422,7 @@ def ask_service(*, service_url: str, request_payload: dict, headers: dict[str, s
               {**headers, "Accept": f"{NDJSON}, application/json"}, timeout),
         name="knowledge-stream", daemon=True)
     worker.start()
-    return _wait_and_tell(events, notice, lang)
+    return _wait_and_tell(events, notice, lang, max(MAX_LOOKUP_SECONDS, timeout))
 
 
 def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: dict[str, str],
@@ -399,9 +438,9 @@ def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: di
         with response:
             response.raise_for_status()
             if not response.headers.get("Content-Type", "").startswith(NDJSON):
-                events.put(("answer", _document(response.json())))
+                events.put(("answer", _document(_reply_json(response))))
                 return
-            for line in response.iter_lines(decode_unicode=True):
+            for line in _reply_lines(response):
                 if not line:
                     continue
                 event = _event(line)
@@ -436,7 +475,8 @@ def _post(url: str, request_payload: dict, headers: dict[str, str], timeout: flo
     return requests.post(url, json=request_payload, headers=fresh, timeout=timeout, **options)
 
 
-def _wait_and_tell(events: queue.Queue, notice: LookupNotice, lang: str | None) -> dict:
+def _wait_and_tell(events: queue.Queue, notice: LookupNotice, lang: str | None,
+                   longest: float = MAX_LOOKUP_SECONDS) -> dict:
     started = time.monotonic()
     source: dict | None = None
     source_at = 0.0
@@ -448,9 +488,14 @@ def _wait_and_tell(events: queue.Queue, notice: LookupNotice, lang: str | None) 
                 wait = max(0.0, started + WORKING_DELAY - time.monotonic())
         elif due and not notice.named:
             wait = max(0.0, source_at + NOTICE_DELAY - time.monotonic())
+        left = started + longest - time.monotonic()
+        if left <= 0:
+            raise requests.Timeout("the knowledge service took too long")
         try:
-            kind, value = events.get(timeout=wait)
+            kind, value = events.get(timeout=left if wait is None else min(wait, left))
         except queue.Empty:
+            if wait is None or wait >= left:
+                continue
             if source is None:
                 notice.working = True
                 _say(notice, working_text(lang))

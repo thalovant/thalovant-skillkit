@@ -1,0 +1,170 @@
+"""Pins for the security review of 0.42.1. Each failed before its fix."""
+import io
+import json
+import socket
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+import requests
+
+from thalovant_skillkit import display, fleet, knowledge, owner
+from thalovant_skillkit.artifacts import _digest
+from thalovant_skillkit.locale import SkillResources
+from thalovant_skillkit.message import message_lang
+from thalovant_skillkit.moments import tidy_sentence
+from thalovant_skillkit.network import JsonServiceClient, RequestBudget
+from thalovant_skillkit.safety import address_problem, normalize_base_url, speakable, url_problem
+from thalovant_skillkit.speech import speak_to
+
+
+def test_a_query_without_a_label_is_nobody_not_the_local_device():
+    query = {"query_id": "q", "session": {"session_id": "q"}}
+    assert owner.owner_of(query) is None
+    assert owner.owner_of({"session": {}}) == owner.LOCAL
+    asked = owner.asked_by({"city": "x"}, SimpleNamespace(context=query))
+    assert owner.owner_of(asked) is None
+
+
+def _server(head: bytes, drip: bytes = b"", every: float = 0.0) -> str:
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        conn, _ = listener.accept()
+        with conn, listener:
+            asked = b""
+            while not asked.endswith(b"\r\n\r\n{}"):  # all of it, or closing resets
+                asked += conn.recv(65536)
+            try:
+                conn.sendall(head)
+                for byte in drip:
+                    time.sleep(every)
+                    conn.sendall(bytes([byte]))
+            except OSError:
+                pass
+
+    threading.Thread(target=serve, daemon=True).start()
+    return f"http://127.0.0.1:{listener.getsockname()[1]}/"
+
+
+def _ok(length: int) -> bytes:
+    return (f"HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n"
+            "Connection: close\r\n\r\n").encode()
+
+
+def test_a_dripping_body_ends_at_the_budget():
+    url = _server(_ok(40), b" " * 40, 0.2)
+    started = time.monotonic()
+    client = JsonServiceClient("t", "1", budget=RequestBudget())
+    assert client.post(url, {}, timeout=1.0) is None
+    assert time.monotonic() - started < 3
+
+
+def test_a_cut_off_body_is_not_taken_for_a_whole_one():
+    assert JsonServiceClient("t", "1").post(_server(_ok(10) + b"{}"), {}) is None
+
+
+@pytest.mark.parametrize("reply", [
+    b"nonsense\r\n\r\n",
+    _ok(200000) + b"[" * 200000,
+], ids=["bad-status-line", "deeply-nested"])
+def test_post_answers_none_whatever_the_server_sends(reply):
+    assert JsonServiceClient("t", "1").post(_server(reply), {}) is None
+
+
+def test_a_service_url_is_http(tmp_path):
+    secret = tmp_path / "s.json"
+    secret.write_text(json.dumps({"token": "x"}))
+    assert JsonServiceClient("t", "1").post(secret.as_uri() + "#", {}) is None
+    assert JsonServiceClient("t", "1").post('data:,{"a":1}#', {}) is None
+    assert JsonServiceClient("t", "1").post("http://127.0.0.1:99999/", {}) is None
+
+
+def test_a_language_that_is_no_tag_is_ignored_and_the_caches_are_bounded(tmp_path):
+    for bad in (7, ["x"], {"a": 1}, "x" * 100_000):
+        assert message_lang(SimpleNamespace(data={"lang": bad}, context={}), "fr-FR") == "fr-FR"
+    (tmp_path / "en-US").mkdir()
+    resources = SkillResources(tmp_path)
+    for number in range(2000):
+        resources.lang(f"en-x-{number}")
+        resources.candidate_langs(f"en-x-{number}")
+    assert max(len(resources._lang_cache), len(resources._candidate_langs_cache),
+               len(resources._matching_langs_cache)) <= 256
+
+
+@pytest.mark.parametrize("url", [
+    "https://%31%32%37.0.0.1/",
+    "https://127.0.0.1\\@example.com/",
+])
+def test_a_url_two_parsers_read_differently_is_refused(url):
+    assert url_problem(url)
+    assert normalize_base_url(url) == ""
+
+
+@pytest.mark.parametrize("address", [
+    "64:ff9b::a9fe:a9fe", "2002:a9fe:a9fe::1", "64:ff9b::7f00:1", "fd00:ec2::23",
+])
+def test_an_address_that_carries_to_a_refused_one_is_refused(address):
+    import ipaddress
+
+    assert address_problem(ipaddress.ip_address(address))
+
+
+def test_joining_a_doubled_stop_makes_no_address():
+    assert tidy_sentence(speakable("www..evil.example")) == "www..evil.example"
+    assert tidy_sentence("At seven a.m..") == "At seven a.m."
+    assert tidy_sentence("a.m.. Then") == "a.m. Then"
+
+
+def test_a_directory_named_like_the_default_model_is_not_the_model(tmp_path, monkeypatch):
+    (tmp_path / fleet.MODEL_ID).mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    hub = pytest.importorskip("huggingface_hub")
+    monkeypatch.setattr(hub, "snapshot_download", lambda **kwargs: str(tmp_path / "from-hub"))
+    assert fleet.resolve_model(fleet.MODEL_ID) == tmp_path / "from-hub"
+
+
+def test_a_member_larger_than_its_source_is_not_read_to_the_end():
+    stream = io.BytesIO(b"\0" * (10 * 1024 * 1024))
+    _digest(stream, 6)
+    assert stream.tell() <= 64 * 1024
+
+
+def _real_response(body: bytes, content_type: str = "application/json") -> requests.Response:
+    response = requests.Response()
+    response.status_code = 200
+    response.headers["Content-Type"] = content_type
+    response.raw = io.BytesIO(body)
+    return response
+
+
+def test_a_knowledge_reply_is_bounded(monkeypatch):
+    big = b'{"a":"' + b"x" * knowledge.MAX_REPLY_BYTES + b'"}'
+    monkeypatch.setattr(knowledge.requests, "post", lambda *a, **k: _real_response(big))
+    with pytest.raises(ValueError, match="too large"):
+        knowledge.ask_service(service_url="http://k", request_payload={}, headers={}, timeout=1)
+    monkeypatch.setattr(knowledge.requests, "post",
+                        lambda *a, **k: _real_response(big, knowledge.NDJSON))
+    with knowledge.lookup_notice(lambda line: None), pytest.raises(ValueError, match="too large"):
+        knowledge.ask_service(service_url="http://k", request_payload={}, headers={}, timeout=1)
+
+
+def test_a_streamed_lookup_ends(monkeypatch):
+    release = threading.Event()
+
+    def never(*args, **kwargs):
+        release.wait(10)
+        raise requests.ConnectionError("closed")
+
+    monkeypatch.setattr(knowledge.requests, "post", never)
+    monkeypatch.setattr(knowledge, "MAX_LOOKUP_SECONDS", 1.0)
+    monkeypatch.setattr(knowledge, "WORKING_DELAY", 0.1)
+    started = time.monotonic()
+    try:
+        with knowledge.lookup_notice(lambda line: None), pytest.raises(requests.Timeout):
+            knowledge.ask_service(service_url="http://k", request_payload={}, headers={},
+                                  timeout=0.5)
+    finally:
+        release.set()
+    assert time.monotonic() - started < 4

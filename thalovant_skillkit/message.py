@@ -105,6 +105,14 @@ def session_of(message: Any) -> dict:
     return session if isinstance(session, dict) else {}
 
 
+#: A language tag from a client, at most: longer, or not a string, is no tag at all.
+_LONGEST_LANG = 64
+
+
+def _tag(value: Any) -> str:
+    return value if isinstance(value, str) and len(value) <= _LONGEST_LANG else ""
+
+
 def message_lang(message: Any, fallback: str = "en-US") -> str:
     """The language this utterance is in.
 
@@ -115,8 +123,8 @@ def message_lang(message: Any, fallback: str = "en-US") -> str:
     """
     data, context = data_of(message), context_of(message)
     return standardize(
-        data.get("lang") or context.get("lang") or session_of(message).get("lang")
-        or fallback or "en-US"
+        _tag(data.get("lang")) or _tag(context.get("lang"))
+        or _tag(session_of(message).get("lang")) or fallback or "en-US"
     )
 
 

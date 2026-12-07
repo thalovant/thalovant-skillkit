@@ -74,7 +74,8 @@ def _parser_lang(lang: str) -> str:
 
 #: Two full stops where a sentence meant one. Three is an ellipsis and
 #: belongs to whoever wrote it.
-_DOUBLED_STOP = re.compile(r"(?<!\.)\.\.(?!\.)")
+# Only where a sentence ends: "www..evil.example" is not an address until its dots are joined.
+_DOUBLED_STOP = re.compile(r"(?<!\.)\.\.(?![^\s\"'\u201d\u2019\u00bb)\]}])")
 
 
 def tidy_sentence(text: str) -> str:

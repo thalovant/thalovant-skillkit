@@ -143,7 +143,7 @@ def test_without_a_notice_the_request_is_the_plain_one_it_always_was(served):
     served(Plain(ANSWER))
     assert ask() == ANSWER
     _, kwargs = served.calls[0]
-    assert kwargs["headers"] == {"X-Skill": "t"} and "stream" not in kwargs
+    assert kwargs["headers"] == {"X-Skill": "t"} and kwargs["stream"] is True  # read with a cap
     assert kwargs["json"] == {"prompt": "ada"} and kwargs["timeout"] == 5
 
 

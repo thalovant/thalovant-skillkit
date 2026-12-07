@@ -151,7 +151,12 @@ def find_near(mine: list[IntentLine], others: list[IntentLine],
     import numpy as np
     from model2vec import StaticModel
 
-    model = _load_model(StaticModel, MODEL, _model_cache)
+    source = MODEL
+    if Path(MODEL).exists():  # `from_pretrained` would read a checkout's own directory
+        from huggingface_hub import snapshot_download
+
+        source = snapshot_download(repo_id=MODEL)
+    model = _load_model(StaticModel, source, _model_cache)
 
     def unit(texts: list[str]):
         vectors = model.encode(texts).astype("float32")
@@ -201,7 +206,8 @@ class ModelUnavailable(OSError):
 def resolve_model(model: str) -> Path:
     """A local model directory, or a Hub repository fetched into the cache."""
     path = Path(model)
-    if path.is_dir():
+    # The default id is the Hub's: a directory of that name in a checkout must not stand in.
+    if model != MODEL_ID and path.is_dir():
         return path
     from huggingface_hub import snapshot_download
     from huggingface_hub.errors import HfHubHTTPError, RepositoryNotFoundError

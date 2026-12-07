@@ -5,9 +5,11 @@ import json
 import math
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
+from http.client import HTTPException
 from threading import Lock
 from time import monotonic
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from .service import request_headers
@@ -62,13 +64,23 @@ class RequestBudget:
             raise ValueError("response and chunk limits must be positive")
         chunks = []
         total = 0
+        # `read(n)` waits for all n bytes, and a socket timeout restarts at every one that
+        # arrives, so the budget was never looked at while a server dripped. `read1` returns
+        # what one receive gave.
+        read = getattr(response, "read1", None)
+        if not callable(read):
+            read = response.read
         while True:
             if self.remaining() <= 0:
                 raise TimeoutError("reply network budget exhausted")
-            chunk = response.read(min(chunk_bytes, max_bytes - total + 1))
+            chunk = read(min(chunk_bytes, max_bytes - total + 1))
             if self.remaining() <= 0:
                 raise TimeoutError("reply network budget exhausted")
             if not chunk:
+                # `read1` ends quietly where `read` raised on a cut-off body.
+                left = getattr(response, "length", None)
+                if isinstance(left, int) and left > 0:
+                    raise ValueError("response ended before its declared length")
                 return b"".join(chunks)
             total += len(chunk)
             if total > max_bytes:
@@ -131,7 +143,7 @@ class JsonServiceClient:
             if not isinstance(value, dict):
                 raise ValueError("expected a JSON object")
             return value
-        except (OSError, URLError, ValueError, TypeError):
+        except (OSError, URLError, ValueError, TypeError, HTTPException, RecursionError):
             with self._lock:
                 if len(self._failures) >= 128:
                     self._failures.pop(next(iter(self._failures)))
@@ -139,6 +151,9 @@ class JsonServiceClient:
             return None
 
     def _send(self, url: str, body: bytes, headers: dict[str, str], timeout: float, opener):
+        # urlopen also opens file: and data:, and a service URL is a setting.
+        if urlsplit(url).scheme.lower() not in ("http", "https"):
+            raise ValueError("a service URL is http or https")
         token = sent_token(headers)
         request = Request(url, data=body, headers=with_service_token("", headers), method="POST")
         if token is not None:

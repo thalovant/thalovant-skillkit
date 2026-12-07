@@ -29,6 +29,17 @@ from .vocab import contains_term, first_match
 DEFAULT_LANG = "en-US"
 
 
+#: Requested languages remembered per tree, at most: the tag comes from the client.
+_MOST_LANGS = 256
+
+
+def _remember(cache: dict, key, value):
+    if len(cache) >= _MOST_LANGS:
+        cache.clear()
+    cache[key] = value
+    return value  # not cache[key]: another thread may have cleared it
+
+
 class SkillResources:
     """The `locale/` tree of one skill."""
 
@@ -87,13 +98,13 @@ class SkillResources:
         regions; no table of country aliases or copied locale trees is needed.
         Directory names are returned unchanged, including legacy casing.
         """
-        if lang not in self._matching_langs_cache:
+        cached = self._matching_langs_cache.get(lang)
+        if cached is None:
             normalized = standardize(lang or self.default_lang)
             try:
                 parsed = Language.get(normalized)
             except ValueError:
-                self._matching_langs_cache[lang] = ()
-                return ()
+                return _remember(self._matching_langs_cache, lang, ())
             reference = Language.make(language=parsed.language, script=parsed.script).to_tag()
 
             def rank(candidate: str) -> tuple:
@@ -105,16 +116,17 @@ class SkillResources:
                         tag != standardize(self.default_lang), lang_distance(reference, tag),
                         lang_distance(normalized, tag), tag, candidate)
 
-            self._matching_langs_cache[lang] = tuple(sorted(
+            return _remember(self._matching_langs_cache, lang, tuple(sorted(
                 (candidate for candidate in self.available_langs()
                  if lang_matches(normalized, standardize(candidate))), key=rank,
-            ))
-        return self._matching_langs_cache[lang]
+            )))
+        return cached
 
     def lang(self, lang: str | None) -> str:
-        if lang not in self._lang_cache:
-            self._lang_cache[lang] = self._resolve_lang(lang)
-        return self._lang_cache[lang]
+        cached = self._lang_cache.get(lang)
+        if cached is None:
+            return _remember(self._lang_cache, lang, self._resolve_lang(lang))
+        return cached
 
     def candidate_langs(self, lang: str | None) -> tuple[str, ...]:
         """Regional overrides, compatible language resources, then the default.
@@ -124,13 +136,14 @@ class SkillResources:
         available same-language translation. This does not change session/TTS
         language or claim that a fallback text is a regional translation.
         """
-        if lang not in self._candidate_langs_cache:
+        cached = self._candidate_langs_cache.get(lang)
+        if cached is None:
             defaults = self.matching_langs(self.default_lang)
             default = defaults[0] if defaults else self.default_lang
-            self._candidate_langs_cache[lang] = tuple(dict.fromkeys(
+            return _remember(self._candidate_langs_cache, lang, tuple(dict.fromkeys(
                 (*self.matching_langs(lang), default),
-            ))
-        return self._candidate_langs_cache[lang]
+            )))
+        return cached
 
     # -- what it says ---------------------------------------------------------
 
