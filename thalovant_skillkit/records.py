@@ -124,6 +124,15 @@ class RecordStoreError(Exception):
         self.acl = acl
 
 
+class _Unstorable(RecordStoreError):
+    """One record's own content cannot be stored: what a person said or a client sent can cause
+    it, so it costs that record only, never the other records of the same save."""
+
+
+#: An escaped NUL in `json.dumps` output (an odd run of backslashes): PostgreSQL's jsonb has none.
+_NUL = re.compile(r"(?<!\\)(?:\\\\)*\\u0000")
+
+
 def owner_key(label: Any) -> str:
     """An owner's key: the label, hashed.
 
@@ -145,6 +154,8 @@ class Changes:
     puts: int = 0
     deletes: int = 0
     skipped: int = 0
+    #: Records of `after` that no database can hold (too large, not text): logged, not written.
+    rejected: int = 0
 
 
 def valid_key_prefix(prefix: Any) -> bool:
@@ -176,15 +187,21 @@ def _text(value: Any) -> str:
 
 def _body(record: Any) -> str:
     try:
-        body = json.dumps(record, separators=(",", ":"), ensure_ascii=False, sort_keys=True)
-    except (TypeError, ValueError) as error:
+        body = json.dumps(
+            record, separators=(",", ":"), ensure_ascii=False, sort_keys=True, allow_nan=False
+        )
+    except ValueError as error:  # NaN, infinity, a cycle
+        raise _Unstorable(f"a record is not JSON: {error}") from error
+    except TypeError as error:
         raise RecordStoreError(f"a record is not JSON: {error}") from error
     try:
         size = len(body.encode("utf-8"))
     except UnicodeEncodeError as error:  # a lone surrogate: no database stores it
-        raise RecordStoreError(f"a record is not valid text: {error}") from error
+        raise _Unstorable(f"a record is not valid text: {error}") from error
     if size > MAX_BODY_BYTES:
-        raise RecordStoreError(f"a record is over {MAX_BODY_BYTES} bytes")
+        raise _Unstorable(f"a record is over {MAX_BODY_BYTES} bytes")
+    if "\\u0000" in body and _NUL.search(body):
+        raise _Unstorable("a record is not valid text: it holds a NUL character")
     return body
 
 
@@ -1144,13 +1161,22 @@ class RecordStore:
             return "~" + hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
         return str(rid)
 
-    def _index(self, records: Iterable[dict]) -> dict[tuple[str, str], tuple[dict, str]]:
-        found: dict[tuple[str, str], tuple[dict, str]] = {}
+    def _index(self, records: Iterable[dict]) -> dict[tuple[str, str], tuple[dict, str | None]]:
+        """The records by (owner key, id). A body of None is a record no database can hold."""
+        found: dict[tuple[str, str], tuple[dict, str | None]] = {}
         for record in records:
             if not isinstance(record, dict):
                 raise RecordStoreError("a record is not a dict")
-            body = _body(record)
-            slot = (self.owner_key_of(record), self._id_of(record, body))
+            try:
+                body = _body(record)
+                slot = (self.owner_key_of(record), self._id_of(record, body))
+            except _Unstorable as error:
+                LOG.error("record store %s: one record is not written: %s", self.scope, error)
+                rid = record.get(self.id_field)
+                if rid is None or str(rid) == "":
+                    rid = f"~unstorable-{len(found)}"
+                found[(self.owner_key_of(record), str(rid))] = (record, None)
+                continue
             if slot in found:
                 LOG.warning(
                     "record store %s: two records share one id; the later one is kept", self.scope
@@ -1161,14 +1187,19 @@ class RecordStore:
     def changes(self, before: Iterable[dict], after: Iterable[dict]) -> tuple[list, list]:
         """What `save_changes` would write: the puts and the deletes, from the
         difference of the two lists by (owner, id)."""
+        puts, deletes, _ = self._diff(before, after)
+        return puts, deletes
+
+    def _diff(self, before: Iterable[dict], after: Iterable[dict]) -> tuple[list, list, int]:
         old, new = self._index(before), self._index(after)
         puts = [
             (ok, rid, body)
             for (ok, rid), (_, body) in new.items()
-            if (ok, rid) not in old or old[(ok, rid)][1] != body
+            if body is not None and ((ok, rid) not in old or old[(ok, rid)][1] != body)
         ]
+        # A record that cannot be written keeps its slot: what is stored there is not deleted.
         deletes = [(ok, rid) for (ok, rid) in old if (ok, rid) not in new]
-        return puts, deletes
+        return puts, deletes, sum(1 for _, body in new.values() if body is None)
 
     def save_changes(self, before: Iterable[dict], after: Iterable[dict]) -> Changes:
         """Write what differs between `before` (what was last persisted) and
@@ -1184,11 +1215,11 @@ class RecordStore:
         data would have the old document imported again over it. Until then its part of the
         save fails like any other, and the caller sends the change again.
         """
-        puts, deletes = self.changes(before, after)
+        puts, deletes, rejected = self._diff(before, after)
         built = self._backend_list()
         backends = self._live_backends()
         if not built or not (puts or deletes):
-            return Changes()
+            return Changes(rejected=rejected)
         if not backends:
             # Configured, but the records API refuses this store for now: never a silent no-op.
             raise RecordStoreError("the record store is not offered to this runtime now", acl=True)
@@ -1209,7 +1240,7 @@ class RecordStore:
                 failures.append(f"{backend.name}: {type(error).__name__}: {error}")
         if failures:
             raise RecordStoreError("; ".join(failures), acl=refused)
-        return Changes(len(puts), len(deletes), skipped)
+        return Changes(len(puts), len(deletes), skipped, rejected)
 
     def add_missing(self, records: Iterable[dict]) -> Changes:
         """Put each record only where its owner has none with that id: the way to bring values
@@ -1217,11 +1248,13 @@ class RecordStore:
         wrote since. Returns the records added (`puts`) and the ones the store did not take
         because it does not keep their owner (`skipped`). Raises `RecordStoreError` when no
         backend could take them; does nothing without a store."""
-        rows = [(ok, rid, body) for (ok, rid), (_, body) in self._index(records).items()]
+        indexed = self._index(records)
+        rows = [(ok, rid, body) for (ok, rid), (_, body) in indexed.items() if body is not None]
+        rejected = len(indexed) - len(rows)
         built = self._backend_list()
         backends = self._live_backends()
         if not built or not rows:
-            return Changes()
+            return Changes(rejected=rejected)
         if not backends:
             raise RecordStoreError("the record store is not offered to this runtime now", acl=True)
         added = skipped = 0
@@ -1241,7 +1274,7 @@ class RecordStore:
                 failures.append(f"{backend.name}: {type(error).__name__}: {error}")
         if len(failures) == len(backends):
             raise RecordStoreError("; ".join(failures), acl=refused)
-        return Changes(puts=added, skipped=skipped)
+        return Changes(puts=added, skipped=skipped, rejected=rejected)
 
     # -- from the whole document ---------------------------------------------------
 
@@ -1362,6 +1395,7 @@ class RecordStore:
                 for (ok, rid), (_, body) in self._index(
                     r for r in document if isinstance(r, dict)
                 ).items()
+                if body is not None
             ]
             imported = 0
             for index, backend in enumerate(backends):

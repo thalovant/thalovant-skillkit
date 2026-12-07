@@ -404,12 +404,31 @@ def test_a_record_that_is_not_json_is_refused_before_anything_is_written():
     with pytest.raises(RecordStoreError, match="not JSON"):
         store.save_changes([], [rec("anna", "1"), rec("anna", "2", bad=object())])
     assert backend.calls == 0 and backend.data == {}
-    with pytest.raises(RecordStoreError, match="over"):
-        store.save_changes([], [rec("anna", "1", text="x" * (MAX_BODY_BYTES + 1))])
     with pytest.raises(RecordStoreError, match="not a dict"):
         store.save_changes([], ["a string"])
-    with pytest.raises(RecordStoreError, match="not valid text"):
-        store.save_changes([], [rec("\ud800", "1")])
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["x" * (MAX_BODY_BYTES + 1), "\ud800", "a\x00b", float("nan")],
+    ids=["too-large", "surrogate", "nul", "nan"],
+)
+def test_one_record_no_database_can_hold_does_not_stop_the_others(bad):
+    store = make(MemoryBackend())
+    kept = [rec("anna", "1", text="milk"), rec("mal", "9", text="fine")]
+    store.save_changes([], kept)
+    after = [kept[0], rec("mal", "9", text=bad), rec("bob", "2", text="pills")]
+    result = store.save_changes(kept, after)
+    assert (result.puts, result.deletes, result.rejected) == (1, 0, 1)
+    assert by_id(store.load_all()) == by_id([*kept, after[2]]), "mal's stored record stays"
+    result = store.save_changes(after, after[:1])  # both go: the refused one's slot too
+    assert result.deletes == 2 and store.load_all() == kept[:1]
+    assert store.add_missing([rec("cleo", "3"), rec("mal", "4", text=bad)]).rejected == 1
+
+
+def test_the_text_backslash_u0000_is_not_a_nul():
+    store = make(MemoryBackend())
+    assert store.save_changes([], [rec("anna", "1", text="\\u0000")]).puts == 1
 
 
 # ---- when a database is down ----------------------------------------------------------------
