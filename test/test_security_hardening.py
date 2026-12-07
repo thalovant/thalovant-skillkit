@@ -338,3 +338,60 @@ def test_a_packaged_resource_is_compared_without_holding_the_whole_file():
     assert _check_contents({"a"}, bundled, {"a": Source()}, [], {}) == []
     assert asked and all(0 < size <= 64 * 1024 for size in asked)
 
+
+
+# -- a lookup with no timeout of its own --------------------------------------------------
+
+
+@pytest.mark.parametrize("timeout", [None, (3, None), (None, None)],
+                         ids=["none", "no-read", "neither"])
+def test_a_stalled_service_does_not_keep_the_reader_when_no_timeout_is_given(monkeypatch,
+                                                                            timeout):
+    """The service sends its headers and then nothing. Only the socket's own timeout can end
+    that read, so the transport is given one even when the caller gave none."""
+    release, closed = threading.Event(), threading.Event()
+
+    def post(*args, **kwargs):
+        bound = kwargs["timeout"]
+        read = bound[1] if isinstance(bound, tuple) else bound
+
+        class Stalled(io.RawIOBase):
+            def read(self, size=-1):
+                release.wait(read)
+                raise OSError("read timed out")
+
+            def close(self):
+                closed.set()
+
+        response = _real_response(b"", knowledge.NDJSON)
+        response.raw = Stalled()
+        return response
+
+    monkeypatch.setattr(knowledge.requests, "post", post)
+    monkeypatch.setattr(knowledge, "MAX_LOOKUP_SECONDS", 0.5)
+    monkeypatch.setattr(knowledge, "WORKING_DELAY", 0.1)
+    try:
+        with knowledge.lookup_notice(lambda line: None):
+            with pytest.raises((requests.Timeout, OSError)):
+                knowledge.ask_service(service_url="http://k", request_payload={}, headers={},
+                                      timeout=timeout)
+        assert closed.wait(3), "the reader is still blocked on a service that sends nothing"
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("timeout, sent", [
+    (None, 60.0), ((3, None), (3, 60.0)), ((None, 7), (60.0, 7)), (5, 5), ((3, 10), (3, 10)),
+    (600, 600), ("10", "10"),
+], ids=["none", "no-read", "no-connect", "number", "pair", "long", "text"])
+def test_only_a_missing_timeout_is_replaced(monkeypatch, timeout, sent):
+    asked = []
+
+    def post(*args, **kwargs):
+        asked.append(kwargs["timeout"])
+        return _real_response(b'{"text":"ada"}')
+
+    monkeypatch.setattr(knowledge.requests, "post", post)
+    assert knowledge.ask_service(service_url="http://k", request_payload={}, headers={},
+                                 timeout=timeout) == {"text": "ada"}
+    assert asked == [sent]

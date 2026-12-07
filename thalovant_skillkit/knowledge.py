@@ -395,6 +395,21 @@ def _longest(timeout: object) -> float:
     return MAX_LOOKUP_SECONDS
 
 
+def _transport_timeout(timeout: object) -> object:
+    """The caller's `timeout` with no part of it left unbounded, for `requests` itself.
+
+    With None, a service that stopped sending held the socket, and with a notice open the thread
+    reading it, for as long as it liked: only the socket's own timeout ends a blocked read. A
+    missing part is MAX_LOOKUP_SECONDS, the longest a lookup with a notice takes; anything else
+    is passed on as it was given.
+    """
+    if timeout is None:
+        return MAX_LOOKUP_SECONDS
+    if isinstance(timeout, tuple) and None in timeout:
+        return tuple(MAX_LOOKUP_SECONDS if part is None else part for part in timeout)
+    return timeout
+
+
 def _keep_error_body(response) -> None:
     """Read a refusal's body, bounded, before the reply is closed: a caller may read it."""
     if _from_requests(response) and (response.status_code or 0) >= 400:
@@ -499,6 +514,7 @@ def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: di
 def _post(url: str, request_payload: dict, headers: dict[str, str], timeout: float,
           **options):
     """One POST, and one more after a 401 if the token file now holds another token."""
+    timeout = _transport_timeout(timeout)
     response = requests.post(url, json=request_payload, headers=headers, timeout=timeout,
                              **options)
     fresh = retry_headers(url, headers, getattr(response, "status_code", None))
