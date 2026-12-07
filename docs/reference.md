@@ -896,9 +896,11 @@ HTTP 5xx and unusable JSON up to the attempt limit without backoff. Timeout is
 passed to each request; it is not a total wall-clock deadline. A reply longer
 than `max_bytes` (2 MiB unless you ask for more; the argument is new in this
 release, so an older kit refuses it) is not asked for again and answers `None`.
-`max_bytes=None` is the usual 2 MiB, not no limit. The limit applies to `requests` and a `requests.Session`, not to another
-`client`. For a session class that replaces `request`, the reply is bounded only if
-that method leaves the body unread, and a redirect's body is not. The decoded JSON
+`max_bytes=None` is the usual 2 MiB, not no limit. With `requests` and a
+`requests.Session` the limit holds only while nothing else reads the body first: not
+if the session's own response hook reads `content`, nor if a session class's `request`
+reads it or passes `stream=False`. A session class that replaces `request` also reads
+a redirect's body without the limit. Another `client` is not limited. The decoded JSON
 is **not validated as a dictionary**, despite the return annotation. Validate
 the response your skill requires; `None` can also be a decoded JSON null.
 It sends the service token to the platform's services and drops one the kit
@@ -971,12 +973,14 @@ timeout, lang=None)` posts one question and returns the answer document,
 raising what `requests` raises, and `ValueError` for a reply over 2 MiB, the
 body of a redirect included. A
 `timeout` of `None` (or a pair holding one) is given to `requests` as 60 seconds,
-so a service that stops sending cannot hold the call for good. Inside a
+so a service that stops sending cannot hold the call for good. That limit is for
+each read: one that sends a byte at a time can hold it far longer, and a lookup
+without a notice has no total deadline. Inside a
 `lookup_notice` the whole lookup ends after 60 seconds, or a longer number you
 gave, up to an hour (`requests.Timeout`); the thread reading the reply is then
 woken and closes it, also while the body comes a byte at a time, though not while
-the headers are still arriving. Such a lookup asks for the stream and tells the
-visitor what is happening:
+the headers are still arriving, nor through an HTTPS proxy (TLS inside TLS). Such
+a lookup asks for the stream and tells the visitor what is happening:
 
 | What the service says | What the visitor hears |
 |---|---|

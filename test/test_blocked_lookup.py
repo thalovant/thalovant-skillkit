@@ -2,9 +2,11 @@
 a byte at a time. The server here is a thread of this process on the loopback address."""
 from __future__ import annotations
 
+import gc
 import socket
 import threading
 import time
+import weakref
 import zlib
 
 import pytest
@@ -18,11 +20,11 @@ DRIPS, EVERY = 200, 0.05
 
 
 class Dripping:
-    """Answers one request with `head`, then one byte of `drip` at a time, until the caller
-    closes the connection."""
+    """Answers one request with `head`, after `wait` seconds, then one byte of `drip` at a time,
+    until the caller closes the connection."""
 
-    def __init__(self, head: bytes, drip: bytes):
-        self.head, self.drip, self.asked = head, drip, 0
+    def __init__(self, head: bytes, drip: bytes, wait: float = 0):
+        self.head, self.drip, self.wait, self.asked = head, drip, wait, 0
         self.let_go = threading.Event()
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.url = f"http://127.0.0.1:{self.listener.getsockname()[1]}"
@@ -40,6 +42,7 @@ class Dripping:
                 try:
                     while not asked.endswith(b"\r\n\r\n{}"):
                         asked += conn.recv(65536) or b"\r\n\r\n{}"
+                    time.sleep(self.wait)
                     conn.sendall(self.head)
                     for byte in self.drip:
                         time.sleep(EVERY)
@@ -118,3 +121,125 @@ def test_a_slow_reply_inside_the_deadline_is_read_whole(monkeypatch):
                                timeout=5) == {"text": "ada"}
     finally:
         server.close()
+
+
+LATE = {
+    "with a length": CASES["a redirect's body"],
+    "chunked": (_head("302 Found", "text/plain", "Location: /next", "Transfer-Encoding: chunked")
+                + b"1000\r\n", b" " * DRIPS),
+}
+
+
+@pytest.mark.parametrize("case", LATE)
+def test_a_redirect_that_arrives_after_the_deadline_is_not_read(monkeypatch, case):
+    monkeypatch.setattr(knowledge, "MAX_LOOKUP_SECONDS", 0.5)
+    before = _readers()
+    server = Dripping(*LATE[case], wait=1.0)
+    try:
+        with lookup_notice(lambda text: None), pytest.raises(requests.Timeout):
+            ask_service(service_url=server.url, request_payload={}, headers={}, timeout=(5, 5))
+        assert _ended(before), "the reader is still reading the redirect"
+        assert server.let_go.wait(2), "the connection was left open"
+        assert server.asked == 1, "the redirect was followed"
+    finally:
+        server.close()
+
+
+class _Pooled:
+    """The `raw` of a reply whose connection has gone back to the pool, as urllib3 2.3 and 2.4
+    keep it: `shutdown` still reaches the socket."""
+
+    connection = None
+
+    def __init__(self):
+        self.shut = 0
+
+    def shutdown(self):
+        self.shut += 1
+
+
+def test_a_reply_that_gave_its_connection_back_is_not_interrupted():
+    response = requests.Response()
+    response.raw = _Pooled()
+    knowledge._interrupt(response)
+    assert response.raw.shut == 0
+
+
+def _read_request(conn: socket.socket) -> None:
+    asked = b""
+    while not asked.endswith(b"\r\n\r\n"):
+        piece = conn.recv(65536)
+        if not piece:
+            raise OSError("closed")
+        asked += piece
+
+
+def test_interrupting_a_finished_reply_leaves_the_next_one_on_its_connection_alone():
+    listener = socket.create_server(("127.0.0.1", 0))
+    interrupted = threading.Event()
+    head = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n"
+
+    def serve():
+        conn, _ = listener.accept()
+        with conn:
+            _read_request(conn)
+            conn.sendall(head + b"{}")
+            _read_request(conn)  # the same connection, reused
+            conn.sendall(head)
+            interrupted.wait(5)
+            conn.sendall(b"{}")
+
+    threading.Thread(target=serve, daemon=True).start()
+    url = f"http://127.0.0.1:{listener.getsockname()[1]}/"
+    try:
+        with requests.Session() as session:
+            session.trust_env = False
+            first = session.get(url, stream=True, timeout=5)
+            assert first.content == b"{}"
+            second = session.get(url, stream=True, timeout=5)
+            knowledge._interrupt(first)
+            interrupted.set()
+            assert second.content == b"{}"
+    finally:
+        listener.close()
+
+
+def test_a_reply_that_was_read_is_freed_without_the_cycle_collector(monkeypatch):
+    """The reader keeps the replies it may have to wake; its own hook refers to that list."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    replies = [_head("307 Temporary Redirect", "text/plain", "Location: /next",
+                     "Content-Length: 4") + b"gone",
+               _head("200 OK", "application/json", "Content-Length: 15") + b'{"text": "ada"}']
+
+    def serve():
+        for reply in replies:
+            conn, _ = listener.accept()
+            with conn:
+                asked = b""
+                while not asked.endswith(b"\r\n\r\n{}"):
+                    asked += conn.recv(65536) or b"\r\n\r\n{}"
+                conn.sendall(reply)
+
+    seen: list[weakref.ref] = []
+    real = knowledge._bound_redirect
+
+    def watching(response, *args):
+        seen.append(weakref.ref(response))
+        real(response, *args)
+
+    monkeypatch.setattr(knowledge, "_bound_redirect", watching)
+    threading.Thread(target=serve, daemon=True).start()
+    url = f"http://127.0.0.1:{listener.getsockname()[1]}"
+    before = _readers()
+    gc.collect()
+    gc.disable()
+    try:
+        with lookup_notice(lambda text: None):
+            assert ask_service(service_url=url, request_payload={}, headers={},
+                               timeout=5) == {"text": "ada"}
+        assert _ended(before)
+        assert len(seen) == 2, "the redirect and the reply"
+        assert [ref() for ref in seen] == [None, None]
+    finally:
+        gc.enable()
+        listener.close()

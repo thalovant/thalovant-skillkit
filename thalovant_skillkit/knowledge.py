@@ -490,9 +490,10 @@ def _interrupt(response) -> None:
 
     A server sending a byte at a time never lets one read finish and never lets the socket's
     own timeout run out. Shutting the reading side down ends the read; the thread that was
-    reading then closes the reply, as it does for any other end.
+    reading then closes the reply, as it does for any other end. A reply that has given its
+    connection back is left alone: urllib3 2.3 and 2.4 would shut it down under its next user.
     """
-    if not _from_requests(response):
+    if not _from_requests(response) or getattr(response.raw, "connection", None) is None:
         return
     try:
         shutdown = getattr(response.raw, "shutdown", None)  # urllib3 2.3 and later
@@ -544,6 +545,10 @@ def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: di
             "the knowledge service ended its stream without an answer")))
     except BaseException as error:  # noqa: BLE001 - whatever happened is the caller's to raise
         events.put(("raise", error))
+    finally:
+        # Each reply refers to its request, that to the hook, and the hook to this list.
+        # The caller walks a copy of it, so emptying it here cannot disturb that.
+        held.clear()
 
 
 def _bound_redirect(response, stop: threading.Event | None = None,
@@ -554,6 +559,9 @@ def _bound_redirect(response, stop: threading.Event | None = None,
         return
     if held is not None:
         held.append(response)
+    if stop is not None and stop.is_set():  # its headers came after the caller gave up
+        response.close()
+        raise requests.Timeout("the knowledge service took too long")
     body = b""
     try:
         body = b"".join(_chunks(response, 64 * 1024, stop))
