@@ -162,7 +162,8 @@ def post_json(
     A reply longer than ``max_bytes`` (2 MiB unless the caller asks for more) is
     refused, and not asked for again: it answers None. ``max_bytes=None`` is
     the usual limit, not no limit. The limit holds for `requests` and a
-    `requests.Session`; another ``client`` reads as it likes.
+    `requests.Session`; another ``client`` reads as it likes, and so does a
+    session class whose own `request` reads the body before returning.
     """
     if max_bytes is None:
         max_bytes = MAX_REPLY_BYTES

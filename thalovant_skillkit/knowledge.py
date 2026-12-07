@@ -17,6 +17,7 @@ import contextvars
 import json
 import logging
 import queue
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -465,20 +466,46 @@ def ask_service(*, service_url: str, request_payload: dict, headers: dict[str, s
                 response.close()
     events: queue.Queue = queue.Queue()
     stop = threading.Event()
+    held: list = []  # the replies being read, for waking a read that nobody waits for
     worker = threading.Thread(
         target=contextvars.copy_context().run,
         args=(_read_into, events, url, request_payload,
-              {**headers, "Accept": f"{NDJSON}, application/json"}, timeout, stop),
+              {**headers, "Accept": f"{NDJSON}, application/json"}, timeout, stop, held),
         name="knowledge-stream", daemon=True)
     worker.start()
+    answered = False
     try:
-        return _wait_and_tell(events, notice, lang, _longest(timeout))
+        answer = _wait_and_tell(events, notice, lang, _longest(timeout))
+        answered = True
+        return answer
     finally:
         stop.set()
+        if not answered and worker.is_alive():
+            for response in list(held):
+                _interrupt(response)
+
+
+def _interrupt(response) -> None:
+    """Wake a read that is blocked on `response`'s connection, from another thread.
+
+    A server sending a byte at a time never lets one read finish and never lets the socket's
+    own timeout run out. Shutting the reading side down ends the read; the thread that was
+    reading then closes the reply, as it does for any other end.
+    """
+    if not _from_requests(response):
+        return
+    try:
+        shutdown = getattr(response.raw, "shutdown", None)  # urllib3 2.3 and later
+        if callable(shutdown):
+            shutdown()
+        else:  # the same call, on the socket `http.client` reads from
+            response.raw._fp.fp.raw._sock.shutdown(socket.SHUT_RD)
+    except Exception:  # noqa: BLE001 - already finished, or nothing that reads a socket
+        _LOG.debug("a knowledge reply could not be interrupted", exc_info=True)
 
 
 def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: dict[str, str],
-               timeout: float, stop: threading.Event) -> None:
+               timeout: float, stop: threading.Event, held: list) -> None:
     """Read the reply on its own thread: ("source", event), then ("answer", doc) or ("raise", exc).
 
     The caller's thread is the one that speaks, so the post may block for as long as it
@@ -486,8 +513,12 @@ def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: di
     the whole answer.
     """
     try:
-        response = _post(url, request_payload, headers, timeout, stream=True)
+        response = _post(url, request_payload, headers, timeout, stop=stop, held=held,
+                         stream=True)
         with response:
+            held.append(response)
+            if stop.is_set():  # the caller gave up while the headers came
+                return
             response.raise_for_status()
             if not response.headers.get("Content-Type", "").startswith(NDJSON):
                 events.put(("answer", _document(_reply_json(response, stop))))
@@ -515,35 +546,44 @@ def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: di
         events.put(("raise", error))
 
 
-def _bound_redirect(response, **_: object) -> None:
+def _bound_redirect(response, stop: threading.Event | None = None,
+                    held: list | None = None) -> None:
     """A response hook. `requests` reads a redirect's body whole before it follows, `stream=True`
     or not; this runs first, reads it no further than a reply, and leaves nothing to read."""
     if not (_from_requests(response) and response.is_redirect):
         return
+    if held is not None:
+        held.append(response)
     body = b""
     try:
-        body = b"".join(_chunks(response, 64 * 1024))
+        body = b"".join(_chunks(response, 64 * 1024, stop))
     except _UNREADABLE:  # first: a decoding error of `requests` may be a ValueError too
         response.raw.close()  # `requests` follows such a redirect: leave the rest unread
     except ValueError:
         response.close()
         raise
+    if stop is not None and stop.is_set():  # nobody is waiting: nothing more is sent
+        response.close()
+        raise requests.Timeout("the knowledge service took too long")
     response._content, response._content_consumed = body, True
 
 
-def _redirect_hooks() -> dict:
+def _redirect_hooks(stop: threading.Event | None = None, held: list | None = None) -> dict:
     """The hook for the post about to be made, if that is `requests`' own: a patched
     `requests.post` or `Session.request` is called with the arguments it always had."""
     if requests.post is requests.api.post and requests.Session.request is _SESSION_REQUEST:
-        return {"hooks": {"response": [_bound_redirect]}}
+        def bound(response, **_: object) -> None:
+            _bound_redirect(response, stop, held)
+
+        return {"hooks": {"response": [bound]}}
     return {}
 
 
-def _post(url: str, request_payload: dict, headers: dict[str, str], timeout: float,
-          **options):
+def _post(url: str, request_payload: dict, headers: dict[str, str], timeout: float, *,
+          stop: threading.Event | None = None, held: list | None = None, **options):
     """One POST, and one more after a 401 if the token file now holds another token."""
     timeout = _transport_timeout(timeout)
-    options.update(_redirect_hooks())
+    options.update(_redirect_hooks(stop, held))
     response = requests.post(url, json=request_payload, headers=headers, timeout=timeout,
                              **options)
     fresh = retry_headers(url, headers, getattr(response, "status_code", None))

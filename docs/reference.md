@@ -617,8 +617,10 @@ a card changed after it was built) is found as the card is attached
 (`card.check()` says why): the card is left off with a warning and the words
 are sent. A row with a blank label is left out of the card. An entry written
 into `meta["display"]` by hand is sent as written: the speak path only logs a
-warning when a screen would likely drop or change it, so pass `display=card`
-instead. A screen may also show less of a card than it holds (thalovant-screen
+warning when a screen would likely drop it, cut a figure or change a visual
+card's numbers, so pass `display=card` instead. It does not warn about all a
+screen trims: a title, subtitle, body or label that is too long, rows past the
+twelfth, buttons past the fourth, a `ttl` over a day. A screen may also show less of a card than it holds (thalovant-screen
 0.3.2 draws five days of a weather card). `lang` names
 the card's language for the screen's typography; the satellite drops a value
 that is not a language tag.
@@ -895,7 +897,8 @@ passed to each request; it is not a total wall-clock deadline. A reply longer
 than `max_bytes` (2 MiB unless you ask for more; the argument is new in this
 release, so an older kit refuses it) is not asked for again and answers `None`.
 `max_bytes=None` is the usual 2 MiB, not no limit. The limit applies to `requests` and a `requests.Session`, not to another
-`client`; a session class that replaces `request` reads a redirect's body without it. The decoded JSON
+`client`. For a session class that replaces `request`, the reply is bounded only if
+that method leaves the body unread, and a redirect's body is not. The decoded JSON
 is **not validated as a dictionary**, despite the return annotation. Validate
 the response your skill requires; `None` can also be a decoded JSON null.
 It sends the service token to the platform's services and drops one the kit
@@ -970,7 +973,9 @@ body of a redirect included. A
 `timeout` of `None` (or a pair holding one) is given to `requests` as 60 seconds,
 so a service that stops sending cannot hold the call for good. Inside a
 `lookup_notice` the whole lookup ends after 60 seconds, or a longer number you
-gave, up to an hour (`requests.Timeout`); it asks for the stream and tells the
+gave, up to an hour (`requests.Timeout`); the thread reading the reply is then
+woken and closes it, also while the body comes a byte at a time, though not while
+the headers are still arriving. Such a lookup asks for the stream and tells the
 visitor what is happening:
 
 | What the service says | What the visitor hears |
