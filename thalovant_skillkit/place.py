@@ -19,11 +19,14 @@ choosing a time zone or a forecast, and says nothing about who is asking.
 """
 from __future__ import annotations
 
+import logging
 import math
 import os
 from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo
+
+LOG = logging.getLogger(__name__)
 
 DEFAULT_TIMEZONE_ENV = "THALOVANT_DEFAULT_TIMEZONE"
 _LONGEST_ZONE = 64
@@ -171,7 +174,13 @@ def hub_location() -> dict | None:
 
 def location_of(source: Any, *, setting: Any = None) -> dict | None:
     """The request's best location, else `setting` (the skill's own, already as a
-    location dictionary), else the hub's. None when only the placeholder is left."""
+    location dictionary), else the hub's. None when only the placeholder is left.
+
+    A zone name is not a location: it is passed over with a warning, and goes to
+    `timezone_of(setting=)`."""
+    if isinstance(setting, str) and setting.strip():
+        LOG.warning("location_of(setting=) takes a location dictionary and passes over a "
+                    "string; a time zone name goes to timezone_of(setting=)")
     attached = locations_of(source)
     if attached:
         return attached[0]

@@ -1,12 +1,14 @@
 """The helpers the skills had each written: outside text, places, turns, small things."""
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
+from json_database import JsonStorage
 
 from thalovant_skillkit import (
     _outside,
@@ -19,6 +21,7 @@ from thalovant_skillkit import (
     place,
     settings_store,
     spoken,
+    ssml,
     turn,
 )
 from thalovant_skillkit.locale import SkillResources
@@ -34,7 +37,7 @@ def _unsafe(said: str) -> bool:
 def test_a_long_text_is_read_whole():
     text = " ".join(f"Sentence number {index} is here." for index in range(600))
     assert len(text) > 15_000
-    assert outside_text.speakable_long(text, "en-US") == text
+    assert outside_text.speakable_long(text, lang="en-US") == text
 
 
 @pytest.mark.parametrize("hostile", [
@@ -44,7 +47,7 @@ def test_a_long_text_is_read_whole():
 @pytest.mark.parametrize("at", range(960, 1040, 5))
 def test_nothing_hostile_survives_where_a_long_text_is_cut(hostile, at):
     filler = "word " * 1000
-    said = outside_text.speakable_long(filler[:at] + hostile + filler[:2000], "en-US")
+    said = outside_text.speakable_long(filler[:at] + hostile + filler[:2000], lang="en-US")
     assert not _unsafe(said), said[at - 60:at + 80]
     assert "token" not in said
 
@@ -52,7 +55,7 @@ def test_nothing_hostile_survives_where_a_long_text_is_cut(hostile, at):
 def test_a_comment_is_removed_even_across_pieces_and_lines():
     secret = "state <!-- " + "token=abc123\n" * 200 + "--> ready"
     for lines in (False, True):
-        said = outside_text.speakable_long(secret, "en-US", lines=lines)
+        said = outside_text.speakable_long(secret, lang="en-US", lines=lines)
         assert "abc123" not in said
         assert said.split() == ["state", "ready"]
 
@@ -63,9 +66,9 @@ def test_a_windows_path_keeps_its_backslash_n():
 
 
 def test_limit_bounds_what_was_written_and_marks_a_cut():
-    said = outside_text.speakable_long("a < 5 " * 5, "en-US", limit=30)
+    said = outside_text.speakable_long("a < 5 " * 5, lang="en-US", limit=30)
     assert said.count("less than") == 5 and not said.endswith("\u2026")
-    cut = outside_text.speakable_long("alpha beta gamma delta " * 20, "en-US", limit=40)
+    cut = outside_text.speakable_long("alpha beta gamma delta " * 20, lang="en-US", limit=40)
     assert len(cut) <= 40 and cut.endswith("\u2026")
     assert outside_text.speakable_long("anything", limit=0) == ""
 
@@ -87,7 +90,7 @@ def test_what_is_not_text_is_nothing(value):
 ])
 def test_a_hostile_size_costs_bounded_work(value):
     started = time.monotonic()
-    said = outside_text.speakable_long(value, "en-US")
+    said = outside_text.speakable_long(value, lang="en-US")
     assert time.monotonic() - started < 20
     assert not _unsafe(said[:5000])
 
@@ -122,18 +125,108 @@ def test_matching_view_sees_through_invisible_characters():
     "(a|b) [x] {y}", "ww(w.evil.example", "&(#91;&(#91;", ":(//evil", "[[(a)]]", "x | y",
 ])
 def test_a_dialog_value_holds_nothing_the_renderer_expands(value):
-    said = outside_text.dialog_safe(value, "en-US")
+    said = outside_text.dialog_safe(value, lang="en-US")
     assert not set(said) & set("()[]{}|"), said
     assert not _unsafe(said), said
 
 
-def test_a_dialog_value_that_is_not_a_plain_string_is_left_alone():
-    class Spelled(str):
+def test_markup_the_kit_made_and_what_is_not_text_are_left_alone():
+    class Reply(ssml.Speech):
         pass
 
-    code = Spelled("(a)")
-    assert outside_text.dialog_safe(code) is code
+    for value in (ssml.Speech("(a)"), Reply("(a)")):
+        assert outside_text.dialog_safe(value) is value
     assert outside_text.dialog_safe(7) == 7
+    assert outside_text.dialog_safe(None) is None
+
+
+def test_a_skills_own_str_subclass_is_outside_text_like_any_other():
+    """Skills mark what a service sent with a `str` subclass. It was returned as it came."""
+    class ServiceText(str):
+        pass
+
+    said = outside_text.dialog_safe(ServiceText("<b>hi</b> (a|b) www.evil.example"), lang="en-US")
+    assert type(said) is str and said == "hi a b", said
+
+
+def test_the_second_argument_is_the_limit_as_for_the_cleaner():
+    """`safety.speakable(value, 40)` rewritten as one of these must not read 40 as a language."""
+    text = "alpha beta gamma delta " * 20
+    assert len(outside_text.speakable_long(text, 40)) <= 40
+    assert len(outside_text.dialog_safe(text, 40)) <= 40
+    assert len(outside_text.clean_data({"a": text}, 40)["a"]) <= 40
+
+
+def test_one_key_given_as_a_string_is_a_mistake_not_its_letters():
+    """`words="title"` cleaned the keys "t", "i", "l" and "e", so nothing."""
+    with pytest.raises(TypeError, match="words"):
+        outside_text.clean_data({"title": "<b>x</b>"}, words="title")
+
+
+@pytest.mark.parametrize("text,limit", [
+    ("see www.evil.com1x for more", 17), ("go to evil.example now please", 14),
+    ("it costs 1000000 euros", 14), ("it costs 12,500.75 euros", 14),
+    ("il en coûte 1 000 000 euros", 17), ("il en coûte 1\u202f000\u202f000 euros", 17),
+    ("call 555-0199 today", 9), ("see notes.example.org1 ok", 18),
+])
+@pytest.mark.parametrize("lines", [False, True])
+def test_a_cut_never_makes_an_address_or_another_number(text, limit, lines):
+    whole = outside_text.speakable_long(text, lang="en-US", lines=lines)
+    said = outside_text.speakable_long(text, limit, lang="en-US", lines=lines)
+    assert len(said) <= limit and said.endswith("\u2026"), said
+    kept = said[:-1]
+    assert whole.startswith(kept), said
+    # What is kept ends between two words, and not inside a number written in groups.
+    rest = whole[len(kept):]
+    assert not kept or rest[:1] in (" ", "\u202f", ",", ".", "-"), (said, rest)
+    assert not (kept[-1:].isdigit() and rest.lstrip(" \u202f,.-")[:1].isdigit()), (said, rest)
+    assert _outside._remove_www(said) == said
+
+
+def test_text_with_marks_and_no_spaces_is_cut_at_one():
+    """A minified document has no space to cut at, and must not come out as nothing."""
+    text = ",".join(f"item{n}=value" for n in range(900))
+    said = outside_text.speakable_long(text, 500, lang="en-US")
+    assert 400 < len(said) <= 500 and said.startswith("item0=value,item1=value"), said[:80]
+    numbers = ",".join(["12,500"] * 900)
+    cut = outside_text.speakable_long("total:" + numbers, 500, lang="en-US")
+    assert cut == "\u2026" or cut.startswith("total:"), cut[:60]
+
+
+def test_a_long_word_may_still_be_cut_and_so_may_text_without_spaces():
+    assert outside_text.speakable_long("supercalifragilistic", 10) == "supercali\u2026"
+    assert outside_text.speakable_long("天气很好我们去公园吧" * 5, 12) == (
+        "天气很好我们去公园吧天\u2026")
+
+
+@pytest.mark.parametrize("before", [900, 985, 986, 990, 995, 999, 1000, 2395])
+def test_two_pieces_do_not_spell_an_address_between_them(before):
+    text = "\u6f22" * before + "www.\u4f8b\u5b50\u7f51\u7ad9\u6d4b\u8bd5.com" + "\u6f22" * 1500
+    said = outside_text.speakable_long(text, lang="zh-CN")
+    assert _outside._remove_www(said) == said
+    assert said.startswith("\u6f22" * 100) and said.endswith("\u6f22" * 100)
+
+
+@pytest.mark.parametrize("text", [
+    "Go to www..evil.example now", "Go to www,.evil.example now", "Go to www.evil,.example now",
+    "Go to www..evil,.example now",
+])
+def test_an_address_a_tidied_sentence_would_spell_is_removed(text):
+    assert outside_text.speakable_long(text, lang="en-US") == "Go to now"
+    assert outside_text.dialog_safe(text, lang="en-US") == "Go to now"
+    assert outside_text.speakable_long("x\n" + text, lang="en-US", lines=True) == "x\nGo to now"
+
+
+@pytest.mark.parametrize("text", [
+    "Wait.. what, . really?", "See ../notes and a..b", "Version 1..5, then www.",
+])
+def test_doubled_stops_that_spell_no_address_are_left_as_written(text):
+    assert outside_text.speakable_long(text, lang="en-US") == text
+
+
+def test_a_check_of_a_skills_own_reads_a_bounded_text():
+    long = "a" * (outside_text.MAX_LONG_TEXT + 5000)
+    assert len(outside_text.matching_view(long)) == outside_text.MAX_LONG_TEXT
 
 
 # -- a skill's own lines ----------------------------------------------------------------------
@@ -356,6 +449,42 @@ def test_settings_that_cannot_be_compared_are_written_every_time():
     assert len(skill.settings.written) == 2
 
 
+def test_the_file_is_what_is_compared_not_what_was_last_written_here(tmp_path):
+    """OVOS stores the settings itself, and its watcher reloads an edited file: what this
+    function wrote last says nothing about what the file holds now."""
+    stored = JsonStorage(str(tmp_path / "settings.json"))
+    stored["timers"] = []
+    skill = SimpleNamespace(settings=stored)
+    def on_file():
+        return json.loads((tmp_path / "settings.json").read_text())
+    assert settings_store.persist_settings(skill) and on_file() == {"timers": []}
+    stored["timers"].append("tea")
+    stored.store()                                   # by someone else
+    stored["timers"].remove("tea")                   # cancelled
+    assert settings_store.persist_settings(skill) and on_file() == {"timers": []}
+    (tmp_path / "settings.json").write_text('{"timers": ["x"]}')   # edited, and not reloaded
+    assert settings_store.persist_settings(skill) and on_file() == {"timers": []}
+
+
+def test_a_file_that_already_holds_them_is_not_written_again(tmp_path, monkeypatch):
+    stored = JsonStorage(str(tmp_path / "settings.json"))
+    stored["a"] = (1, 2)
+    skill = SimpleNamespace(settings=stored)
+    assert settings_store.persist_settings(skill)
+    monkeypatch.setattr(stored, "store", lambda: pytest.fail("written again"))
+    assert settings_store.persist_settings(skill)
+
+
+def test_a_store_that_writes_nothing_and_says_nothing_is_not_a_success(tmp_path, monkeypatch):
+    stored = JsonStorage(str(tmp_path / "settings.json"))
+    stored["a"] = 1
+    skill = SimpleNamespace(settings=stored)
+    assert settings_store.persist_settings(skill)
+    stored["a"] = 2
+    monkeypatch.setattr(stored, "store", lambda: None)
+    assert not settings_store.persist_settings(skill)
+
+
 @pytest.mark.parametrize("value,lang,expected", [
     ("7", "en-US", 7), (" 12 ", "en-US", 12), ("seven", "en-US", 7), ("vingt et un", "fr-FR", 21),
     ("zero", "en-US", 0), ("2.5", "en-US", 2), ("the", "en-US", None), ("", "en-US", None),
@@ -424,18 +553,28 @@ _LEFT = ("href", "title=", "version=", "alt=", "src=", "<", ">")
 @pytest.mark.parametrize("text", _SPLIT_TAGS + _LONG_TAGS)
 @pytest.mark.parametrize("lines", [False, True])
 def test_no_tag_is_left_apart_by_lines_or_pieces(text, lines):
-    said = outside_text.speakable_long(text, "en-US", lines=lines)
+    said = outside_text.speakable_long(text, lang="en-US", lines=lines)
     assert not [left for left in _LEFT if left in said], said[:200]
-    safe = outside_text.dialog_safe(text, "en-US", lines=lines)
+    safe = outside_text.dialog_safe(text, lang="en-US", lines=lines)
     assert not [left for left in _LEFT if left in safe], safe[:200]
 
 
 def test_the_lines_beside_a_tag_are_kept_as_they_were():
     text = "one\n    <b>two</b>\n<i>three</i>\n    four a < 5\nfive"
-    assert outside_text.speakable_long(text, "en-US", lines=True) == (
+    assert outside_text.speakable_long(text, lang="en-US", lines=True) == (
         "one\n    two\nthree\n    four a less than 5\nfive")
 
 
 def test_the_words_after_an_address_stay_in_a_long_text():
-    said = outside_text.speakable_long("www.example.net/a\\nthe\\nbus. " * 300, "en-US")
+    said = outside_text.speakable_long("www.example.net/a\\nthe\\nbus. " * 300, lang="en-US")
     assert said.count("the\\nbus") == 300 and "example" not in said
+
+
+def test_a_zone_name_given_as_a_location_is_said_to_be_one(caplog):
+    """`setting` of `location_of` is a location. A zone name was passed over without a word."""
+    assert place.location_of({}, setting="Europe/Paris") == place.hub_location()
+    assert any("timezone_of" in record.getMessage() for record in caplog.records)
+    caplog.clear()
+    for nothing in (None, "", {}):
+        place.location_of({}, setting=nothing)
+    assert not caplog.records
