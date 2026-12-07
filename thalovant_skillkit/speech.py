@@ -346,6 +346,16 @@ def _with_pending_card(meta: dict | None) -> dict | None:
     return display.attach(meta, pending()) if pending is not None else meta
 
 
+def _warn_about_card(meta: dict | None) -> None:
+    try:
+        from . import display
+    except ImportError:  # pragma: no cover - a kit without screens
+        return
+    warn = getattr(display, "warn_if_unfit", None)  # an older `display` still loaded has none
+    if warn is not None:
+        warn(meta)
+
+
 def speak_to(
     skill: Any,
     message: Any,
@@ -424,6 +434,7 @@ def speak_to(
                 meta["display"] = cleaned
         if isinstance(written, str):
             written = _outside_text(written, lang) or None
+    _warn_about_card(meta)
     return emit_speech(skill, message, text, lang=lang,
                        expect_response=expect_response, written=written, meta=meta,
                        wait=wait, ssml=ssml)

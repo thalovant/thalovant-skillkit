@@ -91,6 +91,8 @@ _ALTERNATIVES = re.compile(r"\([^()]*\|[^()]*\)|\[[^\[\]]*\]")
 # it reads this module: the two names below are then missing and speech is sent as it was.
 _tap_peer = getattr(speech_module, "tap_peer", None) or (lambda message: None)
 _fit_card_id = getattr(speech_module, "fit_card_id", None) or (lambda meta, skill_id: meta)
+# And a `display` from before hand-written cards were looked at.
+_warn_if_unfit = getattr(display_module, "warn_if_unfit", None) or (lambda meta: None)
 
 #: The tap whose handlers are running on this thread, if any.
 _tapping = threading.local()
@@ -468,6 +470,7 @@ class _SkillPlumbing:
         """
         with _shown_with(display):
             meta = display_module.attach(meta, display_module.pending())
+        _warn_if_unfit(meta)
         meta = _fit_card_id(meta, getattr(self, "skill_id", "") or "")
         spoken_in = {"lang": self._own_lang()} if _PARTS_TAKE_LANG else {}
         text, ssml = speech_parts(utterance, getattr(self, "skill_id", None), **spoken_in)

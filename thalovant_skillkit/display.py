@@ -641,6 +641,43 @@ def _vet(entry: dict) -> None:
         _vet_layout(entry.get("layout"), entry.get("data"))
 
 
+def warn_if_unfit(meta: Any) -> None:
+    """Log why a screen would drop or change a `meta["display"]` entry written by hand.
+
+    The speak path calls it. The entry is sent as it is: what the kit did not build it does not
+    take off a reply, since another screen may read what the satellite would not. A card passed
+    as `display=` or set with `showing` was checked when it was attached.
+    """
+    try:
+        entry = meta.get("display") if isinstance(meta, dict) else None
+        if entry is None:
+            return
+        if not isinstance(entry, dict):
+            raise CardError("it is not a dict; write it with card.as_dict(), or pass display=card")
+        _vet(entry)
+        if entry.get("kind") in ("media", "layout") and entry.get("image") is not None:
+            _vet_sent_image(entry["image"])
+    except Exception as error:  # noqa: BLE001 - this only warns, and never costs the words
+        LOG.warning("meta['display'] written by hand is sent as it is, but a screen would likely "
+                    "drop or change it: %s", error)
+
+
+def _vet_sent_image(image: Any) -> None:
+    """`_vet_image` for a picture already written into an entry."""
+    if not isinstance(image, dict):
+        raise CardError("an image is {'mime': ..., 'data': ...}")
+    encoded = image.get("data")
+    if not isinstance(encoded, str) or not encoded:
+        raise CardError("the image carries no embedded bytes")
+    if len(encoded) > MAX_IMAGE_BYTES * 4 // 3 + 4:
+        raise CardError(f"an image is at most {MAX_IMAGE_BYTES} bytes; resize it for a screen")
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except ValueError as error:
+        raise CardError("the image bytes are not base64") from error
+    _vet_image(data, image.get("mime") or image.get("type"))
+
+
 # -- putting it on a reply ------------------------------------------------------------
 
 

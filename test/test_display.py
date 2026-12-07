@@ -657,3 +657,70 @@ def test_a_text_card_that_was_blank_to_begin_with_is_kept_when_untrusted(punchli
         _turn(harness, lambda m: harness.skill.speak_to(m, "hello", meta={"display": dict(entry)},
                                                         untrusted=True))
     assert heard[0].data["meta"]["display"] == entry
+
+
+# -- a card written by hand into meta["display"] ------------------------------------------
+
+
+UNFIT = [
+    ({"kind": "poster", "title": "x"}, "not one a screen knows"),
+    ({"kind": "list", "items": [{"label": ""}]}, "no label"),
+    ({"kind": "text", "title": "x", "id": "not an id"}, "plain id"),
+    ({"kind": "media", "image": {"mime": "image/png",
+                                 "data": base64.b64encode(b"GIF89a" + bytes(20)).decode()}},
+     "not image/png"),
+    ({"kind": "media", "image": {"mime": "image/png", "data": "%%%"}}, "base64"),
+    ({"kind": "layout", "layout": {"name": "Bad Name", "rfw": LAYOUT}}, "plain name"),
+    ("a card", "as_dict"),
+]
+
+
+def _hand_made_replies(harness, entry):
+    def answer(message):
+        harness.skill.speak("one", meta={"display": entry})
+        harness.skill.speak_to(message, "two", meta={"display": entry})
+        speech.speak_to(harness.skill, message, "three", meta={"display": entry})
+
+    heard = _said(harness)
+    _turn(harness, answer)
+    return heard
+
+
+@pytest.mark.parametrize("entry, why", UNFIT, ids=[why for _, why in UNFIT])
+def test_a_hand_made_card_a_screen_would_drop_is_warned_about_and_still_sent(punchline, entry,
+                                                                             why, caplog):
+    with _live(punchline) as harness:
+        heard = _hand_made_replies(harness, entry)
+    assert [m.data["utterance"] for m in heard] == ["one", "two", "three"]
+    # Sent as it was written: another screen may read what the satellite would not.
+    sent = [m.data["meta"]["display"] for m in heard]
+    if isinstance(entry, dict):
+        assert [{k: v for k, v in one.items() if k != "id"} for one in sent] == [
+            {k: v for k, v in entry.items() if k != "id"}] * 3
+    warned = [r.getMessage() for r in caplog.records if "written by hand" in r.getMessage()]
+    assert len(warned) == 3 and all(why in line for line in warned)
+
+
+@pytest.mark.parametrize("entry", [
+    display.text("Hello").as_dict(),
+    display.list_card(["milk"]).as_dict(),
+    display.media(PNG, "image/png").as_dict(),
+    display.clear().as_dict(),
+    {"kind": "text"},  # the satellite fills its body with what was said
+    None,
+], ids=["text", "list", "media", "clear", "blank-text", "none"])
+def test_a_good_hand_made_card_says_nothing(punchline, entry, caplog):
+    with _live(punchline) as harness:
+        heard = _hand_made_replies(harness, entry)
+    assert len(heard) == 3
+    assert not [r for r in caplog.records if "written by hand" in r.getMessage()]
+
+
+def test_checking_a_hand_made_card_never_costs_the_words(punchline, monkeypatch):
+    def explode(entry):
+        raise RuntimeError("a defect in the check")
+
+    monkeypatch.setattr(display, "_vet", explode)
+    with _live(punchline) as harness:
+        heard = _hand_made_replies(harness, {"kind": "text", "title": "x"})
+    assert len(heard) == 3
