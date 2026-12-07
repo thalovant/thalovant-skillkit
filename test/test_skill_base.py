@@ -547,3 +547,23 @@ def test_speak_to_answers_the_message_it_was_given(demo):
     assert sent.context["session"]["session_id"] == "salon"
     assert sent.context["skill_id"] == skill.skill_id
     assert skill._bus.emitted == [sent]
+
+
+def test_a_written_line_break_is_the_dialogs_and_never_a_values(tmp_path):
+    """`C:\\new` placed in a dialog came out with a line break in it (0.42.1)."""
+    from thalovant_skillkit.skill import ThalovantSkill
+
+    folder = tmp_path / "en-US" / "dialog"
+    folder.mkdir(parents=True)
+    (folder / "path.dialog").write_text("The file is\\n{path}\n", encoding="utf-8")
+    (folder / "broken.dialog").write_text("One\\ntwo {missing}\n", encoding="utf-8")
+
+    class Paths(ThalovantSkill):
+        LOCALE_DIR = tmp_path
+
+        def __del__(self):  # never initialised, so OVOS has nothing to shut down
+            pass
+
+    skill = Paths.__new__(Paths)
+    assert skill.dialog("path", "en-US", {"path": r"C:\new"}) == "The file is\nC:\\new"
+    assert skill.dialog("broken", "en-US", {}) == "One\ntwo {missing}"

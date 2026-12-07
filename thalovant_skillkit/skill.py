@@ -320,12 +320,14 @@ class _SkillPlumbing:
         if not lines:
             return name
         index = random.randrange(len(lines))  # noqa: S311 - variety, not secrecy
-        template = lines[index]
+        # A "\\n" written in a dialog file is a line break. In a value it is what the
+        # value holds (a path such as C:\\new), so it is replaced before the values go in.
+        template = lines[index].replace("\\n", "\n")
         values = data or {}
         style = self.SPEECH_STYLE
         if twins is None and style is None and not carries_markup(values):
             try:
-                return template.format(**values).replace("\\n", "\n")
+                return template.format(**values)
             except (KeyError, IndexError, ValueError):
                 # KeyError and IndexError are a placeholder the caller did not
                 # supply; ValueError is a malformed template, which `str.format`
@@ -333,8 +335,7 @@ class _SkillPlumbing:
                 # are a translation that needs fixing, and none of them is worth
                 # crashing a spoken reply over -- the skill says the raw line and
                 # the mistake is audible.
-                return template.replace("\\n", "\n")
-        template = template.replace("\\n", "\n")
+                return template
         if twins:
             twin = twins[index].replace("\\n", "\n")  # a hand-written twin wins
         else:
@@ -342,7 +343,7 @@ class _SkillPlumbing:
         try:
             return render_line(template, twin, values)
         except (KeyError, IndexError, ValueError):
-            return template.replace("\\n", "\n")
+            return template
 
     @staticmethod
     def context_of(message: Any) -> dict:
