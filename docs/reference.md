@@ -1189,7 +1189,8 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
 3. Tags go, until nothing changes: `<|...|>`; comments, `<!DOCTYPE>`, `<![...]>`, `<?...?>`; `<name>`, `</name>`,
    `<name/>`; `<name attributes>` with a quoted value, an attribute of the tag's own, or (known tags) only values and
    boolean words, also left unclosed when that clear; links and addresses in brackets. After "< " only a known tag with
-   an attribute of its own, `< br />` or `< /speak >`. Wide and look-alike brackets count.
+   an attribute of its own, `< br />` or `< /speak >`. Wide and look-alike brackets count. A written `\n`, `\r` or
+   `\t` inside a tag is read as a break.
 4. A comparison sign is said in words ("Comparison words") **only where a number stands right next to it**. The signs:
    `<`, `>`, `<=`, `>=` (also wide, as entities, `</=`, `>/=`, `< =`, `=<` for at most, `<<` and `>>` said once),
    "≤", "≥", "≮" (at least), "≯" (at most), and `!>`, `!<` after a space (at most, at least; in French, which spaces its
@@ -1216,6 +1217,9 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
    colon and slashes of `http`, `https`, `ftp`, `ftps`, `ws`, `wss` and `file` written with a backslash
    (`https:\\host`, JSON's `https:\/\/host`), and the backslashes of a network path to a dotted name or an IPv4
    address (`\\files.example.com\share`; `\\server\share` and `C:\\Users` stay).
+   - The two slashes of `//host.tld` or `//1.2.3.4` become a space (after a word, a colon, a dot or a slash they stay),
+     and so does the ideographic full stop right after `www` or `www.name` (`www。example。net`). Only those
+     characters go. A path ends where a written `\n`, `\r` or `\t` begins, so the words after it stay.
    - **Where an address may begin** (0.41.1): anywhere but right after an ASCII letter or digit, which makes it part of
      another word or name ("awww.so", "9www.example.com" stay). So "visit-www…", "_www…_" and "cdn.www…" lose the
      address and keep what is before it. After a backslash sequence as text writes one (`\n`, `\t`, `\x0A`, `\u000A`,
