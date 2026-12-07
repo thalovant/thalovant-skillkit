@@ -657,6 +657,14 @@ def warn_if_unfit(meta: Any) -> None:
         _vet(entry)
         if entry.get("kind") in ("media", "layout") and entry.get("image") is not None:
             _vet_sent_image(entry["image"])
+        if entry.get("kind") == "layout" and entry["layout"].get("name") in _SHAPE_NAMES:
+            # Named for a visual card's shape, so a screen may draw the data as that shape.
+            from thalovant_skillkit import visuals
+
+            flaw = getattr(visuals, "flaw", None)
+            why = flaw(entry["layout"]["name"], entry.get("data")) if flaw is not None else ""
+            if why:
+                raise CardError(why)
     except Exception as error:  # noqa: BLE001 - this only warns, and never costs the words
         LOG.warning("meta['display'] written by hand is sent as it is, but a screen would likely "
                     "drop or change it: %s", error)

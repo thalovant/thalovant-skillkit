@@ -603,10 +603,16 @@ def _in_wheel(skill_root: Path, package: Path, relative: str) -> bool:
     # setuptools collects and excludes data files for each package it builds, so a file may
     # come in through any package above it. Without a written list, each folder counts as one.
     packages = setuptools.get("packages")
+    # With `namespaces = false` only a folder with an __init__.py is a package.
+    find = packages.get("find") if isinstance(packages, dict) else None
+    regular_only = isinstance(find, dict) and find.get("namespaces") is False
     *folders, file = relative.split("/")
     levels = []
     for depth in range(len(folders) + 1):
         name = ".".join([package.name, *folders[:depth]])
+        if regular_only and not all(package.joinpath(*folders[:i], "__init__.py").is_file()
+                                    for i in range(1, depth + 1)):
+            continue
         if depth == 0 or not isinstance(packages, list) or name in packages:
             levels.append((name, "/".join([*folders[depth:], file])))
     if any(_declared(include, name, inside)

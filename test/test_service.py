@@ -195,3 +195,55 @@ def test_a_patched_requests_post_is_called_as_it_always_was(monkeypatch):
     monkeypatch.setattr(session, "post", post)
     assert post_json("http://x/v1", {}, client=session) == {"ok": True}
     assert len(calls) == 2
+
+
+class Redirects(Wire):
+    """A 302 with `first` for a body, then `then`."""
+
+    def __init__(self, first: bytes, then: bytes = b'{"ok": true}'):
+        super().__init__(first, then)
+
+    def send(self, request, **kwargs):
+        response = super().send(request, **kwargs)
+        if len(self.sent) == 1:
+            response.status_code = 302
+            response.headers["Location"] = "http://y/v2"
+        return response
+
+
+def redirecting(first: bytes):
+    session, wire = requests.Session(), Redirects(first)
+    session.mount("http://", wire)
+    return session, wire
+
+
+def test_the_limit_holds_for_the_body_of_a_redirect():
+    """`requests` reads that one whole by itself before it follows."""
+    session, wire = redirecting(b"x" * (4 * 1024 * 1024))
+    assert post_json("http://x/v1", {}, client=session, attempts=3) is None
+    assert len(wire.sent) == 1 and wire.raw[0].closed
+
+
+def test_a_short_redirect_is_followed_and_the_sessions_hooks_still_run():
+    session, wire = redirecting(b"moved")
+    seen = []
+    session.hooks["response"].append(lambda response, **_: seen.append(response.status_code))
+    assert post_json("http://x/v1", {}, client=session) == {"ok": True}
+    assert len(wire.sent) == 2 and seen == [302, 200]
+
+
+def test_the_requests_module_bounds_a_redirect_too(monkeypatch):
+    wire = Redirects(b"x" * (4 * 1024 * 1024))
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send",
+                        lambda adapter, request, **kwargs: wire.send(request, **kwargs))
+    assert post_json("http://x/v1", {}) is None
+    assert len(wire.sent) == 1
+
+
+def test_a_patched_session_request_gets_no_new_argument(monkeypatch):
+    def request(self, method, url, data=None, json=None, headers=None, timeout=None,
+                stream=None):
+        return Response({"ok": True})
+
+    monkeypatch.setattr(requests.Session, "request", request)
+    assert post_json("http://x/v1", {}, client=requests.Session()) == {"ok": True}
