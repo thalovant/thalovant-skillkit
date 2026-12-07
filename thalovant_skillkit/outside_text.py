@@ -200,13 +200,14 @@ def _without_tags(text: str, *, over_lines: bool = False) -> str:
             break
         seen = _outside._without_negations(look, seen, source)
         broken = breaks_as_spaces(seen) if breaks_as_spaces else seen
+        two_readings = broken != seen  # once: for every tag it is quadratic
         comments = _outside._Comments(seen)
         kept: list[str] = []
         done = 0
         start = seen.find("<")
         while start >= 0:
             end = _outside._tag_end(look, seen, source, start, comments)
-            if broken != seen:
+            if two_readings:
                 end = max(end, _outside._tag_end(look, broken, source, start, comments))
             if end <= start:
                 start = seen.find("<", start + 1)
