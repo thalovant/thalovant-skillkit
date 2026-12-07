@@ -407,3 +407,19 @@ def test_a_card_that_cannot_be_written_out_costs_no_words():
     broken.items.append({"label": "not an Item"})
     assert display.attach(None, broken) is None
     assert display.attach(None, "not a card") is None
+
+
+# -- who tapped -----------------------------------------------------------------------------
+
+
+def test_a_tap_carries_the_peer_the_hub_stamped(punchline):
+    from ovos_bus_client.message import Message
+
+    taps = []
+    data = {"card": "punchline.test:text", "action": "again", "skill": "punchline.test", "at": 1.0}
+    with _live(punchline) as harness:
+        harness.skill.add_display_action_handler(lambda tap, message: taps.append(tap))
+        harness.bus.emit(Message(display.ACTION_EVENT, data,
+                                 {"session": dict(ALICE), "peer": "a::1", "source": "a::1"}))
+    assert taps[0].peer == "a::1"
+    assert display.tap(data).peer == ""

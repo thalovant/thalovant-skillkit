@@ -623,12 +623,18 @@ def pending() -> Card | Clear | None:
 
 @dataclass(frozen=True)
 class Tap:
-    """A tap on a card's action, as the satellite reports it."""
+    """A tap on a card's action, as the satellite reports it.
+
+    `card` and `action` are the client's to write. `peer` is the connection
+    the tap came from, as the hub stamped it (empty when the report has none);
+    the skill base fills it in from the message context.
+    """
 
     card: str
     action: str
     skill: str
     at: float
+    peer: str = field(default="", compare=False)
 
 
 def tap(data: Any) -> Tap | None:

@@ -16,6 +16,9 @@ installed workshop's own `speak` uses.
 
 The same message carries speech markup: `utterance_ssml` beside the plain
 `utterance` when the text is an `ssml.Speech` with markup. See `ssml`.
+
+A reply to a tap on a card (`thalovant.display.action`) is addressed here to
+the screen that was tapped; see `tap_peer`.
 """
 from __future__ import annotations
 
@@ -27,6 +30,10 @@ from typing import Any
 from . import _outside
 from .message import message_lang
 from .ssml import SSML_KEY, speech_parts
+
+#: The bus message a satellite reports a tap on a card in (`display.ACTION_EVENT`). Written out
+#: here: a hub that upgraded in place may hold a `display` older than this file.
+_TAP_EVENT = "thalovant.display.action"
 
 # A hub may still hold an `ssml` from before 0.38 when it reads this module: its `speech_parts`
 # takes neither `untrusted` nor `lang`.
@@ -109,6 +116,29 @@ def bus_of(skill: Any):
         return None
 
 
+def tap_peer(message: Any) -> str | None:
+    """The screen a reply to `message` must be addressed to, when `message` is
+    a tap on a card that nothing has answered yet; None for anything else.
+
+    A spoken turn reaches a skill already turned around by ovos-core
+    (`source` the agent, `destination` the client). A tap is the client's own
+    bus message and arrives as the hub stamped it: `source` and `peer` the
+    client, `destination` the agent. A reply that keeps that is delivered to
+    nobody. Only the hub's `context["peer"]` is believed, never the tap's
+    data, and a tap a skill has addressed itself (`source` no longer the
+    peer) is left as the skill made it.
+    """
+    if getattr(message, "msg_type", None) != _TAP_EVENT:
+        return None
+    context = getattr(message, "context", None)
+    if not isinstance(context, dict):
+        return None
+    peer = context.get("peer")
+    if not isinstance(peer, str) or not peer or context.get("source") != peer:
+        return None
+    return peer
+
+
 def emit_speech(
     skill: Any,
     message: Any,
@@ -129,7 +159,8 @@ def emit_speech(
     being answered, forwarded so the reply keeps its session; None sends a
     fresh one, as `speak` does when it finds nothing to answer. `wait` is
     `speak`'s: True waits up to 15 seconds for the words to be heard, a
-    number that many seconds.
+    number that many seconds. A tap is answered to the screen that was tapped
+    (`tap_peer`).
     """
     bus = bus_of(skill)
     if bus is None:
@@ -157,6 +188,11 @@ def emit_speech(
 
         speech = Message(topic, data, dict(getattr(message, "context", None) or {}))
     speech.context["skill_id"] = skill_id
+    peer = tap_peer(message)
+    if peer is not None:
+        # A new dict: the message being answered is the handler's, and stays as it arrived.
+        speech.context = {**speech.context, "destination": [peer],
+                          "source": skill_id or "skills"}
     if "translation_data" in meta:
         # As `speak` does: auto-translation metadata rides on the context.
         from ovos_utils.json_helper import merge_dict

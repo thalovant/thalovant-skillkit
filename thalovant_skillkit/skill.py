@@ -33,9 +33,11 @@ which is why it is not imported by the package root.
 """
 from __future__ import annotations
 
+import dataclasses
 import inspect
 import random
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +64,7 @@ except ImportError:  # pragma: no cover - a workshop without OCP
     _CommonPlayBase = None
 
 from . import display as display_module
+from . import speech as speech_module
 from .fallback import register_once, resolve_priority
 from .handback import hand_back
 from .locale import SkillResources
@@ -82,6 +85,27 @@ _MUSTACHE = re.compile(r"\{\{+\s*(.*?)\s*\}\}+")
 # expansion at random. The same choice cannot be made in an SSML twin, so a
 # dialog written this way is left to OVOS and speaks without markup.
 _ALTERNATIVES = re.compile(r"\([^()]*\|[^()]*\)|\[[^\[\]]*\]")
+
+# A hub may still hold a `speech` from before tap replies were addressed (0.42.1 and older) when
+# it reads this module: the name below is then missing and speech is sent as it was.
+_tap_peer = getattr(speech_module, "tap_peer", None) or (lambda message: None)
+
+#: The tap whose handlers are running on this thread, if any.
+_tapping = threading.local()
+
+
+def _tap_answered() -> Any:
+    """The tap a plain `speak` is answering, or None.
+
+    OVOS's `speak` answers whatever message it finds up the call stack; only
+    when that is an unanswered tap (or nothing at all, in a handler too deep
+    for the search) does the kit have to send the speech itself.
+    """
+    tapped = getattr(_tapping, "message", None)
+    if tapped is None:
+        return None
+    answering = dig_for_message() or tapped
+    return answering if _tap_peer(answering) is not None else None
 
 
 def _twin_speech(skill: Any, key: str, data: dict | None, framework_lines, draw):
@@ -159,8 +183,14 @@ class _SkillPlumbing:
 
         The bus event is followed once, the first time a handler is added; a
         tap on another skill's card is never delivered here. Answer it as a
-        turn would: `self.speak_to(message, ..., display=...)`, so the reply
-        reaches the screen that was tapped.
+        turn would -- `self.speak_to`, `self.speak_dialog` or `self.speak`,
+        and the reply goes to the screen that was tapped, and only to it.
+
+        `message` is the tap as it arrived: `context["peer"]` is the client,
+        stamped by the hub, and `tap.peer` is the same. The card and action
+        ids are the client's to write: treat them as untrusted input. A skill
+        that sends something of its own for a tap (a sound, another message
+        type) addresses it itself: `destination=[tap.peer]`.
         """
         handlers = self.__dict__.setdefault("_display_action_handlers", [])
         if handler not in handlers:
@@ -177,8 +207,16 @@ class _SkillPlumbing:
         skill_id = getattr(self, "skill_id", "") or ""
         if tap.skill != skill_id and not tap.card.startswith(f"{skill_id}:"):
             return
-        for handler in list(self.__dict__.get("_display_action_handlers", ())):
-            handler(tap, message)
+        peer = self.context_of(message).get("peer")
+        if isinstance(peer, str) and "peer" in getattr(tap, "__dataclass_fields__", {}):
+            tap = dataclasses.replace(tap, peer=peer)
+        previous = getattr(_tapping, "message", None)
+        _tapping.message = message
+        try:
+            for handler in list(self.__dict__.get("_display_action_handlers", ())):
+                handler(tap, message)
+        finally:
+            _tapping.message = previous
 
     # -- what the skill is made of --------------------------------------------
 
@@ -409,7 +447,8 @@ class _SkillPlumbing:
 
         A card for a satellite with a screen (`display.py`) rides in
         `meta["display"]`: inside a `display.showing(card)` block every
-        reply carries it, and `speak_to(..., display=card)` one reply.
+        reply carries it, and `speak_to(..., display=card)` one reply. In a
+        tap handler the words go to the screen that was tapped.
 
         Words that are somebody else's (what a server or a link answered, a
         title, a name) do not go through here as they came: clean a value
@@ -420,10 +459,12 @@ class _SkillPlumbing:
         meta = display_module.attach(meta, display_module.pending())
         spoken_in = {"lang": self._own_lang()} if _PARTS_TAKE_LANG else {}
         text, ssml = speech_parts(utterance, getattr(self, "skill_id", None), **spoken_in)
-        if ssml is None:
+        tapped = _tap_answered()
+        if ssml is None and tapped is None:
             return super().speak(text, expect_response, wait, meta)
-        return emit_speech(self, dig_for_message(), text, lang=self.lang,
-                           expect_response=expect_response, meta=meta, wait=wait, ssml=ssml)
+        return emit_speech(self, tapped if tapped is not None else dig_for_message(), text,
+                           lang=self.lang, expect_response=expect_response, meta=meta,
+                           wait=wait, ssml=ssml)
 
     def speak_dialog(self, key: str, data: dict | None = None,
                      expect_response: bool = False, wait: bool | int = False,
@@ -488,6 +529,9 @@ class _SkillPlumbing:
         markup sent with them is the pacing this skill's `SPEECH_STYLE`
         derives from the cleaned words. A value placed in a dialog is cleaned
         with `safety.speakable` instead, before it goes into the data.
+
+        Called with a tap's message, the reply goes to the screen that was
+        tapped.
         """
         meta = display_module.attach(meta, display if display is not None
                                      else display_module.pending())
