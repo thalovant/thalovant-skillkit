@@ -16,7 +16,7 @@ Read from the package source and metadata for 0.40.0, owner and sync (2026-11-25
 | Handback topic | `handback._utterance_topic`: loaded core entry topic; standalone processes retain the legacy contract; one replay with restored request routing and original request correlation |
 | Records backends | `records.RecordStore`: Redis, then PostgreSQL, then thalovant-api (`THALOVANT_RECORDS_API_URL`, token from the netrc), else the skill's settings |
 | Main modules | `skill.py` (base class), `safety.py` (URL guard, cleaner: its core is `_outside.py`, its comparison words `_comparisons.py`), `device.py` (the device gate), `handback.py` (`pass_on`), `fallback.py`, `fleet.py`, `moments.py`, `records.py`, `owner.py` (whose items: the hub-stamped label), `sync.py` (`thalovant.sync` to a connection's other screens), `storage.py`, `testing.py`, `testing_ovos.py` |
-| Vendored in | ovos-runtime-image `v1.25.0` as a `pin` wheel (`runtime-wheels/wheels.manifest`) |
-| Tests | `test/` (69 files); run `python -m pytest -q` |
+| Vendored in | ovos-runtime-image `v1.27.0` to `v1.29.0` pin exactly 0.41.1 (`runtime-wheels/wheels.manifest`); no image carries 0.42 yet, so a skill that requires it does not install there |
+| Tests | `test/`; run `uv run python -m pytest -q` (the `dev` group brings the test-only packages). The live Redis and PostgreSQL tests need `THALOVANT_RECORDS_TEST_REDIS_URL` and `THALOVANT_RECORDS_TEST_DATABASE_URL` |
 | Documentation | `docs/reference.md`, `docs/records.md`, `docs/performance.md`, `docs/testing-audio.md`; public: https://docs.thalovant.com/developers/writing-a-skill |
 | Changelog | `CHANGELOG.md` |

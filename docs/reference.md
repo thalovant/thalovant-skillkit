@@ -209,7 +209,9 @@ format arguments (`KeyError`/`IndexError`), not malformed braces (`ValueError`).
 Use native `self.speak_dialog` for OVOS's speech renderer and delivery behavior.
 
 `self.speak_to(message, text, *, lang=None, expect_response=False, written=None,
-meta=None, wait=False, display=None)` speaks `text` to whoever sent `message`: it forwards that message,
+meta=None, wait=False, display=None, untrusted=False)` speaks `text` to whoever sent `message`
+(`untrusted=True` is for words somebody else wrote; see
+[Words that are somebody else's](#words-that-are-somebody-elses)): it forwards that message,
 so the reply keeps its session, source and destination, and speaks in the
 message's language unless `lang` is given. It uses the topic the installed
 workshop's own `speak` uses (`ovos.utterance.speak` on workshop 9, legacy `speak`
@@ -900,7 +902,8 @@ name, an address, a URL with userinfo, or a host an owner typed in.
 - The token is never logged.
 
 [`knowledge_reply(...)`](../thalovant_skillkit/knowledge.py) makes one POST to
-`<service_url>/v1/knowledge/answer`, with no retry. Required keyword arguments:
+`<service_url>/v1/knowledge/answer`, with no retry (except one more request after
+a 401 when the service token file then holds a different token). Required keyword arguments:
 `service_url`, `prompt`, `lang`, `mode`, `max_sources`, `augmentation`,
 `age_policy_setting`, `headers`, `timeout`; `logger=None` is optional.
 It returns `KnowledgeReply(answer, policy, augmented=False)`; `provenance` is
@@ -1101,11 +1104,11 @@ that is shared: say so in the skill's settings help.
 | `strip_markup(text, *, lang=None)` | The markup step alone, on text of any length: tags removed, comparisons said, every other bracket dropped, `[[` and `]]` broken, characters XML cannot carry turned into spaces. Entities are not read (so it says nothing about what a later reader decodes), addresses and other invisible characters are left. |
 | `contains_url(value)` | Whether text carries something address-like. |
 | `normalize_base_url(raw)` | `scheme://host:port/prefix` for what an owner typed (a bare `host:port` is http; credentials, query and fragment are dropped), or `""`. |
-| `url_problem(url, loopback=False)` | Why a URL must not be dialled, or `""`. The host is read as the resolver reads it (`canonical_host`: Unicode full stops and IDNA labels folded to ASCII, a numbers-and-dots host such as `134744072` or `2852039166` as the address it means; a host that cannot be encoded is refused). Refused: an address that is never a household server's (loopback: on a hub that is the hub's own bus; link-local and the other metadata addresses; unspecified; multicast; an IPv4-mapped IPv6 judged as its IPv4), `localhost`, the names a cluster or host gives only to itself (`*.svc`, `*.cluster.local`, `*.internal`, `metadata.google.internal`), a name of a single label (`nas`, `secrets`: the resolver completes it from its search list, and in a cluster that is a Service beside the hub), and a plain `http://` or `ws://` to a public address or name (the token would cross the internet in clear). |
-| `address_problem(address, loopback=False)` | The address rule alone, for an `ipaddress` object. |
+| `url_problem(url, *, loopback=False)` | Why a URL must not be dialled, or `""`. The host is read as the resolver reads it (`canonical_host`: Unicode full stops and IDNA labels folded to ASCII, a numbers-and-dots host such as `134744072` or `2852039166` as the address it means; a host that cannot be encoded is refused). Refused: an address that is never a household server's (loopback: on a hub that is the hub's own bus; link-local and the other metadata addresses; unspecified; multicast; an IPv4-mapped IPv6 judged as its IPv4), `localhost`, the names a cluster or host gives only to itself (`*.svc`, `*.cluster.local`, `*.internal`, `metadata.google.internal`), a name of a single label (`nas`, `secrets`: the resolver completes it from its search list, and in a cluster that is a Service beside the hub), and a plain `http://` or `ws://` to a public address or name (the token would cross the internet in clear). |
+| `address_problem(address, *, loopback=False)` | The address rule alone, for an `ipaddress` object. |
 | `canonical_host(host)` | The host as the resolver will read it, or `None` when it cannot be encoded. |
-| `vetted_addresses(host, port, plain=False, loopback=False)` | The addresses a name resolves to *now*, each checked with `address_problem`; with `plain=True` (an `http://` or `ws://` connection) an answer that is not a private address is refused too, which is where a LAN name that resolves publicly is stopped. The name is asked as a full name (with the root's dot), so the resolver's search list never applies: in a cluster `secrets.infra` stops meaning the Service `secrets` of the namespace `secrets`. Raises `UnsafeAddress` for a name that is never dialled and for a refused or empty answer, `socket.gaierror` when the name does not resolve. |
-| `dial_vetted(host, port, plain=False, loopback=False, timeout=4.0)` | A TCP socket connected to one of those checked addresses, never to the name again: a name that answers differently a moment later cannot move the connection. The caller wraps TLS around it (`server_hostname=host`). |
+| `vetted_addresses(host, port, *, plain=False, loopback=False)` | The addresses a name resolves to *now*, each checked with `address_problem`; with `plain=True` (an `http://` or `ws://` connection) an answer that is not a private address is refused too, which is where a LAN name that resolves publicly is stopped. The name is asked as a full name (with the root's dot), so the resolver's search list never applies: in a cluster `secrets.infra` stops meaning the Service `secrets` of the namespace `secrets`. Raises `UnsafeAddress` for a name that is never dialled and for a refused or empty answer, `socket.gaierror` when the name does not resolve. |
+| `dial_vetted(host, port, *, plain=False, loopback=False, timeout=4.0)` | A TCP socket connected to one of those checked addresses, never to the name again: a name that answers differently a moment later cannot move the connection. The caller wraps TLS around it (`server_hostname=host`). |
 
 A name is never resolved by `url_problem`; a client that dials one goes through `dial_vetted(host, port, plain=<the scheme is http or ws>)` at the moment of the call. A redirect is a new URL: check it with `url_problem` and dial it the same way, or refuse it. `loopback=True` admits loopback and `localhost` for a test server; a skill on a hub never passes it.
 
