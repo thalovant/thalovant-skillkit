@@ -580,23 +580,6 @@ def _declared(table: dict | None, name: str, inside: str, *, excluding=False) ->
     )
 
 
-def _from_a_subpackage(include: dict | None, exclude: dict | None, package: Path,
-                       relative: str) -> bool:
-    """Whether a package below `package` puts `package/relative` in the wheel by its own
-    `package-data`. setuptools collects and excludes for each package separately."""
-    for name, patterns in (include or {}).items():
-        if not name.startswith(f"{package.name}."):
-            continue
-        prefix = name[len(package.name) + 1:].replace(".", "/") + "/"
-        if not relative.startswith(prefix):
-            continue
-        inside = relative[len(prefix):]
-        if (any(_glob(pattern).fullmatch(inside) for pattern in patterns)
-                and not _declared(exclude, name, inside, excluding=True)):
-            return True
-    return False
-
-
 def _in_wheel(skill_root: Path, package: Path, relative: str) -> bool:
     """Whether the declared packaging puts `package/relative` in the wheel.
 
@@ -617,14 +600,22 @@ def _in_wheel(skill_root: Path, package: Path, relative: str) -> bool:
     setuptools = project.get("tool", {}).get("setuptools", {})
     include = setuptools.get("package-data")
     exclude = setuptools.get("exclude-package-data")
-    if _from_a_subpackage(include, exclude, package, relative):
+    # setuptools collects and excludes data files for each package it builds, so a file may
+    # come in through any package above it. Without a written list, each folder counts as one.
+    packages = setuptools.get("packages")
+    *folders, file = relative.split("/")
+    levels = []
+    for depth in range(len(folders) + 1):
+        name = ".".join([package.name, *folders[:depth]])
+        if depth == 0 or not isinstance(packages, list) or name in packages:
+            levels.append((name, "/".join([*folders[depth:], file])))
+    if any(_declared(include, name, inside)
+           and not _declared(exclude, name, inside, excluding=True) for name, inside in levels):
         return True
-    # The package's own exclusion wins over every way it has in.
-    if _declared(exclude, package.name, relative, excluding=True):
+    # The nearest package's exclusion wins over every other way in.
+    if _declared(exclude, *levels[-1], excluding=True):
         return False
     if any("setuptools" in need and "scm" in need for need in build.get("requires", [])):
-        return True
-    if _declared(include, package.name, relative):
         return True
     setup = _read(skill_root / "setup.py")
     if "rfwtxt" in setup or re.search(r"""["']gui\b""", setup):

@@ -499,10 +499,38 @@ def test_an_exclusion_belongs_to_its_own_package(skill, include, exclude, proble
     assert len(check_layouts(skill)) == problems
 
 
-def test_an_excluded_layout_is_not_in_a_wheel_built_with_setuptools_scm(skill):
+_PARENT = "thalovant_skill_demo"
+_LISTED = f'[tool.setuptools]\npackages = ["{_PARENT}", "{_PARENT}.gui", "{_CHILD}"]\n'
+
+
+@pytest.mark.parametrize("packaging, manifest, problems", [
+    # Each of these was checked against a wheel setuptools built.
+    (f'[tool.setuptools]\npackages = ["{_PARENT}", "{_PARENT}.gui"]\n'
+     f'[tool.setuptools.exclude-package-data]\n"{_PARENT}.gui" = ["thalovant/*"]\n',
+     f"recursive-include {_PARENT} *.rfwtxt\n", 1),
+    (f'[tool.setuptools]\npackages = ["{_PARENT}"]\n'
+     f'[tool.setuptools.package-data]\n"{_PARENT}.gui" = ["thalovant/*"]\n'
+     f'[tool.setuptools.exclude-package-data]\n{_PARENT} = ["gui/thalovant/*"]\n', "", 1),
+    (_LISTED + '[tool.setuptools.package-data]\n"*" = ["*.rfwtxt"]\n', "", 0),
+    (_LISTED + f'[tool.setuptools.exclude-package-data]\n{_PARENT} = ["gui/*"]\n',
+     f"recursive-include {_PARENT} *.rfwtxt\n", 0),
+], ids=["manifest-child-excluded", "unbuilt-child", "star-in-a-child", "manifest-in-a-child"])
+def test_the_packaging_check_follows_the_packages_that_are_built(skill, packaging, manifest,
+                                                                 problems):
+    _layout(skill)
+    _pyproject(skill, packaging)
+    (skill / "MANIFEST.in").write_text(manifest, encoding="utf-8")
+    assert len(check_layouts(skill)) == problems
+
+
+@pytest.mark.parametrize("listed, problems", [
+    ('[tool.setuptools]\npackages = ["thalovant_skill_demo"]\n', 1),
+    ("", 0),  # the folder is then a package of its own, which that exclusion does not reach
+], ids=["listed", "found"])
+def test_an_exclusion_holds_in_a_wheel_built_with_setuptools_scm(skill, listed, problems):
     _layout(skill)
     _pyproject(skill, '[build-system]\nrequires = ["setuptools", "setuptools-scm"]\n'
-                      'build-backend = "setuptools.build_meta"\n'
+                      f'build-backend = "setuptools.build_meta"\n{listed}'
                       '[tool.setuptools.exclude-package-data]\n'
                       'thalovant_skill_demo = ["gui/thalovant/*"]\n')
-    assert len(check_layouts(skill)) == 1
+    assert len(check_layouts(skill)) == problems

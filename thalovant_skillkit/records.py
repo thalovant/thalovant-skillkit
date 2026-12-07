@@ -154,7 +154,8 @@ class Changes:
     puts: int = 0
     deletes: int = 0
     skipped: int = 0
-    #: Records of `after` that no database can hold (too large, not text): logged, not written.
+    #: Records that a database could not hold (too large, not text; for a strict one also NaN
+    #: or NUL, which Redis keeps): logged. Such a record may be counted in `puts` too.
     rejected: int = 0
 
 
@@ -1326,6 +1327,7 @@ class RecordStore:
         failures: list[str] = []
         refused = False
         left: set = set()
+        held: set = set()  # the records some database took
         for index, backend in enumerate(backends):
             try:
                 taken = self._rows_for(backend, rows)
@@ -1335,13 +1337,14 @@ class RecordStore:
                     made, missed = put_new(taken)
                 else:
                     made, missed = backend.put_if_absent(taken), 0
+                held |= {row[:2] for row in taken}
                 if index == 0:
                     added, skipped = made, missed
             except Exception as error:  # noqa: BLE001 - reported below
                 refused = self._failed(backend, "add", error) or refused
                 failures.append(f"{backend.name}: {type(error).__name__}: {error}")
         rejected += self._say_left_out(left)
-        if len(failures) == len(backends):
+        if failures and any(row[:2] not in held for row in rows):
             raise RecordStoreError("; ".join(failures), acl=refused)
         return Changes(puts=added, skipped=skipped, rejected=rejected)
 

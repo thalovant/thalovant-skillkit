@@ -532,6 +532,22 @@ def test_beside_redis_a_strict_database_alone_goes_without_what_it_cannot_hold(o
     assert held(loose) == ["a", "b"] and held(strict) == ["b"]
 
 
+@pytest.mark.parametrize("others", [[], [rec("bob", "b")]], ids=["alone", "with-another"])
+def test_add_missing_raises_when_a_record_reached_no_database(others):
+    loose, strict = MemoryBackend(), StrictBackend()
+    loose.fail = ConnectionError("down")
+    store = RecordStore(SCOPE, {}, env_prefix="X", default_key=KEY, backends=[loose, strict])
+    with pytest.raises(RecordStoreError):
+        store.add_missing([rec("anna", "a", score=float("nan")), *others])
+
+
+def test_add_missing_goes_on_when_the_database_left_holds_every_record():
+    loose, strict = MemoryBackend(), StrictBackend()
+    strict.fail = ConnectionError("down")
+    store = RecordStore(SCOPE, {}, env_prefix="X", default_key=KEY, backends=[loose, strict])
+    assert store.add_missing([rec("anna", "a", score=float("nan"))]).puts == 1
+
+
 def test_the_text_backslash_u0000_is_not_a_nul():
     store = make(StrictBackend())
     assert store.save_changes([], [rec("anna", "1", text="\\u0000")]).puts == 1
