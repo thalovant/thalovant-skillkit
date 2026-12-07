@@ -513,7 +513,8 @@ def _layout_problems(path: Path, where: str) -> list[str]:
     if not _LAYOUT_NAME.fullmatch(path.stem):
         return [f"{where}: {path.stem!r} is not a plain layout name (a-z, digits, . _ -)"]
     raw = path.read_bytes()
-    if len(raw) > _MAX_LAYOUT_BYTES:
+    # As `display.layout_file` sends it: read as text, so a CRLF is one newline.
+    if len(raw.replace(b"\r\n", b"\n")) > _MAX_LAYOUT_BYTES:
         return [f"{where}: is over {_MAX_LAYOUT_BYTES} bytes, which no satellite takes"]
     try:
         text = raw.decode("utf-8")
@@ -542,14 +543,48 @@ def _layout_problems(path: Path, where: str) -> list[str]:
 
 
 def _glob(pattern: str) -> re.Pattern[str]:
-    """A setuptools or MANIFEST.in pattern: `*` stays within a directory, `**` does not."""
-    parts = re.split(r"(\*\*/|\*\*|\*|\?)", pattern)
+    """A setuptools or MANIFEST.in pattern: `*` stays within a directory, `**` does not, and
+    `[...]` is one of its characters."""
+    parts = re.split(r"(\*\*/|\*\*|\*|\?|\[!?\]?[^\]/]*\])", pattern)
     wild = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
-    return re.compile("".join(wild.get(part, re.escape(part)) for part in parts))
+
+    def translate(index: int, part: str) -> str:
+        if index % 2 == 0:  # between the wildcards
+            return re.escape(part)
+        if part in wild:
+            return wild[part]
+        inside = part[1:-1].replace("\\", "\\\\")
+        if inside.startswith("!"):
+            inside = "^" + inside[1:]
+        elif inside.startswith("^"):
+            inside = "\\" + inside
+        return f"(?!/)[{inside}]"
+
+    try:
+        return re.compile("".join(translate(i, part) for i, part in enumerate(parts)))
+    except re.error:  # a range that runs backwards matches nothing
+        return re.compile(r"(?!)")
 
 
 def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
+
+def _declared(table: dict | None, package: Path, relative: str) -> bool:
+    """Whether a `package-data` style table names `package/relative`."""
+    for key, patterns in (table or {}).items():
+        if key in ("", "*", package.name):
+            inside = relative
+        elif key.startswith(f"{package.name}."):
+            prefix = key[len(package.name) + 1:].replace(".", "/") + "/"
+            if not relative.startswith(prefix):
+                continue
+            inside = relative[len(prefix):]
+        else:
+            continue
+        if any(_glob(pattern).fullmatch(inside) for pattern in patterns):
+            return True
+    return False
 
 
 def _in_wheel(skill_root: Path, package: Path, relative: str) -> bool:
@@ -572,18 +607,11 @@ def _in_wheel(skill_root: Path, package: Path, relative: str) -> bool:
     if any("setuptools" in need and "scm" in need for need in build.get("requires", [])):
         return True
     setuptools = project.get("tool", {}).get("setuptools", {})
-    for key, patterns in (setuptools.get("package-data") or {}).items():
-        if key in ("", "*", package.name):
-            inside = relative
-        elif key.startswith(f"{package.name}."):
-            prefix = key[len(package.name) + 1:].replace(".", "/") + "/"
-            if not relative.startswith(prefix):
-                continue
-            inside = relative[len(prefix):]
-        else:
-            continue
-        if any(_glob(pattern).fullmatch(inside) for pattern in patterns):
-            return True
+    # An exclusion wins over every way in.
+    if _declared(setuptools.get("exclude-package-data"), package, relative):
+        return False
+    if _declared(setuptools.get("package-data"), package, relative):
+        return True
     setup = _read(skill_root / "setup.py")
     if "rfwtxt" in setup or re.search(r"""["']gui\b""", setup):
         return True

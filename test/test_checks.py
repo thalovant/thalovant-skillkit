@@ -451,3 +451,24 @@ def test_a_layout_no_screen_would_draw_is_named(skill, text, name, why):
     _pyproject(skill, '[tool.setuptools.package-data]\nthalovant_skill_demo = ["gui/**/*"]\n')
     problems = check_layouts(skill)
     assert len(problems) == 1 and why in problems[0], problems
+
+
+def test_a_layout_is_measured_as_it_is_sent(skill):
+    _layout(skill, "// x\r\n" * 11000 + LAYOUT.replace("\n", "\r\n"))
+    _pyproject(skill, '[tool.setuptools.package-data]\nthalovant_skill_demo = ["gui/**/*"]\n')
+    assert check_layouts(skill) == []
+
+
+def test_package_data_may_use_brackets(skill):
+    _layout(skill)
+    _pyproject(skill, "[tool.setuptools.package-data]\n"
+                      'thalovant_skill_demo = ["gui/thalovant/[a-z]*.rfwtxt"]\n')
+    assert check_layouts(skill) == []
+
+
+def test_an_excluded_layout_is_not_in_the_wheel(skill):
+    _layout(skill)
+    _pyproject(skill, '[tool.setuptools.package-data]\nthalovant_skill_demo = ["gui/**/*"]\n'
+                      '[tool.setuptools.exclude-package-data]\n'
+                      'thalovant_skill_demo = ["gui/thalovant/*"]\n')
+    assert len(check_layouts(skill)) == 1

@@ -1475,3 +1475,13 @@ def test_add_missing_puts_only_what_is_not_there(pods):
 
     assert changes.puts == 1 and changes.skipped == 0
     assert by_id(store.load_owner("anna")) == [rec("anna", "1", due=1), rec("anna", "2", due=2)]
+
+
+def test_a_migration_says_what_it_could_not_import(tmp_path, caplog):
+    class Document:
+        def load(self, redis=True):
+            return [rec("anna", "1"), rec("anna", "2", text="a\x00b")]
+
+    store = make(StrictBackend())
+    assert store.migrate_legacy(Document()) == 1
+    assert "1 record(s) of the whole document were not imported" in caplog.text

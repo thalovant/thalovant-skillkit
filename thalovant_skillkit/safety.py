@@ -144,7 +144,7 @@ def normalize_base_url(raw: str) -> str:
     scheme = parts.scheme.lower()
     if scheme not in ("http", "https") or not parts.hostname:
         return ""
-    if _read_two_ways(text, parts.hostname):
+    if _read_two_ways(parts.netloc, parts.hostname):
         return ""
     host = parts.hostname
     if ":" in host:
@@ -153,11 +153,11 @@ def normalize_base_url(raw: str) -> str:
     return urlunsplit((scheme, netloc, parts.path.rstrip("/"), "", ""))
 
 
-def _read_two_ways(url: str, hostname: str) -> bool:
+def _read_two_ways(authority: str, hostname: str) -> bool:
     """Whether `urlsplit` and what dials (`requests`, urllib) would name different hosts: a
     backslash ends the authority for urllib3 only, and `%31%32%37.0.0.1` is decoded by both
     dialers and not by `urlsplit`. An IPv6 zone keeps its "%"."""
-    return "\\" in url or ("%" in hostname and ":" not in hostname)
+    return "\\" in authority or ("%" in hostname and ":" not in hostname)
 
 
 #: Unicode full stops the IDNA codec reads as label separators ("kubernetes.default。svc").
@@ -205,7 +205,20 @@ _METADATA = frozenset(
 )
 
 #: NAT64: the last four bytes are the IPv4 address a translator dials.
-_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+#: NAT64 for local use (RFC 8215): each network picks its own prefix length inside this block.
+_NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
+
+
+def _may_carry_to_metadata(address) -> bool:
+    """Whether a local translator could take `address` to a metadata or link-local one, read
+    with a /96 prefix or a /48 one (RFC 6052). Which it is cannot be told from the address."""
+    if address.version != 6 or address not in _NAT64_LOCAL:
+        return False
+    packed = address.packed
+    targets = (packed[-4:], packed[6:8] + packed[9:11])
+    return any(target.is_link_local or target in _METADATA
+               for target in map(ipaddress.IPv4Address, targets))
 
 
 def _carried(address) -> ipaddress.IPv4Address | None:
@@ -214,7 +227,7 @@ def _carried(address) -> ipaddress.IPv4Address | None:
         return None
     if address.ipv4_mapped is not None or address.sixtofour is not None:
         return address.ipv4_mapped or address.sixtofour
-    if any(address in network for network in _NAT64):
+    if address in _NAT64:
         return ipaddress.IPv4Address(address.packed[-4:])
     return None
 
@@ -232,6 +245,8 @@ def address_problem(
     `loopback=True` admits loopback: for a test server, or a program that is meant to dial the
     machine it runs on. A skill on a hub never passes it.
     """
+    if _may_carry_to_metadata(address):
+        return "an address that is not a server's"
     carried = _carried(address)
     if carried is not None:
         address = carried
@@ -296,7 +311,7 @@ def url_problem(url: str, *, loopback: bool = False) -> str:
     try:
         parts = urlsplit(url)
         hostname = parts.hostname or ""
-        if _read_two_ways(url, hostname):
+        if _read_two_ways(parts.netloc, hostname):
             return "an address that cannot be read"
     except (ValueError, TypeError, AttributeError):  # `http://[::1`: a gate says no
         return "an address that cannot be read"

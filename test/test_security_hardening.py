@@ -273,3 +273,42 @@ def test_a_response_double_that_never_ran_its_init_is_read(monkeypatch):
     monkeypatch.setattr(knowledge.requests, "post", lambda *a, **k: Bare())
     assert knowledge.ask_service(service_url="http://k", request_payload={}, headers={},
                                  timeout=1) == {"text": "ada"}
+
+
+@pytest.mark.parametrize("address, refused", [
+    ("64:ff9b:1:c0a8:1:a00::", False),  # a /48 layout carrying 192.168.1.10
+    ("64:ff9b:1::c0a8:10a", False),  # a /96 inside the block carrying the same
+    ("64:ff9b:1:a9fe:a9:fe00::", True),  # a /48 layout carrying the metadata address
+    ("64:ff9b:1::a9fe:a9fe", True),
+])
+def test_the_local_translation_block_is_read_both_ways(address, refused):
+    import ipaddress
+
+    assert bool(address_problem(ipaddress.ip_address(address))) is refused
+
+
+def test_a_backslash_in_the_query_or_path_does_not_make_a_second_host():
+    raw = "https://media.example/api?path=C:\\Music"
+    assert normalize_base_url(raw) == "https://media.example/api"
+    assert url_problem("https://media.example/a\\b") == ""
+
+
+def test_a_lookup_worker_stops_after_its_deadline(monkeypatch):
+    closed = threading.Event()
+
+    class Endless(io.RawIOBase):
+        def read(self, size=-1):
+            time.sleep(0.02)
+            return b"\n" * min(size if size > 0 else 512, 512)
+
+        def close(self):
+            closed.set()
+
+    response = _real_response(b"", knowledge.NDJSON)
+    response.raw = Endless()
+    monkeypatch.setattr(knowledge.requests, "post", lambda *a, **k: response)
+    monkeypatch.setattr(knowledge, "MAX_LOOKUP_SECONDS", 0.5)
+    monkeypatch.setattr(knowledge, "WORKING_DELAY", 0.1)
+    with knowledge.lookup_notice(lambda line: None), pytest.raises(requests.Timeout):
+        knowledge.ask_service(service_url="http://k", request_payload={}, headers={}, timeout=0.1)
+    assert closed.wait(3), "the reader went on after its caller had left"

@@ -112,6 +112,8 @@ def _cell(value: Any, limit: int, what: str) -> str:
         shown = number_text(value)
     except CardError:  # not finite: written as before
         return text
+    if shown == "0" and value != 0:  # too small to round: written as before
+        return text
     return shown if len(shown) <= limit else text
 
 
@@ -181,6 +183,9 @@ def _rows_of(shape: str, data: dict[str, Any]) -> list[str]:
                 text += f" / {_shown(row['max'])}"
             lines.append(_named_line(row["label"], _with(unit, text)))
     elif shape == "dial":
+        share = data.get("share")
+        if isinstance(share, int | float):
+            lines.append(f"{round(share * 100)}%")
         ends = [end for end in (data.get("low"), data.get("high")) if end]
         if ends:
             lines.append(" \u2013 ".join(ends))
@@ -242,14 +247,16 @@ def _for_screens(card: Card, shape: str, own: bool, caption: Any, title: str, bo
     accepted, and the words must not depend on this."""
     try:
         data = card.data
-        # Words too long to be a caption stay the body's: the page would cut them and show both.
-        if not caption and isinstance(body, str) and len(body) > MAX_CAPTION:
-            data["caption"] = title
-        if own:
+        if own:  # a layout of the skill's own binds what it was given
             if shape == "chart":  # the screen removes a null from a list, and the rest move up
                 for one in data.get("series", []):
                     one["values"] = ["" if v is None else v for v in one["values"]]
             return
+        # Words too long to be a caption stay the body's: the page would cut them and show both.
+        if not caption and isinstance(body, str) and len(body) > MAX_CAPTION:
+            shorter = json.dumps({**data, "caption": title}, ensure_ascii=False)
+            if len(shorter.encode("utf-8")) <= display.MAX_DATA_BYTES:
+                data["caption"] = title
         extra = _readable(shape, data, title, str(body or ""))
         if extra:
             data.update(extra)

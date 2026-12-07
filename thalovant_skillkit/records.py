@@ -1422,13 +1422,14 @@ class RecordStore:
                 return 0
             if not primary.migration_claim(uuid.uuid4().hex, MIGRATION_CLAIM_SECONDS):
                 return 0
-            rows = [
-                (ok, rid, body)
-                for (ok, rid), (_, body) in self._index(
-                    r for r in document if isinstance(r, dict)
-                ).items()
-                if body is not None
-            ]
+            indexed = self._index(r for r in document if isinstance(r, dict))
+            rows = [(ok, rid, body) for (ok, rid), (_, body) in indexed.items() if body is not None]
+            if len(rows) < len(indexed):
+                # The import still ends: running it again would bring deleted records back.
+                LOG.error(
+                    "record store %s: %d record(s) of the whole document were not imported; "
+                    "the document still holds them", self.scope, len(indexed) - len(rows),
+                )
             imported = 0
             for index, backend in enumerate(backends):
                 put = backend.put_if_absent(rows) if rows else 0

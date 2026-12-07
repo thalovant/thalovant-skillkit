@@ -291,6 +291,14 @@ def _outside_card(entry: dict, lang: str | None) -> dict | None:
     for key in ("figures", "data"):
         if isinstance(card.get(key), dict):
             card[key] = _outside_values(card[key], lang)
+    if isinstance(card.get("figures"), dict):  # an emptied figure is no figure
+        card["figures"] = {k: v for k, v in card["figures"].items() if v != ""}
+        if not card["figures"]:
+            del card["figures"]
+    # A text card that cleaning emptied goes; one that never had words is the screen's to fill.
+    if card.get("kind") == "text" and not (card.get("title") or card.get("body")) and any(
+            str(entry.get(key) or "").strip() for key in ("title", "body")):
+        return None
     return card if _still_a_card(card) and not _newly_flawed(entry, card) else None
 
 
@@ -313,8 +321,6 @@ def _newly_flawed(before: dict, after: dict) -> bool:
 def _still_a_card(entry: dict) -> bool:
     """False when cleaning left nothing of a card, or one the satellite would drop."""
     if entry.get("kind") == "list" and "items" not in entry:
-        return False
-    if entry.get("kind") == "text" and not entry.get("title") and not entry.get("body"):
         return False
     try:
         from . import display

@@ -356,28 +356,30 @@ def _from_requests(response) -> bool:
     return issubclass(type(response), _RESPONSE) and getattr(response, "raw", None) is not None
 
 
-def _chunks(response, size: int) -> Iterator[bytes]:
+def _chunks(response, size: int, stop: threading.Event | None = None) -> Iterator[bytes]:
     total = 0
     for chunk in response.iter_content(chunk_size=size):
+        if stop is not None and stop.is_set():  # nobody is waiting any more
+            return
         total += len(chunk)
         if total > MAX_REPLY_BYTES:
             raise ValueError("the knowledge service's reply is too large")
         yield chunk
 
 
-def _reply_json(response) -> object:
+def _reply_json(response, stop: threading.Event | None = None) -> object:
     if not _from_requests(response):
         return response.json()
-    return json.loads(b"".join(_chunks(response, 64 * 1024)))
+    return json.loads(b"".join(_chunks(response, 64 * 1024, stop)))
 
 
-def _reply_lines(response) -> Iterator[str]:
+def _reply_lines(response, stop: threading.Event | None = None) -> Iterator[str]:
     """`iter_lines`, with the whole reply bounded: a line without an end grew without one."""
     if not _from_requests(response):
         yield from response.iter_lines(decode_unicode=True)
         return
     pending = b""
-    for chunk in _chunks(response, 512):
+    for chunk in _chunks(response, 512, stop):
         *lines, pending = (pending + chunk).split(b"\n")
         for line in lines:
             yield line.rstrip(b"\r").decode("utf-8")
@@ -443,17 +445,21 @@ def ask_service(*, service_url: str, request_payload: dict, headers: dict[str, s
             if _from_requests(response):
                 response.close()
     events: queue.Queue = queue.Queue()
+    stop = threading.Event()
     worker = threading.Thread(
         target=contextvars.copy_context().run,
         args=(_read_into, events, url, request_payload,
-              {**headers, "Accept": f"{NDJSON}, application/json"}, timeout),
+              {**headers, "Accept": f"{NDJSON}, application/json"}, timeout, stop),
         name="knowledge-stream", daemon=True)
     worker.start()
-    return _wait_and_tell(events, notice, lang, _longest(timeout))
+    try:
+        return _wait_and_tell(events, notice, lang, _longest(timeout))
+    finally:
+        stop.set()
 
 
 def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: dict[str, str],
-               timeout: float) -> None:
+               timeout: float, stop: threading.Event) -> None:
     """Read the reply on its own thread: ("source", event), then ("answer", doc) or ("raise", exc).
 
     The caller's thread is the one that speaks, so the post may block for as long as it
@@ -465,9 +471,11 @@ def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: di
         with response:
             response.raise_for_status()
             if not response.headers.get("Content-Type", "").startswith(NDJSON):
-                events.put(("answer", _document(_reply_json(response))))
+                events.put(("answer", _document(_reply_json(response, stop))))
                 return
-            for line in _reply_lines(response):
+            for line in _reply_lines(response, stop):
+                if stop.is_set():
+                    return
                 if not line:
                     continue
                 event = _event(line)

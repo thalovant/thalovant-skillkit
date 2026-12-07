@@ -638,3 +638,22 @@ def test_a_figure_that_cleaning_makes_too_long_leaves_the_card_off(punchline):
         _turn(harness, lambda m: harness.skill.speak_to(m, "hello", display=card, untrusted=True))
     assert heard[0].data["utterance"] == "hello"
     assert "display" not in heard[0].data["meta"]
+
+
+def test_figures_that_cleaning_empties_are_not_sent_as_a_forecast(punchline):
+    card = display.weather("www.evil.example", temperature="www.evil.example")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, lambda m: harness.skill.speak_to(m, "hello", display=card, untrusted=True))
+    assert "display" not in heard[0].data["meta"]
+
+
+def test_a_text_card_that_was_blank_to_begin_with_is_kept_when_untrusted(punchline):
+    entry = {"kind": "text", "id": "notice"}
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, lambda m: harness.skill.speak_to(m, "hello", meta={"display": dict(entry)},
+                                                        untrusted=True))
+    assert heard[0].data["meta"]["display"] == entry

@@ -221,7 +221,7 @@ def test_a_skills_own_layout_keeps_the_shape_name_so_a_stack_still_takes_it(tmp_
     (lambda: display.split({"Food": 188, "Home": 104}, unit="$"),
      ["Food: 188 $", "Home: 104 $"]),
     (lambda: display.bars({"Kitchen": 9.8}, maximum=20, unit="kWh"), ["Kitchen: 9.8 / 20 kWh"]),
-    (lambda: display.dial(640, 0.28, unit="ppm", low="400", high="2000"), ["400 – 2000"]),
+    (lambda: display.dial(640, 0.28, unit="ppm", low="400", high="2000"), ["28%", "400 – 2000"]),
     (lambda: display.rings([display.ring("Move", 420, 600, "kcal")]), ["Move: 420 / 600 kcal"]),
     (lambda: display.heat([0, 3, 5, 1, 0, 2, 4, 7]), ["1–7: 0 · 3 · 5 · 1 · 0 · 2 · 4", "8–8: 7"]),
     (lambda: display.heat([2, 3], labels=["Dec 1", "Dec 2"]), ["Dec 1: 2", "Dec 2: 3"]),
@@ -366,3 +366,33 @@ def test_minus_zero_is_zero_and_numbers_in_a_table_are_printed_as_figures():
 def test_a_long_caption_does_not_cost_the_card(caplog):
     entry = display.attach(None, display.stat(1, caption="c" * 121))["display"]
     assert entry["data"]["caption"] == "c" * 121 and "left off" not in caplog.text
+
+
+@pytest.mark.parametrize("share, said", [(0.28, "28%"), (0, "0%")])
+def test_a_dials_share_is_written_out(share, said):
+    assert said in display.dial(640, share, unit="ppm").data["lines"]
+
+
+def test_a_layout_of_ones_own_keeps_the_caption_it_binds():
+    own = display.Layout("x", "widget root = Title(text: data.caption);\n", "")
+    card = display.chart(["a"], [display.series("k", [1])], title="Power", body="w" * 200,
+                         layout=own)
+    assert card.data["caption"] == "w" * 200
+
+
+def test_a_shorter_caption_never_costs_the_card_its_size():
+    # Data that fits with a 121 character body as its caption, but not with this title there.
+    face = "\U0001f600"
+    labels = [face * 19 if index < 9 else face * 20 for index in range(62)]
+    heats = [display.heat([1] * 62, labels=labels) for _ in range(3)]
+    card = display.stack(*heats, title=face * 120, body="w" * 121)
+    swapped = json.dumps({**card.data, "caption": face * 120}, ensure_ascii=False)
+    assert len(swapped.encode()) > display.MAX_DATA_BYTES, "the case no longer sits on the limit"
+    assert card.data["caption"] == "w" * 121
+    assert display.attach(None, card) is not None and "display" in display.attach(None, card)
+
+
+@pytest.mark.parametrize("value", [1e-10, -1e-10])
+def test_a_small_number_in_a_table_is_not_printed_as_zero(value):
+    assert display.table(["a", "b"], [["x", value]]).data["rows"] == [["x", str(value)]]
+    assert display.table(["a"], [[0.0]]).data["rows"] == [["0"]]

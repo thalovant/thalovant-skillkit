@@ -643,9 +643,11 @@ is not a finite number. Card and action ids are input from a screen, and card
 ids are shared by every skill, so prefix your own.
 
 Answer a tap with `speak`, `speak_dialog` or `speak_to`: the reply goes to the
-screen that was tapped. Do not rewrite the message. For a message you emit
-yourself, or a plain `speak` from a worker thread, set `destination=[tap.peer]`
-(`Tap.peer` is the screen the hub named, empty when it named none).
+screen that was tapped. Do not rewrite the message. From a worker thread, hand it
+the tap's message and call `speak_to(message, ...)`: a plain `speak` there cannot
+tell which screen asked. For a bus message you emit yourself, set
+`destination=[tap.peer]` and a `source` that is not that peer (`Tap.peer` is the
+screen the hub named, empty when it named none).
 
 ## Non-repeating choices
 
@@ -1122,7 +1124,7 @@ that is shared: say so in the skill's settings help.
 | `strip_markup(text, *, lang=None)` | The markup step alone, on text of any length: tags removed, comparisons said, every other bracket dropped, `[[` and `]]` broken, characters XML cannot carry turned into spaces. Entities are not read (so it says nothing about what a later reader decodes), addresses and other invisible characters are left. |
 | `contains_url(value)` | Whether text carries something address-like. |
 | `normalize_base_url(raw)` | `scheme://host:port/prefix` for what an owner typed (a bare `host:port` is http; credentials, query and fragment are dropped), or `""`. |
-| `url_problem(url, *, loopback=False)` | Why a URL must not be dialled, or `""`. The host is read as the resolver reads it (`canonical_host`: Unicode full stops and IDNA labels folded to ASCII, a numbers-and-dots host such as `134744072` or `2852039166` as the address it means; a host that cannot be encoded is refused). Refused: an address that is never a household server's (loopback: on a hub that is the hub's own bus; link-local and the other metadata addresses; unspecified; multicast; an IPv6 address that is IPv4-mapped, 6to4 or NAT64 judged as the IPv4 address it carries to), a URL that a parser and a client would read as two hosts (a backslash anywhere, or a percent-encoded host), `localhost`, the names a cluster or host gives only to itself (`*.svc`, `*.cluster.local`, `*.internal`, `metadata.google.internal`), a name of a single label (`nas`, `secrets`: the resolver completes it from its search list, and in a cluster that is a Service beside the hub), and a plain `http://` or `ws://` to a public address or name (the token would cross the internet in clear). |
+| `url_problem(url, *, loopback=False)` | Why a URL must not be dialled, or `""`. The host is read as the resolver reads it (`canonical_host`: Unicode full stops and IDNA labels folded to ASCII, a numbers-and-dots host such as `134744072` or `2852039166` as the address it means; a host that cannot be encoded is refused). Refused: an address that is never a household server's (loopback: on a hub that is the hub's own bus; link-local and the other metadata addresses; unspecified; multicast; an IPv6 address that is IPv4-mapped, 6to4 or NAT64 `64:ff9b::/96` judged as the IPv4 address it carries to, and one of the local-use block `64:ff9b:1::/48` refused when it could carry to a metadata or link-local address), a URL that a parser and a client would read as two hosts (a backslash in the host part, or a percent-encoded host), `localhost`, the names a cluster or host gives only to itself (`*.svc`, `*.cluster.local`, `*.internal`, `metadata.google.internal`), a name of a single label (`nas`, `secrets`: the resolver completes it from its search list, and in a cluster that is a Service beside the hub), and a plain `http://` or `ws://` to a public address or name (the token would cross the internet in clear). |
 | `address_problem(address, *, loopback=False)` | The address rule alone, for an `ipaddress` object. |
 | `canonical_host(host)` | The host as the resolver will read it, or `None` when it cannot be encoded. |
 | `vetted_addresses(host, port, *, plain=False, loopback=False)` | The addresses a name resolves to *now*, each checked with `address_problem`; with `plain=True` (an `http://` or `ws://` connection) an answer that is not a private address is refused too, which is where a LAN name that resolves publicly is stopped. The name is asked as a full name (with the root's dot), so the resolver's search list never applies: in a cluster `secrets.infra` stops meaning the Service `secrets` of the namespace `secrets`. Raises `UnsafeAddress` for a name that is never dialled and for a refused or empty answer, `socket.gaierror` when the name does not resolve. |

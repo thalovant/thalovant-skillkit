@@ -112,7 +112,8 @@ def _check_contents(files: set[str], read: Callable[[str], BinaryIO],
             continue
         try:
             with source.open("rb") as original, read(name) as bundled:
-                if _digest(original) != _digest(bundled, source.stat().st_size):
+                wanted = original.read()  # the limit is the length that was hashed
+                if hashlib.sha256(wanted).digest() != _digest(bundled, len(wanted)):
                     problems.append(f"resource bytes differ from source: {name}")
         except _ARCHIVE_ERRORS as failure:
             problems.append(f"cannot read resource {name}: {failure}")

@@ -156,7 +156,7 @@ def test_a_tap_a_skill_addressed_itself_is_answered_as_the_skill_made_it(punchli
     """Both Christmas skills build their own copy of the tap before answering."""
     def handler(tap, message):
         context = dict(message.context)
-        context.update(destination=[tap.peer], source=harness.skill.skill_id)
+        context.update(destination=[OTHER], source=harness.skill.skill_id)
         mine = Message(message.msg_type, dict(message.data), context)
 
         def answer(message):
@@ -168,7 +168,7 @@ def test_a_tap_a_skill_addressed_itself_is_answered_as_the_skill_made_it(punchli
         heard = _said(harness)
         _tap(harness, handler)
     assert len(heard) == 1
-    assert heard[0].context["destination"] == [PEER] and heard[0].context["source"] == SKILL_ID
+    assert heard[0].context["destination"] == [OTHER] and heard[0].context["source"] == SKILL_ID
 
 
 def test_a_tap_handler_speaking_for_another_message_keeps_that_message(punchline):
