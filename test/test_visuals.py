@@ -256,8 +256,6 @@ def test_long_words_are_not_cut_into_a_caption():
     body = "word " * 40
     entry = display.stat(1, title="Power", body=body).as_dict()
     assert entry["data"]["caption"] == "Power" and entry["body"] == body
-    with pytest.raises(CardError, match="longer than 120"):
-        display.stat(1, caption="c" * 121)
 
 
 def test_a_stack_prints_lines_without_carrying_its_parts_lines():
@@ -292,51 +290,70 @@ def test_a_gap_keeps_its_place_in_a_skills_own_layout(tmp_path):
 
 
 # -- numbers are what the skill sent --------------------------------------------------
-
-
-@pytest.mark.parametrize("build", [
-    lambda: display.bars({"a": 2e9, "b": 4e9}),
-    lambda: display.chart(["a"], [display.series("x", [2_000_000_000])]),
-    lambda: display.split({"a": 1_000_000_001}),
-    lambda: display.rings([display.ring("a", 1, 2e9)]),
-    lambda: display.heat([1, 10 ** 400]),
-    lambda: display.stat(1, trend=[-2e9]),
-    lambda: display.bars({"a": 1}, maximum=2e9),
-])
-def test_a_value_the_page_would_clamp_is_refused(build):
-    with pytest.raises(CardError, match="over 1000000000"):
-        build()
+#
+# The builders take what 0.42.1 took: a card a screen would show changed is not sent.
 
 
 @pytest.mark.parametrize("build, why", [
-    (lambda: display.stat(1234567890123), "longer than 12"),
-    (lambda: display.stat("$1,234,567.89"), "longer than 12"),
-    (lambda: display.dial(1234567890123, 0.5), "longer than 12"),
-    (lambda: display.stat(""), "figure is empty"),
-    (lambda: display.heat([-3, -1]), "not below zero"),
-    (lambda: display.split({"a": 5, "b": -1}), "not below zero"),
-    (lambda: display.split({"": 5}), "is empty"),
-    (lambda: display.bars({" ": 5}), "is empty"),
+    (lambda: display.bars({"a": 2e9, "b": 4e9}), "over 1000000000"),
+    (lambda: display.chart(["a"], [display.series("x", [2_000_000_000])]), "over 1000000000"),
+    (lambda: display.split({"a": 1_000_000_001}), "over 1000000000"),
+    (lambda: display.rings([display.ring("a", 1, 2e9)]), "over 1000000000"),
+    (lambda: display.heat([1, 2e9]), "over 1000000000"),
+    (lambda: display.stat(1, trend=[-2e9]), "over 1000000000"),
+    (lambda: display.bars({"a": 1}, maximum=2e9), "over 1000000000"),
+    (lambda: display.stat(1234567890123), "over 12 characters"),
+    (lambda: display.stat("$1,234,567.89"), "over 12 characters"),
+    (lambda: display.dial(1234567890123, 0.5), "over 12 characters"),
+    (lambda: display.stat(""), "no figure"),
+    (lambda: display.stat(1, caption="c" * 121), "over 120 characters"),
+    (lambda: display.heat([-3, -1]), "below zero"),
+    (lambda: display.split({"a": 5, "b": -1}), "below zero"),
+    (lambda: display.split({"": 5}), "no label"),
+    (lambda: display.bars({" ": 5}), "no label"),
     (lambda: display.bars({}), "need a row"),
-    (lambda: display.bars({"a": 1}, maximum=0), "above zero"),
-    (lambda: display.rings([display.ring("", 1, 2)]), "is empty"),
-    (lambda: display.timeline([("2:30", "")]), "is empty"),
-    (lambda: display.timeline([("2:30",)]), "timeline row"),
-    (lambda: display.timeline(["ab"]), "timeline row"),
+    (lambda: display.bars({"a": 1}, maximum=0), "zero or less"),
+    (lambda: display.rings([display.ring("", 1, 2)]), "no label"),
+    (lambda: display.timeline([("2:30", "")]), "no label"),
     (lambda: display.table(["a"], [["x", "y"]]), "more cells"),
-    (lambda: display.table(["a"], [[""]]), "needs a row"),
-    (lambda: display.table(["a"], ["xy"]), "a row is a list"),
-    (lambda: display.heat([1, 2], start="1"), "weekday"),
-    (lambda: display.heat([1, 2], start=None), "weekday"),
-    (lambda: display.series("x", [10 ** 400]), "over 1000000000"),
-    (lambda: display.stack("x"), "holds"),
-    (lambda: display.split([("a",)]), "pairs"),
-    (lambda: display.bars(5), "a list"),
-    (lambda: display.chart(["a"], [display.series("x", [1])], layout="chart"), "from layout_file"),
-    (lambda: display.chart(["\udc80"], [display.series("x", [1])]), "cannot be sent"),
+    (lambda: display.table(["a"], ["xy"]), "more cells"),
+    (lambda: display.table(["a"], [[""]]), "no words"),
+    (lambda: display.stack(display.stat(1), display.heat([-1, 2])), "below zero"),
 ])
-def test_what_no_screen_could_draw_is_a_card_error(build, why):
+def test_a_card_a_screen_would_show_changed_is_built_and_left_off(build, why, caplog):
+    card = build()
     with pytest.raises(CardError, match=why):
+        card.check()
+    assert display.attach(None, card) is None
+    assert "left off" in caplog.text
+
+
+@pytest.mark.parametrize("build", [
+    lambda: display.timeline(["ab"]),
+    lambda: display.timeline([("1", "a", "b", "c")]),
+    lambda: display.heat([1, 2], start=True),
+    lambda: display.chart("ab", [display.series("x", [1, 2])]),
+    lambda: display.bars([("a", 1)], maximum=None),
+])
+def test_odd_input_that_was_drawn_before_is_still_sent(build, caplog):
+    assert display.attach(None, build())["display"]["kind"] == "layout"
+    assert "left off" not in caplog.text and "visual card's" not in caplog.text
+
+
+@pytest.mark.parametrize("build, error", [
+    (lambda: display.timeline([("2:30",)]), ValueError),
+    (lambda: display.heat([1, 2], start="1"), TypeError),
+    (lambda: display.heat([1, 2], start=None), TypeError),
+    (lambda: display.heat([1, 10 ** 400]), OverflowError),
+    (lambda: display.series("x", [10 ** 400]), OverflowError),
+    (lambda: display.stack("x"), AttributeError),
+    (lambda: display.split([("a",)]), ValueError),
+    (lambda: display.bars(5), TypeError),
+    (lambda: display.chart(["a"], [display.series("x", [1])], layout="chart"), AttributeError),
+    (lambda: display.chart(["\udc80"], [display.series("x", [1])]), UnicodeEncodeError),
+])
+def test_what_used_to_raise_raises_the_same(build, error):
+    with pytest.raises(error):
         build()
 
 

@@ -322,70 +322,98 @@ def test_a_figure_says_what_the_skill_sent(given, shown):
     assert display.item("x", given).value == shown
 
 
-def test_a_figure_stays_within_the_satellites_limit():
-    """The satellite cuts a figure after 24 characters, which changes a number."""
+def test_a_figure_the_satellite_would_cut_is_built_and_not_sent():
+    """The satellite cuts a figure after 24 characters, which changes a number:
+    the builder takes it, as before, and the card is not sent."""
     for number in (10 ** 30, 1e300, -(10 ** 24)):
-        with pytest.raises(display.CardError, match="longer than 24"):
-            display.weather("x", temperature=number)
+        card = display.weather("x", temperature=number)
+        with pytest.raises(display.CardError, match="would be cut"):
+            card.check()
+        assert display.attach(None, card) is None
     assert display.item("x", 10 ** 30).value == "1" + "0" * 30  # a row holds 160
 
 
-# -- what the satellite would drop is refused here ------------------------------------------
+# -- the builders refuse nothing new ----------------------------------------------------------
+#
+# Skill code builds a card before it speaks: a builder that raised where 0.42.1 did not
+# would cost the words, not only the card.
+
+GOOD = display.Layout("w", LAYOUT, SHA)
 
 
 @pytest.mark.parametrize("build, why", [
-    (lambda: display.action("a", ""), "label is empty"),
-    (lambda: display.action("a", "  \n"), "label is empty"),
-    (lambda: display.item(""), "label is empty"),
-    (lambda: display.item(None, "x"), "label is empty"),
-    (lambda: display.list_card(["milk", ""]), "label is empty"),
-    (lambda: display.list_card([display.Item(" ")]), "label is empty"),
+    (lambda: display.text("x", actions=[display.action("a", "")]), "action label is empty"),
+    (lambda: display.text("x", actions=[display.action("a", "  \n")]), "action label is empty"),
+    (lambda: display.list_card([""]), "needs items"),
+    (lambda: display.list_card([display.Item(" ")]), "needs items"),
     (lambda: display.text("   "), "title or a body"),
     (lambda: display.text(" ", title=" "), "title or a body"),
     (lambda: display.weather("x", condition="   "), "needs figures"),
+    (lambda: display.weather("x", days=[display.item("")]), "needs figures"),
     (lambda: display.media(b"GIF89a" + bytes(20), "image/png"), "not image/png"),
     (lambda: display.media(PNG, "image/jpeg"), "not image/jpeg"),
     (lambda: display.media(b"RIFF1234WAVE" + bytes(8), "image/webp"), "not image/webp"),
+    (lambda: display.layout(GOOD, image=(PNG, "image/webp")), "not image/webp"),
     (lambda: display.layout(display.Layout("Bad Name", LAYOUT, SHA)), "plain name"),
     (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64)), "sha256"),
     (lambda: display.layout(display.Layout("w", " ", SHA)), "is empty"),
-    (lambda: display.layout("w"), "takes a Layout"),
-    # ... and what used to raise something else, or raise only inside `speak`
-    (lambda: display.weather("x", days=["Mon"]), "display.item"),
-    (lambda: display.list_card([{"label": "a"}]), "display.item"),
-    (lambda: display.list_card([("a", "b")]), "display.item"),
-    (lambda: display.list_card("milk"), "are a list"),
-    (lambda: display.list_card(5), "are a list"),
-    (lambda: display.text("x", actions=["a"]), "display.action"),
-    (lambda: display.text("x", actions=5), "are a list"),
-    (lambda: display.text("\udc80"), "cannot be sent"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), data={"a": "\udc80"}),
-     "must be JSON"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), data=[1]), "is a dict"),
-    (lambda: display.layout_file(None, 5), "plain name"),
-    (lambda: display.layout_file(None, "w", root=5), "directory path"),
-    (lambda: display.media(PNG, ["image/png"]), "not one of"),
+    (lambda: display.layout("w"), "cannot be written out"),
+    # ... and what used to raise only inside `speak`, which lost the words
+    (lambda: display.weather("x", days=["Mon"]), "cannot be written out"),
+    (lambda: display.list_card([{"label": "a"}]), "cannot be written out"),
+    (lambda: display.list_card([("a", "b")]), "cannot be written out"),
+    (lambda: display.text("x", actions=[display.Action("bad id", "x")]), "plain id"),
+    (lambda: display.text("\udc80"), "cannot carry"),
+    (lambda: display.list_card([display.item("a", "\udc80")]), "cannot carry"),
+    (lambda: display.text("x", lang=object()), "cannot carry"),
 ])
-def test_a_refusal_is_always_a_card_error(build, why):
+def test_a_card_that_must_not_be_sent_is_built_and_left_off(build, why, caplog):
+    card = build()
     with pytest.raises(display.CardError, match=why):
+        card.check()
+    assert display.attach({"a": 1}, card) == {"a": 1}
+    assert "left off" in caplog.text
+
+
+@pytest.mark.parametrize("build, error", [
+    (lambda: display.list_card(5), TypeError),
+    (lambda: display.text("x", actions=["a"]), AttributeError),
+    (lambda: display.layout(GOOD, data=[1]), TypeError),
+    (lambda: display.layout(GOOD, data={"a": "\udc80"}), UnicodeEncodeError),
+    (lambda: display.layout_file(None, 5), TypeError),
+    (lambda: display.layout_file(None, "w", root=5), TypeError),
+])
+def test_what_used_to_raise_raises_the_same(build, error):
+    with pytest.raises(error):
         build()
+
+
+def test_a_row_with_a_blank_label_costs_its_row_not_the_card(caplog):
+    card = display.list_card(["milk", "", display.item("  "), "eggs"], title="Shopping")
+    sent = display.attach(None, card)["display"]
+    assert [row["label"] for row in sent["items"]] == ["milk", "eggs"]
+    assert "2 card row(s) with a blank label" in caplog.text
+    assert len(card.items) == 4  # the skill's card is as it built it
+    week = display.weather("x", temperature=1, days=[display.item(None, "3")])
+    assert "items" not in display.attach(None, week)["display"]
 
 
 def test_the_three_picture_types_are_known_by_their_first_bytes():
     for mime, head in (("image/png", PNG), ("image/jpeg", b"\xff\xd8\xff" + bytes(9)),
                        ("image/webp", b"RIFF\x00\x00\x00\x00WEBPVP8 ")):
-        assert display.media(head, mime).image == (head, mime)
+        assert display.attach(None, display.media(head, mime))["display"]["image"]["mime"] == mime
 
 
 @pytest.mark.parametrize("name", ["chart", "stat", "split", "bars", "dial", "rings", "heat",
                                   "timeline", "table", "stack"])
-def test_a_skills_own_layout_may_not_take_a_visual_cards_name(name):
-    """The web page would draw the skill's data as that visual."""
+def test_a_skills_own_layout_with_a_visual_cards_name_is_warned_about(name, caplog):
+    """The web page may draw the skill's data as that visual; the card is still sent."""
     from thalovant_skillkit import visuals
 
     assert name in visuals.VISUALS
-    with pytest.raises(display.CardError, match="a visual card's"):
-        display.layout(display.Layout(name, LAYOUT, SHA), data={})
+    card = display.layout(display.Layout(name, LAYOUT, SHA), data={})
+    assert display.attach(None, card)["display"]["layout"]["name"] == name
+    assert "visual card's" in caplog.text
     assert set(visuals.VISUALS) == set(display._SHAPE_NAMES)
 
 
@@ -394,7 +422,7 @@ def test_a_skills_own_layout_may_not_take_a_visual_cards_name(name):
 
 def test_a_card_changed_after_it_was_built_is_checked_again(caplog):
     card = display.layout(display.Layout("w", LAYOUT, SHA), data={"place": "x"}, body="y")
-    card.check()
+    assert card.check() == card.as_dict()
     assert display.attach({"a": 1}, card)["display"]["data"] == {"place": "x"}
     for change in ({"big": "x" * display.MAX_DATA_BYTES}, {"n": float("nan")}, {"o": object()}):
         card.data = {"place": "x", **change}
@@ -402,6 +430,14 @@ def test_a_card_changed_after_it_was_built_is_checked_again(caplog):
             card.check()
         assert display.attach({"a": 1}, card) == {"a": 1}
     assert "left off" in caplog.text
+
+
+def test_what_the_satellite_only_trims_is_still_sent():
+    card = display.list_card(["a"] * 12, actions=[display.action("a", "A")])
+    card.items.append(display.item("b"))
+    card.actions.append(display.action("a", "again"))
+    card.title = "t" * 200
+    assert display.attach(None, card)["display"]["title"] == "t" * 200
 
 
 def test_a_card_that_cannot_be_written_out_costs_no_words():
@@ -544,6 +580,16 @@ def test_a_trusted_replys_card_is_sent_as_built(punchline):
         heard = _said(harness)
         _turn(harness, lambda m: harness.skill.speak_to(m, "x", display=card))
     assert heard[0].data["meta"]["display"] == card.as_dict()
+
+
+def test_a_card_cleaned_to_nothing_is_not_sent(punchline):
+    card = display.text("www.evil.example", title="<b></b>")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, lambda m: harness.skill.speak_to(m, "hello", display=card, untrusted=True))
+    assert heard[0].data["utterance"] == "hello"
+    assert "display" not in heard[0].data["meta"]
 
 
 # -- who tapped -----------------------------------------------------------------------------

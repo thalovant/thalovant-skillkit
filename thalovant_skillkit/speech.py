@@ -291,9 +291,25 @@ def _outside_card(entry: dict, lang: str | None) -> dict | None:
     for key in ("figures", "data"):
         if isinstance(card.get(key), dict):
             card[key] = _outside_values(card[key], lang)
-    if card.get("kind") == "list" and "items" not in card:
-        return None
-    return card
+    return card if _still_a_card(card) else None
+
+
+def _still_a_card(entry: dict) -> bool:
+    """False when cleaning left a card the satellite would drop."""
+    if entry.get("kind") == "list" and "items" not in entry:
+        return False
+    try:
+        from . import display
+    except ImportError:  # pragma: no cover - a kit without screens
+        return True
+    vet = getattr(display, "_vet", None)  # an older `display` still loaded has none
+    if vet is None:
+        return True
+    try:
+        vet(entry)
+    except ValueError:  # CardError
+        return False
+    return True
 
 
 def _with_pending_card(meta: dict | None) -> dict | None:

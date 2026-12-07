@@ -11,24 +11,27 @@ month of busy days) builds a card with one of these and speaks as usual:
 
 Each is a `layout` card (`display.layout`) named for the shape: `chart`, `stat`,
 `split`, `bars`, `dial`, `rings`, `heat`, `timeline`, `table` or `stack`. The
-Thalovant web page draws those names itself from `data`, reading the data again
-and bounding it. A satellite's screen draws the layout that rides along, which
-writes the same figures out as lines of text (`data["lines"]`, with a stat's or
-a dial's figure large above them): the caption, the words and every value. A
-skill that wants its own drawing there passes
-`layout=display.layout_file(self, "chart")`; in the data that layout reads, a
-gap in a series is "" rather than null, which the screen would remove,
-moving the later values one place.
+Thalovant web page draws those names itself from `data` (its
+`docs/cards.md`, `src/board/shapes.js`), reading the data again and bounding it.
+A satellite's screen draws the layout that rides along, which writes the same
+figures out as lines of text (`data["lines"]`, with a stat's or a dial's figure
+large above them): the caption, the words and every value. A skill that wants its
+own drawing there passes `layout=display.layout_file(self, "chart")`; in the
+data that layout reads, a gap in a series is "" rather than null, which the
+screen would remove, moving the later values one place.
 
-The sizes are the web page's own, enforced here first so the author sees the
-error rather than a chart with points missing or numbers changed: a value is at
-most a billion either way, and a stat or dial figure at most 12 characters.
+The counts and lengths are the web page's own, enforced here first so the author
+sees the error rather than a chart with points missing. What the page would show
+changed or leave out without saying (a value over a billion, which it draws as a
+billion; a stat figure over 12 characters, which it cuts; `flaw`) does not raise
+here: such a card is left off the reply, with a warning, as it is attached.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 from collections.abc import Iterable, Sequence
 from typing import Any
@@ -52,9 +55,12 @@ DIRECTIONS = ("up", "down", "flat")
 
 #: The web page draws a larger value as this one.
 MAX_VALUE = 1_000_000_000
-#: The web page cuts a stat or a dial figure after this many characters.
+#: The web page cuts a stat or a dial figure after this many characters, and a caption after
+#: the other.
 MAX_HEADLINE = 12
 MAX_CAPTION = 120
+
+LOG = logging.getLogger(__name__)
 
 #: What a screen draws when the skill ships no layout of its own: the figures as lines.
 #: Only widgets every screen has had since its first release.
@@ -74,65 +80,53 @@ widget root = ListView(children: [
 _HEADLINED = ("stat", "dial")
 
 
-def _fallback(name: str) -> Layout:
-    text = _HEADLINE if name in _HEADLINED else _LINES
+#: When the figures do not fit beside the data: the caption alone.
+_CAPTION = "import thalovant.widgets;\nwidget root = Title(text: data.caption);\n"
+
+
+def _layout_of(name: str, text: str) -> Layout:
     return Layout(name, text, hashlib.sha256(text.encode("utf-8")).hexdigest())
 
 
+def _fallback(name: str) -> Layout:
+    return _layout_of(name, _HEADLINE if name in _HEADLINED else _LINES)
+
+
 def _words(value: Any, limit: int, what: str) -> str:
-    if isinstance(value, int | float) and not isinstance(value, bool):
-        value = display._figure(value)
-    return display._text(value, limit, what)
-
-
-def _named(value: Any, limit: int, what: str) -> str:
-    """A row's name: the web page drops a row that has none."""
-    value = _words(value, limit, what)
-    if not value.strip():
-        raise CardError(f"{what} is empty")
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        value = str(value)
+    if len(value) > limit:
+        raise CardError(f"{what} is longer than {limit} characters")
     return value
 
 
+def _cell(value: Any, limit: int, what: str) -> str:
+    """`_words`, with a number written as the other cards write it."""
+    text = _words(value, limit, what)
+    number_text = getattr(display, "_number_text", None)  # an older `display` still loaded
+    if number_text is None or isinstance(value, bool) or not isinstance(value, int | float):
+        return text
+    try:
+        shown = number_text(value)
+    except CardError:  # not finite: written as before
+        return text
+    return shown if len(shown) <= limit else text
+
+
 def _number(value: Any, what: str) -> float | int:
-    if (isinstance(value, bool) or not isinstance(value, int | float)
-            or value != value or value in (math.inf, -math.inf)):
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
         raise CardError(f"{what} must be a finite number")
-    if abs(value) > MAX_VALUE:
-        raise CardError(f"{what} is over {MAX_VALUE}, which a screen draws as {MAX_VALUE}; "
-                        "scale it (gigabytes rather than bytes) and say so in the unit")
     # -0.0 is printed "-0.0": it is 0.0.
-    return value + 0.0 if isinstance(value, float) else value
+    return 0.0 if isinstance(value, float) and value == 0 else value
 
 
-def _count(items: Any, most: int, what: str) -> list[Any]:
-    if isinstance(items, str | bytes) or not isinstance(items, Iterable):
-        raise CardError(f"{what} is a list")
+def _count(items: Sequence[Any], most: int, what: str) -> list[Any]:
     items = list(items)
     if len(items) > most:
         raise CardError(f"{what} holds at most {most}, not {len(items)}")
     return items
-
-
-def _pairs(values: Any, most: int, what: str) -> list[tuple[Any, Any]]:
-    """The (label, value) pairs of a dict, or of a list of pairs."""
-    found = []
-    for one in _count(list(values.items()) if isinstance(values, dict) else values, most, what):
-        try:
-            label, value = one
-        except (TypeError, ValueError) as error:
-            raise CardError(f"{what} are (label, value) pairs") from error
-        found.append((label, value))
-    return found
-
-
-def _headline(figure: Any) -> str:
-    shown = display._figure(figure)
-    if not shown.strip():
-        raise CardError("a figure is empty")
-    if len(shown) > MAX_HEADLINE:
-        raise CardError(f"a stat or dial figure is longer than {MAX_HEADLINE} characters; "
-                        "round or scale it and say so in the unit")
-    return shown
 
 
 # -- the same figures as lines of text ------------------------------------------------
@@ -224,20 +218,111 @@ def _rows_of(shape: str, data: dict[str, Any]) -> list[str]:
 
 def _readable(shape: str, data: dict[str, Any], title: str, body: str) -> dict[str, Any]:
     """What the fallback layout prints: the words not already in the title, then the figures.
-    Shortened, from the end, only when the data would pass the satellite's size."""
+    Shortened from the end when the data would pass the satellite's size; empty when not
+    even that fits."""
     words: list[str] = []
     for text in (data.get("caption"), body):
-        if text and text != title and text not in words:
+        if text and text != title and str(text) not in words:
             words.append(str(text))
     every = words + _rows_of(shape, data)
     extra: dict[str, Any] = {"headline": _top(data)} if shape in _HEADLINED else {}
     keep = len(every)
     while True:
         extra["lines"] = every if keep == len(every) else [*every[:keep], "\u2026"]
-        size = len(json.dumps({**data, **extra}, ensure_ascii=False).encode("utf-8", "replace"))
-        if size <= display.MAX_DATA_BYTES or not keep:
+        size = len(json.dumps({**data, **extra}, ensure_ascii=False).encode("utf-8"))
+        if size <= display.MAX_DATA_BYTES:
             return extra
+        if not keep:
+            return {}
         keep = keep * 3 // 4
+
+
+def _for_screens(card: Card, shape: str, own: bool, caption: Any, title: str, body: Any) -> None:
+    """Fit a built card's data to the screens that read it. Never raises: the card has been
+    accepted, and the words must not depend on this."""
+    try:
+        data = card.data
+        # Words too long to be a caption stay the body's: the page would cut them and show both.
+        if not caption and isinstance(body, str) and len(body) > MAX_CAPTION:
+            data["caption"] = title
+        if own:
+            if shape == "chart":  # the screen removes a null from a list, and the rest move up
+                for one in data.get("series", []):
+                    one["values"] = ["" if v is None else v for v in one["values"]]
+            return
+        extra = _readable(shape, data, title, str(body or ""))
+        if extra:
+            data.update(extra)
+        else:
+            card.layout = _layout_of(shape, _CAPTION)
+    except Exception as error:  # noqa: BLE001 - a card never costs the words
+        LOG.warning("a %s card's figures could not be written out: %s", shape, error)
+        card.layout = _layout_of(shape, _CAPTION)
+
+
+def _each(data: dict[str, Any], key: str) -> list[Any]:
+    found = data.get(key)
+    return found if isinstance(found, list) else []
+
+
+def flaw(shape: str, data: Any) -> str:
+    """Why a screen would show a visual card with something changed or left out, or "".
+
+    `Card.check` asks this as the card is attached; the builders take what they always took.
+    """
+    if not isinstance(data, dict):
+        return ""
+    caption = data.get("caption")
+    if isinstance(caption, str) and len(caption) > MAX_CAPTION:
+        return f"a caption over {MAX_CAPTION} characters is cut"
+    if shape == "stack":
+        for part in _each(data, "parts"):
+            if isinstance(part, dict) and part.get("kind") != "stack":
+                why = flaw(str(part.get("kind")), part)
+                if why:
+                    return why
+        return ""
+    rows = [row for row in _each(data, {"chart": "series", "split": "parts", "bars": "rows",
+                                        "rings": "rings", "timeline": "rows"}.get(shape, ""))
+            if isinstance(row, dict)]
+    values: list[Any] = []
+    if shape == "chart":
+        values = [v for row in rows for v in _each(row, "values")]
+    elif shape in ("split", "bars"):
+        values = [row.get(key) for row in rows for key in ("value", "max")]
+    elif shape == "rings":
+        values = [row.get(key) for row in rows for key in ("value", "goal")]
+    elif shape == "heat":
+        values = _each(data, "values")
+    elif shape == "stat":
+        values = _each(data, "trend")
+    numbers = [v for v in values if isinstance(v, int | float) and not isinstance(v, bool)]
+    if any(abs(v) > MAX_VALUE for v in numbers):
+        return f"a value over {MAX_VALUE} is drawn as {MAX_VALUE}: scale it and say so in the unit"
+    if shape in ("stat", "dial"):
+        figure = " ".join(str(data.get("figure") or "").split())
+        if not figure:
+            return f"a {shape} with no figure is not drawn"
+        if len(figure) > MAX_HEADLINE:
+            return f"a stat or dial figure over {MAX_HEADLINE} characters is cut"
+    if shape in ("split", "bars", "rings", "timeline"):
+        if any(not str(row.get("label") or "").strip() for row in rows):
+            return f"a {shape} row with no label is not drawn"
+    if shape in ("split", "heat") and any(v < 0 for v in numbers):
+        return f"a {shape} value below zero is not drawn as it is"
+    if shape == "bars":
+        if not rows:
+            return "bars need a row"
+        if any(isinstance(row.get("max"), int | float) and row["max"] <= 0 for row in rows):
+            return "a maximum of zero or less cannot be drawn"
+    if shape == "table":
+        columns = _each(data, "columns")
+        cells = [row for row in _each(data, "rows") if isinstance(row, list)]
+        if columns and any(len(row) > len(columns) for row in cells):
+            return "a row with more cells than columns loses them"
+        if not any(str(cell).strip() for row in cells for cell in row):
+            return "a table with no words in it is not drawn"
+    return ""
 
 
 def _make(
@@ -254,25 +339,17 @@ def _make(
     data = {
         k: v for k, v in data.items() if v is not None and not (isinstance(v, str | list) and not v)
     }
-    caption = _words(caption, MAX_CAPTION, "a caption")
-    said = display._text(body, display.TEXT_LIMIT, "a body")
-    # Words too long to be a caption stay the body's: the page would cut them and show both.
-    data["caption"] = caption or (said if len(said) <= MAX_CAPTION else "") or title
-    if layout is None:
-        data.update(_readable(name, data, title, said))
-        chosen = _fallback(name)
-    elif isinstance(layout, Layout):
-        # A skill's own layout keeps its text and hash but carries the shape's name: the name
-        # is how the Board and `stack` know which shape the data is.
-        chosen = Layout(name, layout.text, layout.sha256)
-    else:
-        raise CardError("a layout card takes a Layout, from layout_file")
-    # `display.layout` keeps the shape names for these builders, so the card is made under
-    # another name and takes its own afterwards (which an older `display`, still loaded on a
-    # hub that upgraded in place, accepts as well).
+    data["caption"] = caption or body or title
+    # A skill's own layout keeps its text and hash but carries the shape's name: the name is
+    # how the Board and `stack` know which shape the data is.
+    chosen = _fallback(name) if layout is None else Layout(name, layout.text, layout.sha256)
+    # `display.layout` warns a skill off the shape names, so the card is made under another
+    # name and takes its own afterwards.
     card = display.layout(Layout("visual", chosen.text, chosen.sha256), data=data, title=title,
-                          body=said or caption or title, **common)
+                          body=body or caption or title, **common)
     card.layout = chosen
+    card.visual = name
+    _for_screens(card, name, layout is not None, caption, card.title, body)
     return card
 
 
@@ -280,7 +357,7 @@ def series(name: str, values: Iterable[float | None]) -> dict[str, Any]:
     """One line or one set of columns: a name and its values (`None` leaves a gap)."""
     found = [
         None if v is None else _number(v, "a chart value")
-        for v in _count(values, MAX_POINTS, "a series")
+        for v in _count(list(values), MAX_POINTS, "a series")
     ]
     if not any(v is not None for v in found):
         raise CardError("a series needs at least one value")
@@ -326,8 +403,6 @@ def chart(
     for one in lines:
         if len(one["values"]) != len(names):
             raise CardError("each series has one value for each label")
-        if layout is not None:  # the screen removes a null from a list, and the rest move up
-            one["values"] = ["" if v is None else v for v in one["values"]]
     data = {
         "style": style,
         "labels": names,
@@ -358,13 +433,13 @@ def stat(
     if direction not in DIRECTIONS or good not in ("up", "down"):
         raise CardError("direction is up, down or flat; good is up or down")
     data = {
-        "figure": _headline(figure),
+        "figure": display._figure(figure),
         "unit": _words(unit, 10, "a unit"),
         "delta": _words(delta, 14, "a delta"),
         "direction": direction,
         "good": good,
         "vs": _words(vs, 30, "'vs'"),
-        "trend": [_number(v, "a trend value") for v in _count(trend, MAX_POINTS, "a trend")],
+        "trend": [_number(v, "a trend value") for v in _count(list(trend), MAX_POINTS, "a trend")],
     }
     return _make("stat", data, caption=caption, title=title, body=body, layout=layout, **common)
 
@@ -381,12 +456,11 @@ def split(
     **common: Any,
 ) -> Card:
     """A ring cut into parts: who has what."""
+    pairs = list(parts.items() if isinstance(parts, dict) else parts)
     found = [
-        {"label": _named(label, 28, "a part label"), "value": _number(value, "a part value")}
-        for label, value in _pairs(parts, MAX_PARTS, "parts")
+        {"label": _words(label, 28, "a part label"), "value": _number(value, "a part value")}
+        for label, value in _count(pairs, MAX_PARTS, "parts")
     ]
-    if any(p["value"] < 0 for p in found):
-        raise CardError("a part is not below zero: a ring cannot show it")
     if not any(p["value"] > 0 for p in found):
         raise CardError("a split needs a part above zero")
     data = {
@@ -409,19 +483,16 @@ def bars(
     **common: Any,
 ) -> Card:
     """Rows measured against each other (or against `maximum`)."""
-    if maximum is not None and _number(maximum, "the maximum") <= 0:
-        raise CardError("the maximum is above zero")
+    pairs = list(rows.items() if isinstance(rows, dict) else rows)
     found = []
-    for label, value in _pairs(rows, MAX_ROWS, "rows"):
+    for label, value in _count(pairs, MAX_ROWS, "rows"):
         row: dict[str, Any] = {
-            "label": _named(label, 32, "a row label"),
+            "label": _words(label, 32, "a row label"),
             "value": _number(value, "a row value"),
         }
         if maximum is not None:
             row["max"] = _number(maximum, "the maximum")
         found.append(row)
-    if not found:
-        raise CardError("bars need a row")
     return _make(
         "bars",
         {"rows": found, "unit": _words(unit, 10, "a unit")},
@@ -453,8 +524,8 @@ def dial(
     if not 0 <= _number(share, "a share") <= 1:
         raise CardError("a share is between 0 and 1")
     data = {
-        "figure": _headline(figure),
-        "share": _number(share, "a share"),
+        "figure": display._figure(figure),
+        "share": share,
         "unit": _words(unit, 10, "a unit"),
         "level": level,
         "low": _words(low, 8, "a low mark"),
@@ -468,9 +539,9 @@ def ring(label: str, value: float, goal: float, unit: str = "") -> dict[str, Any
     if _number(goal, "a goal") <= 0 or _number(value, "a value") < 0:
         raise CardError("a goal is above zero and a value is not below it")
     return {
-        "label": _named(label, 24, "a ring label"),
-        "value": _number(value, "a value"),
-        "goal": _number(goal, "a goal"),
+        "label": _words(label, 24, "a ring label"),
+        "value": value,
+        "goal": goal,
         "unit": _words(unit, 8, "a ring unit"),
     }
 
@@ -522,12 +593,10 @@ def heat(
     **common: Any,
 ) -> Card:
     """Days as a calendar of squares, darker for busier; `start` is the first day's weekday."""
-    found = [_number(v, "a day's value") for v in _count(values, MAX_DAYS, "days")]
+    found = [_number(v, "a day's value") for v in _count(list(values), MAX_DAYS, "days")]
     if len(found) < 2:
         raise CardError("a heat calendar needs at least two days")
-    if any(v < 0 for v in found):
-        raise CardError("a day's value is not below zero: the calendar would show it as zero")
-    if isinstance(start, bool) or start not in range(7):
+    if not 0 <= start <= 6:
         raise CardError("start is a weekday, 0 (Monday) to 6")
     data = {
         "values": found,
@@ -555,14 +624,12 @@ def timeline(
 ) -> Card:
     """What comes when: `(time, label)` or `(time, label, detail)`; `now` marks the current row."""
     found = []
-    for index, row in enumerate(_count(rows, MAX_ROWS, "rows")):
-        if not isinstance(row, tuple | list) or len(row) not in (2, 3):
-            raise CardError("a timeline row is (time, label) or (time, label, detail)")
+    for index, row in enumerate(_count(list(rows), MAX_ROWS, "rows")):
         time, label, *detail = row
         entry = {
-            "time": _words(time, 12, "a time"),
-            "label": _named(label, 50, "a label"),
-            "detail": _words(detail[0] if detail else "", 60, "a detail"),
+            "time": _cell(time, 12, "a time"),
+            "label": _cell(label, 50, "a label"),
+            "detail": _cell(detail[0] if detail else "", 60, "a detail"),
             "now": index == now,
         }
         found.append(entry)
@@ -592,12 +659,10 @@ def table(
     """Rows and columns; the first column is the name, the rest are figures."""
     heads = [_words(c, 16, "a column") for c in _count(columns, MAX_COLUMNS, "columns")]
     found = [
-        [_words(cell, 28, "a cell") for cell in _count(row, MAX_COLUMNS, "a row")]
-        for row in _count(rows, MAX_ROWS, "rows")
+        [_cell(cell, 28, "a cell") for cell in _count(list(row), MAX_COLUMNS, "a row")]
+        for row in _count(list(rows), MAX_ROWS, "rows")
     ]
-    if heads and any(len(row) > len(heads) for row in found):
-        raise CardError("a row has more cells than there are columns")
-    if not any(cell.strip() for row in found for cell in row):
+    if not found:
         raise CardError("a table needs a row")
     return _make(
         "table",
@@ -621,7 +686,7 @@ def stack(
     """Up to three of the above in one card, top to bottom."""
     parts = []
     for card in _count(cards, MAX_STACK, "a stack"):
-        name = card.layout.name if isinstance(card, Card) and card.layout else ""
+        name = card.layout.name if card.layout else ""
         if name not in VISUALS or name == "stack":
             raise CardError("a stack holds the visual cards, but not another stack")
         parts.append({"kind": name, **{k: v for k, v in card.data.items()
