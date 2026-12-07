@@ -25,19 +25,36 @@ jobs:
       # Catches a broken README or malformed metadata before it reaches an
       # index that will not let the version be replaced.
       - run: python -m twine check dist/*
-      # Upload only artifacts whose installed CLI can build and test a real
-      # generated consumer. The publish job depends on this same build job.
-      - name: Verify the installed wheel before allowing publication
-        run: >-
-          python scripts/check-installed-package.py
-          --wheel dist/*.whl --sdist dist/*.tar.gz --work-dir "${{ runner.temp }}"
+      # Sealed here, before anything but the build tools has run in this job: what
+      # is published is what was built, not what a dependency could rewrite later.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: dist
           path: dist/
 
-  publish:
+  verify:
     needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dist
+          path: dist/
+      # Publication waits for an installed CLI that can build and test a real
+      # generated consumer. Nothing this job writes is published.
+      - name: Verify the installed wheel before allowing publication
+        run: >-
+          python scripts/check-installed-package.py
+          --wheel dist/*.whl --sdist dist/*.tar.gz --work-dir "${{ runner.temp }}"
+
+  publish:
+    needs: [build, verify]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
