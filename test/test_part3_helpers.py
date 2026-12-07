@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import requests
 
-from thalovant_skillkit import direct_http, schedule
+from thalovant_skillkit import direct_http, schedule, service_auth
 from thalovant_skillkit.request_location import request_location
 from thalovant_skillkit.second_chance import Lexicon, Phrases
 
@@ -201,9 +201,112 @@ def test_the_reply_is_bounded_and_the_statuses_named(answer):
 
 @pytest.mark.parametrize("url", [
     "file:///etc/passwd", "ftp://x.invalid/", "http://user:pw@x.invalid/", "x.invalid", "http://",
+    123, None,
 ])
 def test_only_a_plain_web_url(url, answer):
     adapter = answer()
     with pytest.raises(ValueError):
         direct_http.post_json(url, {})
     assert not adapter.asked
+
+
+# -- found by the review of this branch ----------------------------------------------------------
+
+
+class Endless(io.RawIOBase):
+    """A body far longer than any limit, counting what is taken from it."""
+
+    def __init__(self):
+        super().__init__()
+        self.taken = 0
+
+    def read(self, size=-1):
+        size = 1 << 20 if size is None or size < 0 else size
+        if self.taken >= 8 << 20:
+            return b""
+        self.taken += size
+        return b"a" * size
+
+
+@pytest.mark.parametrize("status, headers", [
+    (302, {"Location": "http://elsewhere.invalid/"}),
+    (307, {"Location": "/again"}),
+    (500, {}),
+], ids=["302", "307", "500"])
+def test_the_body_of_a_refused_reply_is_not_read(monkeypatch, status, headers):
+    """`requests` reads a redirect's body whole even when told not to follow it."""
+    raw = Endless()
+
+    def send(adapter, request, **kwargs):
+        response = requests.Response()
+        response.status_code, response.raw = status, raw
+        response.headers.update(headers)
+        response.request, response.url = request, request.url
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    with pytest.raises(ValueError, match=str(status)):
+        direct_http.post_json("http://service.invalid/", {}, max_bytes=1000)
+    assert raw.taken == 0
+
+
+SERVICE = "http://thalovant-llm.thalovant:8000/v1"
+
+
+@pytest.fixture()
+def token(tmp_path, monkeypatch):
+    path = tmp_path / "token"
+    path.write_text("aaa.bbb.ccc")
+    monkeypatch.setenv(service_auth.TOKEN_FILE_ENV, str(path))
+    monkeypatch.setattr(service_auth, "_TOKEN", service_auth.ServiceToken())
+    return "Bearer aaa.bbb.ccc"
+
+
+@pytest.mark.parametrize("url", [
+    "http://owner-configured.invalid/x", "http://thalovant-llm/x", "https://203.0.113.9/",
+])
+def test_the_kits_token_does_not_leave_the_platforms_services(answer, token, url):
+    adapter = answer()
+    built = service_auth.with_service_token(SERVICE, {"X-A": "1"})
+    assert built["Authorization"] == token
+    for headers in (built, {"authorization": "Bearer " + service_auth.service_token()}):
+        direct_http.post_json(url, {}, headers=headers)
+        assert "Authorization" not in adapter.asked[-1][0].headers
+    direct_http.post_json(url, {}, headers={"Authorization": "Bearer my-own"})
+    assert adapter.asked[-1][0].headers["Authorization"] == "Bearer my-own"
+    direct_http.post_json(SERVICE, {}, headers=built)
+    assert adapter.asked[-1][0].headers["Authorization"] == token
+
+
+def test_one_exact_url_can_be_named_for_the_token(answer, token):
+    adapter = answer()
+    city = "http://thalovant-service-city.thalovant.svc.cluster.local:8080/v1/city/ask"
+    headers = {"Authorization": "Bearer " + service_auth.service_token()}
+    direct_http.post_json(city, {}, headers=headers, send_token_to=city)
+    assert adapter.asked[-1][0].headers["Authorization"] == token
+    for other in (city + "/", city.replace(":8080", ":8081"), city.replace("city", "town")):
+        direct_http.post_json(other, {}, headers=headers, send_token_to=city)
+        assert "Authorization" not in adapter.asked[-1][0].headers
+
+
+@pytest.mark.parametrize("lang, negations, phrase, heard", [
+    ("en", ["do not"], "open the calendar", "do not open the calendar"),
+    ("en", ["don't"], "open the calendar", "don't open the calendar please"),
+    ("fr", ["ne pas"], "ouvre le calendrier", "ne pas ouvre le calendrier"),
+    ("fr", ["n'"], "ouvre le calendrier", "n'ouvre le calendrier"),
+])
+def test_a_negation_of_several_words_is_seen(lang, negations, phrase, heard):
+    lexicon = Lexicon.from_mapping({"function_words": ["the", "le"], "polite": ["please"],
+                                    "openers": [], "negations": negations})
+    known = Phrases({lang: lexicon})
+    known.add("open", lang, [phrase])
+    assert known.match(phrase, lang)
+    assert known.negated(heard, lang) and known.match(heard, lang) is None
+
+
+def test_a_negation_of_several_words_needs_all_of_them_together():
+    lexicon = Lexicon.from_mapping(
+        {"function_words": [], "polite": [], "openers": [], "negations": ["do not"]})
+    known = Phrases({"en": lexicon})
+    assert not known.negated("do open it, not later", "en")
+    assert not known.negated("undo nothing", "en")

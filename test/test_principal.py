@@ -263,3 +263,19 @@ def test_what_a_principal_says():
     assert who(message()) == ConnectionPrincipal(
         "hivemind-connection:7:kitchen", "kitchen", "7", PEER, "sess-1")
     assert who(message(), {"kitchen": "7"})
+
+
+@pytest.mark.parametrize("peer", [
+    # A client's "::7:" in its user agent moves the stamp: id 7 and name ":12" came out.
+    "kitchen::7:::12::client-real::deadbeef",
+    "ua::7::kitchen:::s",
+    "ua::7:::kitchen::s",
+    ":ua::7::kitchen::s",
+    "ua:::7::kitchen::s",
+    "ua::7::kitchen::s:",
+    "ua::7::kitchen:::s::0a1b2c3d",
+])
+def test_a_field_that_begins_or_ends_with_a_colon_is_refused(peer):
+    message = SimpleNamespace(msg_type="x", data={}, context={
+        "peer": peer, "source": peer, "session": {"session_id": "s"}})
+    assert resolve_principal(message, None, allow_unpinned=True) is None

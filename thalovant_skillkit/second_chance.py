@@ -43,8 +43,8 @@ class Lexicon:
     """The words of one language that do not change what a command asks.
 
     `openers` are taken off the front only, `polite` off either end, in the order
-    given; `function_words` are dropped wherever they are; a sentence holding a
-    `negations` word matches nothing.
+    given; `function_words` are single words, dropped wherever they are; a sentence
+    holding a `negations` entry (one word or several in a row) matches nothing.
     """
 
     function_words: frozenset[str]
@@ -116,7 +116,8 @@ class Phrases:
         key = self.language(lang)
         if key is None:
             return False
-        return any(word in self._lexicons[key].negations for word in _fold(text).split())
+        said = f" {_fold(text)} "
+        return any(f" {negation} " in said for negation in self._lexicons[key].negations)
 
     def add(self, name: str, lang: str | None, phrases: Iterable[str]) -> None:
         """Register one command's phrases. A form two commands share belongs to

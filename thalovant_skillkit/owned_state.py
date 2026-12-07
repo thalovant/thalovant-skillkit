@@ -11,6 +11,11 @@ It stores nothing of its own. Records are written as they are given, through
 what it reads today. What an item means, when it rings and what is said about it
 stay in the skill.
 
+Not ready to be adopted. What the database has not taken is only known as such in
+memory, so a restart during an outage can undo a cancel or a pause, bring deleted
+items back, or write stale settings over the database. Unsent changes and
+deletions have to be persisted first.
+
 The records API keeps only the people its runtime serves: it skips a change for
 anyone else (the device's own `default` owner, a preview visitor) and returns
 nothing of theirs. Their items are kept here, in the settings, and their owners'
@@ -140,8 +145,9 @@ class OwnedState:
 
     def save(self) -> bool:
         """Write what changed: to the database record by record, and the settings
-        to disk. Never raises. False when the database did not take it; the change
-        stays, and the next save or refresh sends it again."""
+        to disk. Never raises. False when a database is set up and did not take it,
+        or cannot be asked now; the change stays, and the next save or refresh in
+        this process sends it again."""
         with self.lock:
             items = self.all()
             taken = True
@@ -153,6 +159,8 @@ class OwnedState:
                     LOG.warning("%s: not saved to the database, it is sent again later (%s)",
                                 self.key, type(error).__name__)
                     taken = False
+            elif getattr(self.records, "_backend_list", list)():
+                taken = False  # set up, but refused for now: nothing was sent
             self._write_settings()
             return taken
 

@@ -62,7 +62,11 @@ def peer_parts(peer: object) -> list[str] | None:
     parts = peer.split("::")
     if len(parts) == 5 and _COLLISION_SUFFIX.fullmatch(parts[4]):
         del parts[4]
-    return parts if len(parts) == 4 else None
+    # A field with a ":" at either end is where a client's own ":" ran into a separator
+    # and moved it.
+    if len(parts) != 4 or any(part.startswith(":") or part.endswith(":") for part in parts):
+        return None
+    return parts
 
 
 def _names(values: Collection[str], what: str) -> frozenset[str]:

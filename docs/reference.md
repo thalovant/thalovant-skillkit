@@ -700,9 +700,11 @@ The location `ovos-config` ships (Lawrence, Kansas) counts as no location at eve
 
 ### A person's list: `owned_state`
 
+**Do not adopt it yet.** A change or deletion the database has not taken is only held in memory as one: after a restart during an outage a cancelled or paused item can come back as it was, deleted items can return, and settings that are behind can be written back over the database. Fixing that needs unsent changes and deletions to be persisted.
+
 `OwnedState(skill, key, records, legacy=None, *, migrate=owner.migrate)` is the list alarm, reminder, timer and stopwatch each kept: in memory, in `settings[key]` and in a `records.RecordStore`. It writes records as it is given them; what an item means stays in the skill.
 
-- `all()` is the live list, `of(owner)` one owner's items (nobody's for `None`), `replace(items)` and `save()` write. Both return False, and never raise, when the database did not take the change; it is sent again later.
+- `all()` is the live list, `of(owner)` one owner's items (nobody's for `None`), `replace(items)` and `save()` write. Both return False, and never raise, when a database is set up and did not take the change or cannot be asked now; this process sends it again later.
 - `refresh(owner)` at the start of a turn reads what other pods did and returns `Refreshed(before, after)`, or None when nothing was replaced. A change not yet taken is sent first.
 - A database that was down at start is read, for everyone, at the first `refresh` that works, and merged: what was changed or added meanwhile stays, what was removed stays removed. An item that is only in the settings is kept, so one deleted by another pod during the outage can come back.
 - The records API skips owners its runtime does not serve (`default`, a preview visitor). Their items stay in the settings, marked under `<key>_kept_here`. Items such an owner had only in the settings before a skill took this up are not marked, and are replaced by the first read, as the skills do today.
@@ -718,12 +720,12 @@ The contract alarm, reminder and timer share with the apps: the state names, `pa
 
 ### Phrases the engine missed: `second_chance`
 
-`Phrases({"en": Lexicon.from_mapping(data), "fr": ...}, default="en")` matches a sentence to an authored phrase with the same content words. The word lists are the skill's, from its locale files; all four (`function_words`, `polite`, `openers`, `negations`) are required. A negated sentence, a phrase with a slot, and a form two commands share match nothing. Latin alphabet only. Without `default`, a language with no list matches nothing.
+`Phrases({"en": Lexicon.from_mapping(data), "fr": ...}, default="en")` matches a sentence to an authored phrase with the same content words. The word lists are the skill's, from its locale files; all four (`function_words`, `polite`, `openers`, `negations`) are required. A negated sentence (a negation may be several words), a phrase with a slot, and a form two commands share match nothing. Latin alphabet only. Without `default`, a language with no list matches nothing.
 
 ### Location and a direct request
 
 - `request_location.request_location(context, data=None)`: the first location a request carries under `location`, `client_location`, `browser_location` or `client.location`, or `{}`. The client's own word, and possibly an address: send on only what a service needs.
-- `direct_http.post_json(url, payload, *, headers=None, timeout=(3, 70), max_bytes=524288, accept=(200,))`: one POST with no proxy from the environment, no redirect followed and a bounded reply. It raises `ValueError` or `requests.RequestException`, and adds no credential. The City service is not in `service_auth.SERVICES`, so `is_service_url` says False for it.
+- `direct_http.post_json(url, payload, *, headers=None, timeout=(3, 70), max_bytes=524288, accept=(200,), send_token_to=None)`: one POST with no proxy from the environment, no redirect followed and a bounded reply; the body of a refused reply is not read. It raises `ValueError` or `requests.RequestException` and adds no credential. The kit's service token is taken off for any URL that is not one of the platform's services, unless the URL is exactly `send_token_to`. The City service is not in `service_auth.SERVICES`, so a skill that sends it the token has to name it there.
 
 ## Non-repeating choices
 

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import fakeredis
 import pytest
-from records_api_fake import TOKEN, URL, FakeRecordsApi
+from records_api_fake import TOKEN, URL, FakeRecordsApi, Response
 
 from thalovant_skillkit.owned_state import OwnedState
 from thalovant_skillkit.records import (
@@ -353,3 +353,19 @@ def test_once_the_store_takes_an_owner_everything_of_theirs_is_sent():
     assert state.save()
     assert [r["id"] for r in held(backend)] == ["1", "2"]
     assert sorted(a["id"] for a in state.refresh(OWNER).after) == ["1", "2"]
+
+
+def test_save_is_false_while_a_database_that_is_set_up_takes_nothing():
+    api, backend = serving(OWNER)
+    state = OwnedState(skill(), "alarms", records(backend=backend))
+    state.all()
+    api.answer = Response(403, {"detail": "no"})
+    assert not state.replace([alarm("a")])
+    # The store pauses after a refusal and counts as not set up: nothing is sent.
+    assert not state.replace([alarm("a"), alarm("b")])
+    assert not state.save()
+
+
+def test_save_is_true_with_no_database():
+    state = OwnedState(skill(), "alarms", records())
+    assert state.replace([alarm("a")]) and state.save()
