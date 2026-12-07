@@ -654,6 +654,50 @@ tell which screen asked. For a bus message you emit yourself, set
 `destination=[tap.peer]` and a `source` that is not that peer (`Tap.peer` is the
 screen the hub named, empty when it named none).
 
+## Helpers the skills share
+
+Things several skills had each written, in modules of their own: import them from the module (`from thalovant_skillkit.place import timezone_of`). They are new, so a skill that uses one needs the release that has it as its minimum.
+
+### Outside text that is long or structured: `outside_text`
+
+`safety.speakable` cleans one line of at most 2400 characters. These use it for the rest.
+
+- `speakable_long(value, lang=None, *, limit=None, lines=False)`: the whole of a longer text, cleaned in pieces. `limit` bounds what was written, and a cut ends with an ellipsis; without one, nothing past 100,000 characters is read. `lines=True` keeps line breaks and indentation. Closed HTML comments are removed first. A written backslash-n is a break unless a small letter follows it (`C:\new` stays).
+- `clean_data(value, lang=None, *, words=None, limit=500, lines=False, depth=8)`: every string and key of a JSON-like value. With `words={...}`, only the strings under those keys; the others are left exactly as the server sent them.
+- `matching_view(text)`: invisible characters out, then NFKC, for a skill's own checks. Not for speaking.
+- `dialog_safe(value, lang=None, *, limit=2400, lines=False)`: a cleaned value without `( ) [ ] { } |`, which OVOS's dialog renderer expands. A value that is not exactly a `str` is returned as it is.
+
+None of them redacts secrets.
+
+### A skill's own lines: `own_lines`
+
+Padatious cannot read a slotted line in Japanese, Chinese or Thai, or where a case ending is written onto the name. `restate(utterance, lang, locale_dir)`, `match`, `restate_message`, `match_message`, `as_intent(message, found)`, `phrasings`, `gated(lang)` and `wordless(lang)` read the sentence against the skill's own `.intent` lines and `.blacklist` files. `locale_dir` is the skill's.
+
+### Where the speaker is: `place`
+
+`timezone_of(message_or_context, *, setting=None, env="THALOVANT_DEFAULT_TIMEZONE")` returns a `ZoneInfo` and never raises. The order:
+
+1. `context.timezone`, then `context.tz`;
+2. the time zone of an attached location, the browser's first (`locations_of`), then `session.timezone` or `session.tz`;
+3. `setting`, the skill's operator setting, then the environment variable;
+4. the hub's configured location;
+5. UTC.
+
+The location `ovos-config` ships (Lawrence, Kansas) counts as no location at every step (`is_packaged_location`). `location_of(source, *, setting=None)` gives the best location itself, or None; `hub_location()` the hub's. A request's location is the client's own word: use it for a forecast or a clock, never to decide who is asking.
+
+### Turns: `turn`
+
+- `session_id(message_or_context, *, default=None)`: `context["session"]["session_id"]`, never `site_id` or `source`.
+- `first_utterance(message, accepts)`: the first transcription the predicate takes. Use it in both `can_answer` and the handler, so a claimed turn is not dropped.
+
+### Small things
+
+- `joining.list_text(items, lang, *, style="and")`: "A, B and C" or, with `style="or"`, "A, B or C", with CLDR's patterns. American English has the serial comma.
+- `cadence.repeat_cadence(utterance, aliases, lang)`: which `(canonical, alias)` the sentence says. An alias is whole words, so a table lists every form it means, plurals and case endings included.
+- `settings_store.persist_settings(skill)`: writes the settings if they changed. Call it after changing a list or dictionary inside them, which OVOS does not notice.
+- `spoken.spoken_int(value, lang, *, resources=None)` and `spoken.parser_lang(lang, resources=None)`: pass the skill's `SkillResources` so the parser reads the language the skill answers in.
+- `cards.clip(value, limit)` for a card field, and `cards.try_card(build, *args, **kwargs)`, which gives None instead of raising.
+
 ## Non-repeating choices
 
 Import `ShuffleBag` from

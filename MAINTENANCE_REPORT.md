@@ -1,3 +1,17 @@
+## 2026-12-07 — helpers the skills had each written
+
+On `feat/shared-skill-helpers`, on top of the review branch: new modules `outside_text`, `own_lines`, `place`, `turn`, `joining`, `cadence`, `settings_store`, `spoken` and `cards`, with tests and reference entries. No existing module changes. No version bump, and no skill adopts them: that needs a release and runtime images that carry it.
+
+Compared with the copies on the same inputs: `own_lines` reads 53,484 sentences exactly as the five current copies do; `matching_view`, `dialog_safe` and `spoken_int` gave the same answers as theirs; `speakable_long` matched the splitter copies except where a copy rewrites a written backslash-n, an arrow or a placeholder, or removes invisible characters for its redaction. Where `place`, `cadence`, `joining` and `clip` differ from a copy, the pull request says how.
+
+Not verified: no skill has run with these, and no live hub, device or service was used.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
+- **Actions Taken**: wrote the modules and tests on the branch and opened a pull request. Nothing was merged or released.
+- **Oversight**: the owner asked for the work; no person has reviewed the code yet.
+
 ## 2026-12-07 — what the review of 0.42.1 left open
 
 Done on `fix/review-2026-12-06`: the "SSML read by phoonnx" check accepts both French year spellings (checked with `ovos-date-parser` 0.41.6a4 and 15.0.0a1, `phoonnx` 1.96.2a2; no dependency pinned); a lookup with `timeout=None` gives `requests` 60 seconds; `post_json` refuses a reply over 2 MiB, with `max_bytes=` to ask for more; a hand-written `meta["display"]` is sent as written and warned about when a screen would likely drop it; documentation errors and gaps from the review. `www..evil.example` still passes `speakable`, but `tidy_sentence` no longer joins it into an address, so it was left.

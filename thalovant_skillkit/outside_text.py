@@ -1,0 +1,329 @@
+"""Outside text that is longer, deeper or differently shaped than one spoken line.
+
+`safety.speakable` cleans one line of at most 2400 characters. Skills that read a
+notes search, a log, a model's answer or a whole JSON reply each grew their own
+wrapper around it, and the wrappers drifted: one turned every written ``\\n`` into
+a space and broke ``C:\\new\\notes.txt``, others kept an HTML comment that was cut
+into two pieces. These are those wrappers, once.
+
+* `speakable_long`: any length, cleaned in pieces that are cut where nothing is
+  split, optionally keeping the lines.
+* `clean_data`: every string of a JSON-like value.
+* `matching_view`: the text as a skill's own check should read it.
+* `dialog_safe`: a value that may go into a dialog line OVOS expands.
+
+The cleaning itself is `safety.speakable`'s; nothing here decides what is unsafe.
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Collection
+
+from . import _outside
+
+#: Nothing beyond this many characters of a value is read by `speakable_long`,
+#: whatever the caller's limit.
+MAX_LONG_TEXT = 100_000
+#: Deeper than this, `clean_data` gives None.
+MAX_DEPTH = 8
+
+_ROOM = _outside.READ_AT_MOST
+_PIECE = 1000
+_ELLIPSIS = "\u2026"
+
+
+# -- cutting a long text ------------------------------------------------------------------
+#
+# A piece ends where a sentence does, else at a space, never inside a number and never between a
+# comparison sign and what it compares.
+
+_SENTENCE_END = re.compile(
+    r"[.!?\u2026][\"')\]\u00bb\u201d\u2019]*(?=\s)|[\u3002\uff01\uff1f\uff0c\u3001\uff1b]"
+)
+_SPACE = re.compile(r"\s")
+_SIGNS = ("<", ">", "=", "\u2264", "\u2265", "\u226e", "\u226f", "\uff1c", "\uff1e", "\ufe64",
+          "\ufe65")
+_ENTITY_SIGNS = ("&lt;", "&gt;", "&le;", "&ge;", "&lt", "&gt")
+_OPEN_TAG = re.compile(r"<[A-Za-z/!?][^<>]{0,200}$")
+#: A backslash written as a character reference. It is read before a long text is cut: the
+#: reference's ";" is a place to cut, which would take the backslash from the "n" after it.
+_SPELLED_BACKSLASH = re.compile(
+    r"&(?:amp;|#0*38;|#[xX]0*26;)*(?:#0*(?:92|65340)(?![0-9]);?"
+    r"|#[xX]0*(?:5[cC]|[fF]{2}3[cC])(?![0-9a-fA-F]);?|bsol;)"
+)
+#: Where a token ends: a space, or a mark that no name, path or number holds.
+_BREAK = re.compile(r"[\s,;=?!\"(){}\[\]<>|*]")
+#: Scripts written without spaces: between two of their letters is a place to cut.
+_BETWEEN_UNSPACED = re.compile(
+    "[\u0e01-\u0e5b\u3041-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]"
+    "(?=[\u0e01-\u0e2f\u0e3f-\u0e46\u3041-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+    "\U00020000-\U0003ffff])"
+)
+#: Scripts written without spaces: two of their letters may be put back side by side.
+_UNSPACED = re.compile(
+    "[\u0e01-\u0e5b\u0e81-\u0edf\u1000-\u109f\u1780-\u17b3\u17b6-\u17f9\u3041-\u30ff"
+    "\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3\uf900-\ufaff\U00020000-\U0003ffff]"
+)
+#: The signs the cleaner may say in words (an "&" may spell one), and a longest phrase.
+_MAY_GROW = ("<", ">", "\u2264", "\u2265", "\u2270", "\u2271", "\u226e", "\u226f", "\uff1c",
+             "\uff1e", "\ufe64", "\ufe65", "&")
+_PHRASE = 40
+_DOUBLED = re.compile(r"([\[\]])(?=\1)")
+#: A written line break: the two characters a JSON reply escaped twice leaves behind. Followed by
+#: a small letter it is part of a path ("C:\new") and is left alone, unless what follows is a
+#: "www." address.
+_LITERAL_BREAK = re.compile(r"\\n(?![a-z])|\\n(?=www[0-9]{0,3}\.)")
+
+
+def _parts_a_sign(text: str, at: int, back: int) -> bool:
+    head, tail = text[max(at - 220, 0):at].rstrip(), text[at:at + 60].lstrip()
+    before, after = head[len(head) - min(back, len(head)):], tail[:back]
+
+    def holds_a_sign(side: str) -> bool:
+        return any(sign in side.lower() for sign in (*_SIGNS, *_ENTITY_SIGNS) if sign != "=")
+
+    return (
+        head.endswith(_SIGNS) or head.lower().endswith(_ENTITY_SIGNS)
+        or tail.startswith(_SIGNS) or tail.lower().startswith(_ENTITY_SIGNS)
+        or bool(_OPEN_TAG.search(head))
+        # Some languages put the words after the value and its unit.
+        or holds_a_sign(before)
+        # A sign is said only beside a number, which may stand a unit or two ahead of it.
+        or (holds_a_sign(after) and any(char.isdecimal() for char in before))
+    )
+
+
+def _cut_point(text: str, size: int) -> int:
+    """Where the first piece of `text` ends: within `size` characters after a sentence, else at a
+    space, else where a token ends, and never inside one. A longer token is a piece of its own."""
+    for boundary, back in ((_SENTENCE_END, 0), (_SPACE, 30), (_SPACE, 0), (_BREAK, 30),
+                           (_BREAK, 0), (_BETWEEN_UNSPACED, 0)):
+        for match in reversed(list(boundary.finditer(text, 0, size))):
+            if match.end() >= size // 4 and not _parts_a_sign(text, match.end(), back):
+                return match.end()
+    # A short piece, or a sign parted from its number, before a token is parted.
+    ends = [match.end() for boundary in (_BREAK, _BETWEEN_UNSPACED)
+            for match in boundary.finditer(text, 0, size)]
+    if ends:
+        return max(ends)
+    found = _BREAK.search(text, size)
+    return found.end() if found else len(text)
+
+
+def _cut_in_a_word(piece: str, rest: str) -> bool:
+    """Whether a piece was cut where nothing ends. Its two sides are kept apart, since each was
+    cleaned alone and together they could spell an address or an entity."""
+    if not rest or piece[-1].isspace() or rest[0].isspace() or _SENTENCE_END.match(piece[-1]):
+        return False
+    return not (_UNSPACED.match(piece[-1]) and _UNSPACED.match(rest[0]))
+
+
+def _words(text: str, lang: str | None) -> str:
+    return _outside.speakable(text, _ROOM, _ROOM, lang)
+
+
+def _grown(piece: str) -> int:
+    return len(piece) + _PHRASE * sum(map(piece.count, _MAY_GROW))
+
+
+def _whole(piece: str, lang: str | None) -> str:
+    """One piece as words, in smaller pieces still if the words might not all fit."""
+    half = len(piece) // 2
+    parts = len(piece) > 100 and _cut_point(piece, half) < len(piece)
+    if len(piece) > _ROOM and not parts:
+        return _ELLIPSIS  # one token longer than the cleaner reads: no words, and not cut in two
+    if _grown(piece) > _ROOM and parts:
+        return _pieces(piece, lang, half)
+    said = _words(piece, lang)
+    filled = len(said) > _ROOM - 100 or (
+        said.endswith(_ELLIPSIS) and not piece.rstrip().endswith((_ELLIPSIS, "..."))
+    )
+    return _pieces(piece, lang, half) if filled and parts else said
+
+
+def _pieces(value: str, lang: str | None, size: int) -> str:
+    said = ""
+    gap = False
+    rest = value
+    while rest:
+        at = len(rest) if len(rest) <= size else _cut_point(rest, size)
+        piece, rest = rest[:at], rest[at:]
+        gap = gap or piece[:1].isspace()
+        part = _whole(piece, lang)
+        if part:
+            said += (" " if said and gap else "") + part
+            gap = False
+        gap = gap or piece[-1:].isspace() or _cut_in_a_word(piece, rest)
+    return said
+
+
+def _without_comments(text: str) -> str:
+    """`text` without its closed HTML comments, taken out before it is cut into lines or pieces,
+    which would otherwise leave the two ends of one apart and its words to be read."""
+    if "<!--" not in text:
+        return text
+    kept: list[str] = []
+    at = 0
+    while True:
+        start = text.find("<!--", at)
+        end = text.find("-->", start + 4) if start >= 0 else -1
+        if end < 0:
+            kept.append(text[at:])
+            return "".join(kept)
+        kept.append(text[at:start])
+        kept.append(" ")
+        at = end + 3
+
+
+def _hides_an_address(text: str) -> bool:
+    """Whether a written "\\n" is all that keeps a "www." address in `text` from being one: the
+    cleaner reads "nwww." as no address, and a renderer makes a line break of the two."""
+    return re.search(r"(?i)\\nwww[0-9]{0,3}\.", matching_view(text)) is not None
+
+
+def _one_line(value: str, lang: str | None) -> str:
+    def clean(text: str) -> str:
+        # Short enough to be read whole, which sees more than pieces do.
+        if _grown(text) <= _ROOM - 100:
+            return _words(text, lang)
+        said = _pieces(text, lang, _PIECE)
+        # Two pieces side by side must not spell what neither of them held.
+        return _DOUBLED.sub(r"\1 ", said.replace("://", " "))
+
+    value = _LITERAL_BREAK.sub(" ", _SPELLED_BACKSLASH.sub(r"\\", value))
+    said = clean(value)
+    if _hides_an_address(said):
+        said = clean(said.replace("\\n", " "))
+        if _hides_an_address(said):  # not reached by any input known
+            said = clean(said.replace("\\", " "))
+    return said
+
+
+def speakable_long(value: object, lang: str | None = None, *, limit: int | None = None,
+                   lines: bool = False) -> str:
+    """The whole of a longer outside text as words; "" for anything that is not text.
+
+    `limit` bounds what was written, not what is said: a sign said in words does
+    not cut a text that fit. A text that had to be cut ends with an ellipsis.
+    `limit=None` cuts nothing short of `MAX_LONG_TEXT` characters. `lines=True`
+    keeps the line breaks and the indentation; otherwise the answer is one line.
+    `lang` is the language of the reply.
+    """
+    if not isinstance(value, str):
+        return ""
+    value = str.__str__(value)
+    if limit is not None:
+        limit = max(0, int(limit))
+        if not limit:
+            return ""
+    ceiling = MAX_LONG_TEXT if limit is None else min(MAX_LONG_TEXT, max(4 * limit, _ROOM))
+    fits = limit is not None and len(value) <= limit
+    cut = len(value) > ceiling
+    if cut:
+        space = value.rfind(" ", int(ceiling * 0.9), ceiling)
+        value = value[:space if space > 0 else ceiling]
+    value = _without_comments(value)
+    if lines:
+        kept: list[str] = []
+        for raw in value.splitlines():
+            said = _one_line(raw, lang)
+            if said:
+                indent = raw[:len(raw) - len(raw.lstrip(" \t"))].expandtabs(4)[:32]
+                kept.append(indent + said)
+            elif kept and kept[-1]:
+                kept.append("")
+        text = "\n".join(kept).rstrip("\n")
+    else:
+        text = _one_line(" ".join(value.split()), lang)
+    if limit is None:
+        return text + _ELLIPSIS if cut and not text.endswith(_ELLIPSIS) else text
+    room = max(limit, min(len(text), 8 * limit)) if fits else limit
+    if len(text) <= room and not cut:
+        return text
+    head = text[:room - 1]
+    space = max(head.rfind(" "), head.rfind("\n"))
+    if len(text) > len(head) and space >= (room - 1) * 0.6:
+        head = head[:space]
+    return head.rstrip(" \n,;:.-" + _ELLIPSIS) + _ELLIPSIS
+
+
+def clean_data(value: object, lang: str | None = None, *, words: Collection[str] | None = None,
+               limit: int = 500, lines: bool = False, depth: int = MAX_DEPTH) -> object:
+    """A JSON-like value from outside with its strings cleaned by `speakable_long`.
+
+    With `words=None`, every string is cleaned, and so is every key. With
+    `words`, only the strings found under those keys (also in a list under one)
+    are cleaned and everything else is left as written: name every key whose text
+    is spoken or shown, because the others are not safe to say. Numbers, booleans
+    and None are kept, tuples come back as lists, and anything else, or anything
+    deeper than `depth`, is None.
+    """
+    wanted = None if words is None else frozenset(words)
+
+    def read(item: object, chosen: bool, level: int) -> object:
+        if item is None or isinstance(item, (bool, int, float)):
+            return item
+        if level > depth:
+            return None
+        if isinstance(item, str):
+            if chosen:
+                return speakable_long(item, lang, limit=limit, lines=lines)
+            return item
+        if isinstance(item, (list, tuple)):
+            return [read(entry, chosen, level + 1) for entry in item]
+        if isinstance(item, dict):
+            if wanted is None:
+                return {speakable_long(str(key), lang, limit=120): read(entry, True, level + 1)
+                        for key, entry in item.items()}
+            return {key: read(entry, key in wanted, level + 1) for key, entry in item.items()}
+        return None
+
+    return read(value, wanted is None, 0)
+
+
+#: What shows nothing and cannot keep two letters apart for a reader: variation selectors,
+#: fillers, the other ignorable code points and noncharacters. Format characters (zero-width,
+#: soft hyphen, direction marks) are left out by category.
+_UNSEEN = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u3164\ufe00-\ufe0f\uffa0"
+    "\ufff0-\ufff8\ufffe\uffff\ufdd0-\ufdef\U000e0000-\U000e0fff]"
+)
+
+
+def matching_view(text: object) -> str:
+    """`text` as a check of a skill's own should read it: invisible characters left
+    out, then compatibility forms folded (NFKC). For looking, never for speaking:
+    the cleaner keeps these characters, so "pass\\u200bword" is spoken as written."""
+    if not isinstance(text, str):
+        return ""
+    seen = "".join(char for char in _UNSEEN.sub("", text) if unicodedata.category(char) != "Cf")
+    return unicodedata.normalize("NFKC", seen)
+
+
+#: What OVOS's dialog renderer expands, "(a|b)" and "[x]", and what `str.format` reads.
+_DIALOG_MARKS = re.compile(r"[()\[\]{}]")
+
+
+def dialog_safe(value: object, lang: str | None = None, *, limit: int = _ROOM,
+                lines: bool = False) -> object:
+    """Outside text as a value for a dialog line, whoever renders it.
+
+    OVOS's own renderer expands `(a|b)` and `[x]` after filling the values in, so
+    a few dozen groups in one answer exhaust the process, and some builds refuse
+    a stray bracket or pipe. The value is cleaned, loses those marks, and is
+    cleaned again until it holds none, because taking one out brings together
+    what the cleaner saw apart. Anything that is not exactly a `str` (a number,
+    an `ssml.Speech`, a spelled-out code) is returned as it is, so it must not
+    hold outside text.
+    """
+    if type(value) is not str:
+        return value
+    said = speakable_long(value, lang, limit=limit, lines=lines)
+    for _ in range(4):
+        bare = _DIALOG_MARKS.sub("", said).replace("|", " ").replace("://", " ")
+        if bare == said:
+            return said
+        said = speakable_long(bare, lang, limit=max(4 * len(bare), _ROOM), lines=lines)
+    # Not reached by any input known: only letters, digits and spaces are left.
+    return " ".join("".join(char if char.isalnum() else " " for char in said).split())

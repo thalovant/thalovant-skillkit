@@ -4,6 +4,16 @@
 
 Fixes from a review of 0.42.1 for security, speed and accuracy. The Python floor is unchanged.
 
+### Helpers the skills had each written
+
+New modules, so a hub upgraded in place gets them whole. Nothing existing changes, nothing is exported from the package itself, and no skill uses them yet: that needs a release and runtime images that carry it. `docs/reference.md`, "Helpers the skills share".
+
+- **`outside_text`**: `speakable_long` (outside text of any length, in pieces cut where nothing is split, optionally keeping lines), `clean_data`, `matching_view`, `dialog_safe`.
+- **`own_lines`**: reading a sentence back against a skill's own intent lines, for languages written without spaces or with case endings.
+- **`place`**: one order for the speaker's location and time zone, with the packaged OVOS location counted as none.
+- **`turn`**: `session_id`, `first_utterance`.
+- **`joining.list_text`**, **`cadence.repeat_cadence`** (whole words), **`settings_store.persist_settings`**, **`spoken.spoken_int` and `parser_lang`**, **`cards.clip` and `try_card`**.
+
 ### Screens
 
 - **Fix: a reply to a tap on a card never reached the screen.** `speak`, `speak_dialog` and `speak_to` from a tap handler are now addressed to the screen the hub named, and only to it. Handlers still receive the message as it arrived. `Tap.peer` is new. Not yet tried on a live hub.
