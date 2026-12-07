@@ -472,3 +472,12 @@ def test_an_excluded_layout_is_not_in_the_wheel(skill):
                       '[tool.setuptools.exclude-package-data]\n'
                       'thalovant_skill_demo = ["gui/thalovant/*"]\n')
     assert len(check_layouts(skill)) == 1
+
+
+def test_an_excluded_layout_is_not_in_a_wheel_built_with_setuptools_scm(skill):
+    _layout(skill)
+    _pyproject(skill, '[build-system]\nrequires = ["setuptools", "setuptools-scm"]\n'
+                      'build-backend = "setuptools.build_meta"\n'
+                      '[tool.setuptools.exclude-package-data]\n'
+                      'thalovant_skill_demo = ["gui/thalovant/*"]\n')
+    assert len(check_layouts(skill)) == 1

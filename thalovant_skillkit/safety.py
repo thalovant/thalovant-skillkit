@@ -212,11 +212,14 @@ _NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
 
 def _may_carry_to_metadata(address) -> bool:
     """Whether a local translator could take `address` to a metadata or link-local one, read
-    with a /96 prefix or a /48 one (RFC 6052). Which it is cannot be told from the address."""
+    with each prefix length the block holds: /48, /56, /64 or /96 (RFC 6052). Which one the
+    network uses cannot be told from the address."""
     if address.version != 6 or address not in _NAT64_LOCAL:
         return False
     packed = address.packed
-    targets = (packed[-4:], packed[6:8] + packed[9:11])
+    # Byte 8 is reserved, so the shorter prefixes split the IPv4 address around it.
+    targets = (packed[6:8] + packed[9:11], packed[7:8] + packed[9:12],
+               packed[9:13], packed[12:])
     return any(target.is_link_local or target in _METADATA
                for target in map(ipaddress.IPv4Address, targets))
 

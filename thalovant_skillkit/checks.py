@@ -604,12 +604,12 @@ def _in_wheel(skill_root: Path, package: Path, relative: str) -> bool:
     backend = build.get("build-backend", "")
     if backend and not backend.startswith("setuptools"):
         return True
-    if any("setuptools" in need and "scm" in need for need in build.get("requires", [])):
-        return True
     setuptools = project.get("tool", {}).get("setuptools", {})
     # An exclusion wins over every way in.
     if _declared(setuptools.get("exclude-package-data"), package, relative):
         return False
+    if any("setuptools" in need and "scm" in need for need in build.get("requires", [])):
+        return True
     if _declared(setuptools.get("package-data"), package, relative):
         return True
     setup = _read(skill_root / "setup.py")

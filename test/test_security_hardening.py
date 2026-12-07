@@ -280,8 +280,12 @@ def test_a_response_double_that_never_ran_its_init_is_read(monkeypatch):
     ("64:ff9b:1::c0a8:10a", False),  # a /96 inside the block carrying the same
     ("64:ff9b:1:a9fe:a9:fe00::", True),  # a /48 layout carrying the metadata address
     ("64:ff9b:1::a9fe:a9fe", True),
+    ("64:ff9b:1:a9:fe:a9fe::", True),  # a /56 layout carrying the metadata address
+    ("64:ff9b:1:0:a9:fea9:fe00:0", True),  # a /64 layout carrying it
+    ("64:ff9b:1:c0:a8:10a::", False),  # a /56 layout carrying 192.168.1.10
+    ("64:ff9b:1:0:c0:a801:a00:0", False),  # a /64 layout carrying it
 ])
-def test_the_local_translation_block_is_read_both_ways(address, refused):
+def test_the_local_translation_block_is_read_in_every_layout(address, refused):
     import ipaddress
 
     assert bool(address_problem(ipaddress.ip_address(address))) is refused
