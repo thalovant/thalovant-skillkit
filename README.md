@@ -39,6 +39,10 @@ This example pins SkillKit 0.42.1. `--pre` allows the current OVOS prerelease
 stack; see the [reference](docs/reference.md#tested-ovos-environments) for legacy
 Workshop 8 compatibility.
 
+`new` writes the version you have installed as your skill's minimum. A hub whose
+runtime ships an older SkillKit cannot install it, so lower the minimum to the
+oldest version that has what you use.
+
 You should have a fallback skill with **five passing tests**, English and French
 locale resources, package metadata, and a GitHub test workflow. The check reports
 `ok: thalovant-skill-garden-watering keeps its contracts`. This scaffold uses

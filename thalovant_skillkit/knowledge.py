@@ -353,7 +353,7 @@ def _from_requests(response) -> bool:
     """Whether `requests` made this reply from a connection. A skill's test double is read as
     it always was: a `Mock` has every method, `iter_content` among them, and a `Response`
     built by hand has no connection to read."""
-    return issubclass(type(response), _RESPONSE) and response.raw is not None
+    return issubclass(type(response), _RESPONSE) and getattr(response, "raw", None) is not None
 
 
 def _chunks(response, size: int) -> Iterator[bytes]:

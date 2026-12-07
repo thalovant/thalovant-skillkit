@@ -1191,7 +1191,10 @@ class RecordStore:
             if not isinstance(record, dict):
                 raise RecordStoreError("a record is not a dict")
             try:
-                body = _body(record, strict)
+                # A record with no id is judged as it always was, whatever the database: one
+                # already stored must not stop the saves that leave it alone.
+                has_id = record.get(self.id_field) not in (None, "")
+                body = _body(record, strict and has_id)
                 slot = (self.owner_key_of(record), self._id_of(record, body))
             except _Unstorable as error:
                 rid = record.get(self.id_field)

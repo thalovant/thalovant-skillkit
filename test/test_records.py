@@ -482,6 +482,16 @@ def test_an_id_only_a_strict_database_refuses_is_still_deleted_from_the_others()
     assert [r["id"] for r in make(loose, scope="alarm").load_all()] == ["2"]
 
 
+@pytest.mark.parametrize("odd", ["a\x00b", float("nan")], ids=["nul", "nan"])
+def test_an_id_less_record_already_stored_does_not_block_a_strict_store(odd):
+    loose = MemoryBackend()
+    held = [{"owner": "anna", "score": odd}]
+    make(loose).save_changes([], held)  # as 0.42.1 could leave it
+    store = make(StrictBackend())
+    assert store.save_changes(held, [*held, rec("bob", "2")]).puts == 1
+    assert store.save_changes([*held, rec("bob", "2")], held).deletes == 1
+
+
 def test_the_text_backslash_u0000_is_not_a_nul():
     store = make(StrictBackend())
     assert store.save_changes([], [rec("anna", "1", text="\\u0000")]).puts == 1

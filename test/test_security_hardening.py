@@ -252,3 +252,24 @@ def test_a_reply_built_by_hand_is_read_as_it_always_was(monkeypatch, kind):
             ask()
     else:
         assert ask() == {"text": "ada"}
+
+
+def test_a_response_double_that_never_ran_its_init_is_read(monkeypatch):
+    class Bare(requests.Response):
+        status_code = 200
+
+        def __init__(self):
+            pass
+
+        def raise_for_status(self):
+            pass
+
+        def json(self, **kwargs):
+            return {"text": "ada"}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(knowledge.requests, "post", lambda *a, **k: Bare())
+    assert knowledge.ask_service(service_url="http://k", request_payload={}, headers={},
+                                 timeout=1) == {"text": "ada"}
