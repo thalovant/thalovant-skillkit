@@ -83,6 +83,20 @@ Documentation = "https://docs.thalovant.com/developers/writing-a-skill"
 Source = "https://github.com/thalovant/thalovant-skillkit"
 Issues = "https://github.com/thalovant/thalovant-skillkit/issues"
 
+# What the test suite needs beyond the package: the record backends it drives
+# with fakes or scratch servers, and the linter. `uv run` installs this group by
+# default; CI installs the same names with pip.
+[dependency-groups]
+dev = [
+    "fakeredis>=2",
+    "lupa>=2",
+    "psycopg[binary]>=3",
+    "pytest>=8",
+    "pytest-timeout>=2",
+    "redis>=5",
+    "ruff>=0.6",
+]
+
 [tool.setuptools.packages.find]
 include = ["thalovant_skillkit*"]
 
