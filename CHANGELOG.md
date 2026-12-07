@@ -19,11 +19,11 @@ New modules again; nothing existing changes and no skill uses them yet. `docs/re
 
 New modules, so a hub upgraded in place gets them whole. Nothing existing changes, nothing is exported from the package itself, and no skill uses them yet: that needs a release and runtime images that carry it. `docs/reference.md`, "Helpers the skills share".
 
-- **`outside_text`**: `speakable_long` (outside text of any length, in pieces cut where nothing is split, optionally keeping lines), `clean_data`, `matching_view`, `dialog_safe`.
+- **`outside_text`**: `speakable_long` (outside text of any length, in pieces cut where nothing is split, optionally keeping lines), `clean_data`, `matching_view`, `dialog_safe`. As in `safety.speakable`, the second argument is the limit and `lang` is named.
 - **`own_lines`**: reading a sentence back against a skill's own intent lines, for languages written without spaces or with case endings.
 - **`place`**: one order for the speaker's location and time zone, with the packaged OVOS location counted as none.
 - **`turn`**: `session_id`, `first_utterance`.
-- **`joining.list_text`**, **`cadence.repeat_cadence`** (whole words), **`settings_store.persist_settings`**, **`spoken.spoken_int` and `parser_lang`**, **`cards.clip` and `try_card`**.
+- **`joining.list_text`**, **`cadence.repeat_cadence`** (whole words), **`settings_store.persist_settings`** (compares with the settings file), **`spoken.spoken_int` and `parser_lang`**, **`cards.clip` and `try_card`**.
 
 ### Screens
 
@@ -48,9 +48,9 @@ New modules, so a hub upgraded in place gets them whole. Nothing existing change
 - **Fix: a client's `lang` was cached without bound.** `message_lang` ignores a value that is not a string or is longer than 64 characters (a number or a list raised `TypeError`), and each `SkillResources` remembers at most 256 requested languages.
 - **Fix: a hub `QUERY`, which carries a `query_id` and no label, was read as the local owner.** `owner_of` now answers None for it.
 - **Fix: `RequestBudget.read` did not see its deadline while a server sent a byte at a time**, and `JsonServiceClient.post` raised on some failures, accepted `file:` and `data:` URLs. A cut-off body is refused, `post` returns None, and only `http` and `https` are opened.
-- **Fix: knowledge replies were unbounded.** `ask_service` refuses more than 2 MiB (`ValueError`), a reader nobody is waiting for stops at its next chunk, and a streamed lookup ends after 60 seconds, or the caller's `timeout` if that is a longer number, up to an hour (`requests.Timeout`). The plain request is now made with `stream=True`: a hand-written test double of `requests.post` must accept it. A double that stands in for the reply (a `Mock`) is read as before.
+- **Fix: knowledge replies were unbounded.** `ask_service` refuses more than 2 MiB (`ValueError`), the body of a redirect included, a reader nobody is waiting for stops at its next chunk, and a streamed lookup ends after 60 seconds, or the caller's `timeout` if that is a longer number, up to an hour (`requests.Timeout`). The plain request is now made with `stream=True`: a hand-written test double of `requests.post` must accept it. A double that stands in for the reply (a `Mock`) is read as before.
 - **Fix: a lookup with no `timeout` could be held for good by a service that stopped sending.** `ask_service` (so `knowledge_reply` and `knowledge_answer`) gives `requests` 60 seconds where the caller gave None, also for one half of a pair.
-- **Changed: `post_json` refuses a reply over 2 MiB** (it had no limit) and answers None without asking again; `max_bytes=` asks for more. The body of a redirect, which `requests` reads whole before following, is held to the same limit, through a response hook beside the session's own. A caller's own client is called as before.
+- **Changed: `post_json` refuses a reply over 2 MiB** (it had no limit) and answers None without asking again; `max_bytes=` asks for more. The body of a redirect, which `requests` reads whole before following, is held to the same limit, through a response hook beside the session's own. A caller's own client is called as before. `max_bytes=None` is the usual limit.
 - **Fix: `url_problem` and `normalize_base_url` could read a different host from the one a client would dial** (a backslash in the host part, a percent-encoded host). Both refuse such a URL. `address_problem` judges 6to4 and `64:ff9b::/96` NAT64 addresses by the IPv4 address they carry, refuses an address of the local-use NAT64 block that could carry to a metadata or link-local one, and refuses one more cloud metadata address. These were checked by parsing only, with no connection made.
 - **Fix: `tidy_sentence` could join `www..evil.example` into an address.** A doubled full stop is mended only where a sentence ends.
 - `check --fleet-only`'s help names the intent-template check it also runs.

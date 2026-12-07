@@ -346,6 +346,15 @@ def _with_pending_card(meta: dict | None) -> dict | None:
     return display.attach(meta, pending()) if pending is not None else meta
 
 
+def _built_here(entry: Any) -> bool:
+    try:
+        from . import display
+    except ImportError:  # pragma: no cover - a kit without screens
+        return False
+    built = getattr(display, "built", None)  # an older `display` still loaded has none
+    return built is not None and built(entry)
+
+
 def _warn_about_card(meta: dict | None) -> None:
     try:
         from . import display
@@ -423,6 +432,7 @@ def speak_to(
         raise RuntimeError("speak_to needs a bus: this skill is not bound to one")
     if "display" not in (meta or {}):
         meta = _with_pending_card(meta)
+    ours = _built_here((meta or {}).get("display"))  # asked before cleaning makes a copy
     if untrusted:
         meta = {**(meta or {}), UNTRUSTED_META_KEY: True}
         entry = meta.get("display")
@@ -434,7 +444,8 @@ def speak_to(
                 meta["display"] = cleaned
         if isinstance(written, str):
             written = _outside_text(written, lang) or None
-    _warn_about_card(meta)
+    if not ours:
+        _warn_about_card(meta)
     return emit_speech(skill, message, text, lang=lang,
                        expect_response=expect_response, written=written, meta=meta,
                        wait=wait, ssml=ssml)

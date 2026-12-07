@@ -347,6 +347,7 @@ MAX_REPLY_BYTES = 2 * 1024 * 1024
 MAX_LOOKUP_SECONDS = 60.0
 #: Held here: a test may patch `requests`.
 _RESPONSE = requests.Response
+_SESSION_REQUEST = requests.Session.request
 
 
 def _from_requests(response) -> bool:
@@ -511,10 +512,33 @@ def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: di
         events.put(("raise", error))
 
 
+def _bound_redirect(response, **_: object) -> None:
+    """A response hook. `requests` reads a redirect's body whole before it follows, `stream=True`
+    or not; this runs first, reads it no further than a reply, and leaves nothing to read."""
+    if not (_from_requests(response) and response.is_redirect):
+        return
+    try:
+        for _chunk in _chunks(response, 64 * 1024):
+            pass
+    except ValueError:
+        response.close()
+        raise
+    response._content, response._content_consumed = b"", True
+
+
+def _redirect_hooks() -> dict:
+    """The hook for the post about to be made, if that is `requests`' own: a patched
+    `requests.post` or `Session.request` is called with the arguments it always had."""
+    if requests.post is requests.api.post and requests.Session.request is _SESSION_REQUEST:
+        return {"hooks": {"response": [_bound_redirect]}}
+    return {}
+
+
 def _post(url: str, request_payload: dict, headers: dict[str, str], timeout: float,
           **options):
     """One POST, and one more after a 401 if the token file now holds another token."""
     timeout = _transport_timeout(timeout)
+    options.update(_redirect_hooks())
     response = requests.post(url, json=request_payload, headers=headers, timeout=timeout,
                              **options)
     fresh = retry_headers(url, headers, getattr(response, "status_code", None))

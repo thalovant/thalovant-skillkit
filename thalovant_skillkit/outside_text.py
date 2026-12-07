@@ -12,7 +12,9 @@ into two pieces. These are those wrappers, once.
 * `matching_view`: the text as a skill's own check should read it.
 * `dialog_safe`: a value that may go into a dialog line OVOS expands.
 
-The cleaning itself is `safety.speakable`'s; nothing here decides what is unsafe.
+The cleaning itself is `safety.speakable`'s, and as there the second argument is the
+limit and the language is named. What is added: an address that only the joining of two
+pieces, or the closing up of a sentence, would spell is removed too.
 """
 from __future__ import annotations
 
@@ -220,10 +222,36 @@ def _without_tags(text: str, *, over_lines: bool = False) -> str:
     return text
 
 
+#: What tidying a finished sentence closes up: two full stops, and a comma before a mark.
+_CLOSED_UP = (
+    (re.compile(r"(?<!\.)\.\.(?!\.)"), "."),
+    (re.compile(r"[,\uff0c\u3001]\s*(?=[.,?!:;\u3002\uff0c\u3001\uff1f\uff01\uff1a\uff1b])"), ""),
+)
+
+
+def _addresses_out(text: str) -> str:
+    # The cleaner's own two steps, private names of 0.41.0 on.
+    return _outside._break_schemes(_outside._remove_www(text))
+
+
+def _no_address(said: str) -> str:
+    """`said` without an address its pieces spell side by side, or that closing it up would
+    ("www..host", "www.host,.tld"). Anything else is left as it was written."""
+    found = _addresses_out(said)
+    closed = found
+    for pattern, put in _CLOSED_UP:
+        closed = pattern.sub(put, closed)
+    if closed != found:
+        opened = _addresses_out(closed)
+        if opened != closed:
+            found = opened
+    return said if found == said else " ".join(found.split())
+
+
 def _hides_an_address(text: str) -> bool:
     """Whether a written "\\n" is all that keeps a "www." address in `text` from being one: the
     cleaner reads "nwww." as no address, and a renderer makes a line break of the two."""
-    return re.search(r"(?i)\\nwww[0-9]{0,3}\.", matching_view(text)) is not None
+    return re.search(r"(?i)\\nwww[0-9]{0,3}\.", _folded(text)) is not None
 
 
 def _one_line(value: str, lang: str | None) -> str:
@@ -242,15 +270,71 @@ def _one_line(value: str, lang: str | None) -> str:
         said = clean(said.replace("\\n", " "))
         if _hides_an_address(said):  # not reached by any input known
             said = clean(said.replace("\\", " "))
-    return said
+    return _no_address(said)
 
 
-def speakable_long(value: object, lang: str | None = None, *, limit: int | None = None,
+# -- cutting what is said ----------------------------------------------------------------------
+
+#: Chinese and Japanese numerals: two of them side by side are one number.
+_NUMERALS = frozenset(
+    "\u3007\u96f6\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341\u767e\u5343\u4e07\u842c\u4ebf"
+    "\u5104\u5146\u4e24\u5169\u70b9\u9ede"
+)
+_UNSPACED_MARK = re.compile("[\u3002\uff01\uff1f\uff0c\u3001\uff1b]")
+_MARK = re.compile(r"[,;=?!\"(){}\[\]<>|*]")
+_GAP = re.compile(r"\s+")
+_TOKEN = re.compile(r"\S*")
+
+
+def _inside_a_number(text: str, at: int) -> bool:
+    """Whether a cut at `at` parts the groups of a number ("1 000 000")."""
+    head, tail = text[max(at - 8, 0):at].rstrip(), text[at:at + 8].lstrip()
+    return head[-1:].isdecimal() and tail[:1].isdecimal()
+
+
+def _shortened(text: str, room: int) -> str:
+    """At most `room` characters of `text`, ending where nothing is parted: at a space,
+    between two letters of a script written without spaces, or else after a mark that does
+    not stand inside a number. A word of letters alone may be cut. A number, an address or
+    a code is kept whole or left out, because its first half can be another one."""
+    if len(text) <= room:
+        return text
+    best = 0
+    for gap in _GAP.finditer(text, 0, room + 1):
+        if not _inside_a_number(text, gap.start()):
+            best = gap.start()
+    for found in _BETWEEN_UNSPACED.finditer(text, 0, room + 1):
+        at = found.end()
+        if best < at <= room and not (text[at - 1] in _NUMERALS and text[at] in _NUMERALS):
+            best = at
+    for found in _UNSPACED_MARK.finditer(text, 0, room):
+        at = found.end()
+        if at > best and not (text[at - 2:at - 1].isdecimal() and text[at:at + 1].isdecimal()):
+            best = at
+    if best < room * 0.6:  # no space near the end: a mark, as in a document written tight
+        for found in _MARK.finditer(text, 0, room):
+            at = found.end()
+            if at > best and not (text[at - 2:at - 1].isdecimal() and text[at:at + 1].isdecimal()):
+                best = at
+    if best >= room * 0.6:
+        return text[:best]
+    start = best
+    while start < len(text) and text[start].isspace():
+        start += 1
+    word = _TOKEN.match(text, start).group().rstrip(".,;:!?\"')\u2026")
+    letters = all(unicodedata.category(char)[0] in "LM" and char not in _NUMERALS
+                  for char in word)
+    return text[:room] if word and letters else text[:best]
+
+
+def speakable_long(value: object, limit: int | None = None, *, lang: str | None = None,
                    lines: bool = False) -> str:
     """The whole of a longer outside text as words; "" for anything that is not text.
 
     `limit` bounds what was written, not what is said: a sign said in words does
-    not cut a text that fit. A text that had to be cut ends with an ellipsis.
+    not cut a text that fit. A text that had to be cut ends with an ellipsis, and
+    is cut between words: a number or a code too long for the limit is left out,
+    never shortened.
     `limit=None` cuts nothing short of `MAX_LONG_TEXT` characters. `lines=True`
     keeps the line breaks and the indentation; otherwise the answer is one line.
     `lang` is the language of the reply.
@@ -266,8 +350,7 @@ def speakable_long(value: object, lang: str | None = None, *, limit: int | None 
     fits = limit is not None and len(value) <= limit
     cut = len(value) > ceiling
     if cut:
-        space = value.rfind(" ", int(ceiling * 0.9), ceiling)
-        value = value[:space if space > 0 else ceiling]
+        value = _shortened(value, ceiling)
     value = _without_comments(value)
     if lines:
         value = _without_tags(value, over_lines=True)
@@ -287,15 +370,13 @@ def speakable_long(value: object, lang: str | None = None, *, limit: int | None 
     room = max(limit, min(len(text), 8 * limit)) if fits else limit
     if len(text) <= room and not cut:
         return text
-    head = text[:room - 1]
-    space = max(head.rfind(" "), head.rfind("\n"))
-    if len(text) > len(head) and space >= (room - 1) * 0.6:
-        head = head[:space]
+    head = _addresses_out(_shortened(text, room - 1))  # a cut must not leave one
     return head.rstrip(" \n,;:.-" + _ELLIPSIS) + _ELLIPSIS
 
 
-def clean_data(value: object, lang: str | None = None, *, words: Collection[str] | None = None,
-               limit: int = 500, lines: bool = False, depth: int = MAX_DEPTH) -> object:
+def clean_data(value: object, limit: int = 500, *, lang: str | None = None,
+               words: Collection[str] | None = None, lines: bool = False,
+               depth: int = MAX_DEPTH) -> object:
     """A JSON-like value from outside with its strings cleaned by `speakable_long`.
 
     With `words=None`, every string is cleaned, and so is every key. With
@@ -303,8 +384,10 @@ def clean_data(value: object, lang: str | None = None, *, words: Collection[str]
     are cleaned and everything else is left as written: name every key whose text
     is spoken or shown, because the others are not safe to say. Numbers, booleans
     and None are kept, tuples come back as lists, and anything else, or anything
-    deeper than `depth`, is None.
+    deeper than `depth`, is None. One key given as a string is a `TypeError`.
     """
+    if isinstance(words, (str, bytes)):
+        raise TypeError("words is a collection of keys, such as {'title'}, not one string")
     wanted = None if words is None else frozenset(words)
 
     def read(item: object, chosen: bool, level: int) -> object:
@@ -314,13 +397,13 @@ def clean_data(value: object, lang: str | None = None, *, words: Collection[str]
             return None
         if isinstance(item, str):
             if chosen:
-                return speakable_long(item, lang, limit=limit, lines=lines)
+                return speakable_long(item, limit, lang=lang, lines=lines)
             return item
         if isinstance(item, (list, tuple)):
             return [read(entry, chosen, level + 1) for entry in item]
         if isinstance(item, dict):
             if wanted is None:
-                return {speakable_long(str(key), lang, limit=120): read(entry, True, level + 1)
+                return {speakable_long(str(key), 120, lang=lang): read(entry, True, level + 1)
                         for key, entry in item.items()}
             return {key: read(entry, key in wanted, level + 1) for key, entry in item.items()}
         return None
@@ -340,9 +423,12 @@ _UNSEEN = re.compile(
 def matching_view(text: object) -> str:
     """`text` as a check of a skill's own should read it: invisible characters left
     out, then compatibility forms folded (NFKC). For looking, never for speaking:
-    the cleaner keeps these characters, so "pass\\u200bword" is spoken as written."""
-    if not isinstance(text, str):
-        return ""
+    the cleaner keeps these characters, so "pass\\u200bword" is spoken as written.
+    Of the text, `MAX_LONG_TEXT` characters are read, as by `speakable_long`."""
+    return _folded(text[:MAX_LONG_TEXT]) if isinstance(text, str) else ""
+
+
+def _folded(text: str) -> str:
     seen = "".join(char for char in _UNSEEN.sub("", text) if unicodedata.category(char) != "Cf")
     return unicodedata.normalize("NFKC", seen)
 
@@ -351,7 +437,13 @@ def matching_view(text: object) -> str:
 _DIALOG_MARKS = re.compile(r"[()\[\]{}]")
 
 
-def dialog_safe(value: object, lang: str | None = None, *, limit: int = _ROOM,
+def _kit_markup(value: object) -> bool:
+    """Whether `value` is an `ssml.Speech`, whichever reading of that module made it."""
+    return any(kind.__name__ == "Speech" and kind.__module__ == f"{__package__}.ssml"
+               for kind in type(value).__mro__)
+
+
+def dialog_safe(value: object, limit: int | None = _ROOM, *, lang: str | None = None,
                 lines: bool = False) -> object:
     """Outside text as a value for a dialog line, whoever renders it.
 
@@ -359,17 +451,17 @@ def dialog_safe(value: object, lang: str | None = None, *, limit: int = _ROOM,
     a few dozen groups in one answer exhaust the process, and some builds refuse
     a stray bracket or pipe. The value is cleaned, loses those marks, and is
     cleaned again until it holds none, because taking one out brings together
-    what the cleaner saw apart. Anything that is not exactly a `str` (a number,
-    an `ssml.Speech`, a spelled-out code) is returned as it is, so it must not
-    hold outside text.
+    what the cleaner saw apart. A skill's own `str` subclass is text like any
+    other. What is not text (a number), and an `ssml.Speech` (a spelled-out
+    code), is returned as it is, so it must not hold outside text.
     """
-    if type(value) is not str:
+    if not isinstance(value, str) or _kit_markup(value):
         return value
-    said = speakable_long(value, lang, limit=limit, lines=lines)
+    said = speakable_long(value, limit, lang=lang, lines=lines)
     for _ in range(4):
         bare = _DIALOG_MARKS.sub("", said).replace("|", " ").replace("://", " ")
         if bare == said:
             return said
-        said = speakable_long(bare, lang, limit=max(4 * len(bare), _ROOM), lines=lines)
+        said = speakable_long(bare, max(4 * len(bare), _ROOM), lang=lang, lines=lines)
     # Not reached by any input known: only letters, digits and spaces are left.
     return " ".join("".join(char if char.isalnum() else " " for char in said).split())

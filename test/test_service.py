@@ -224,6 +224,18 @@ def test_the_limit_holds_for_the_body_of_a_redirect():
     assert len(wire.sent) == 1 and wire.raw[0].closed
 
 
+def test_no_limit_given_as_none_is_the_usual_limit():
+    """`max_bytes=None` compared a length with None: every reply was lost, and asked for twice."""
+    session, wire = wired(b'{"ok": true}')
+    assert post_json("http://x/v1", {}, client=session, max_bytes=None) == {"ok": True}
+    assert len(wire.sent) == 1
+    session, wire = wired(document(2 * 1024 * 1024 + 1))
+    assert post_json("http://x/v1", {}, client=session, max_bytes=None) is None
+    assert len(wire.sent) == 1
+    session, wire = redirecting(b"moved")
+    assert post_json("http://x/v1", {}, client=session, max_bytes=None) == {"ok": True}
+
+
 def test_a_short_redirect_is_followed_and_the_sessions_hooks_still_run():
     session, wire = redirecting(b"moved")
     seen = []

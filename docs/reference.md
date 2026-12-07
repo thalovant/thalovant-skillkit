@@ -660,12 +660,12 @@ Things several skills had each written, in modules of their own: import them fro
 
 ### Outside text that is long or structured: `outside_text`
 
-`safety.speakable` cleans one line of at most 2400 characters. These use it for the rest.
+`safety.speakable` cleans one line of at most 2400 characters. These use it for the rest. As there, the second argument is the limit and the language is named (`lang=`). An address that only two pieces side by side, or a tidied sentence (`www..host`), would spell is removed too.
 
-- `speakable_long(value, lang=None, *, limit=None, lines=False)`: the whole of a longer text, cleaned in pieces. `limit` bounds what was written, and a cut ends with an ellipsis; without one, nothing past 100,000 characters is read. `lines=True` keeps line breaks and indentation. Closed HTML comments are removed first, and so is any tag that the lines or pieces would otherwise cut in two. A written backslash-n is a break unless a small letter follows it (`C:\new` stays).
-- `clean_data(value, lang=None, *, words=None, limit=500, lines=False, depth=8)`: every string and key of a JSON-like value. With `words={...}`, only the strings under those keys; the others are left exactly as the server sent them.
-- `matching_view(text)`: invisible characters out, then NFKC, for a skill's own checks. Not for speaking.
-- `dialog_safe(value, lang=None, *, limit=2400, lines=False)`: a cleaned value without `( ) [ ] { } |`, which OVOS's dialog renderer expands. A value that is not exactly a `str` is returned as it is.
+- `speakable_long(value, limit=None, *, lang=None, lines=False)`: the whole of a longer text, cleaned in pieces. `limit` bounds what was written, and a cut ends with an ellipsis. A cut falls between words: a number, an address or a code too long for the limit is left out rather than shortened, so a value that is one such token comes out as the ellipsis alone. Without a limit, nothing past 100,000 characters is read. `lines=True` keeps line breaks and indentation. Closed HTML comments are removed first, and so is any tag that the lines or pieces would otherwise cut in two. A written backslash-n is a break unless a small letter follows it (`C:\new` stays).
+- `clean_data(value, limit=500, *, lang=None, words=None, lines=False, depth=8)`: every string and key of a JSON-like value. With `words={...}`, only the strings under those keys; the others are left exactly as the server sent them. One key given as a string is a `TypeError`.
+- `matching_view(text)`: invisible characters out, then NFKC, for a skill's own checks. Not for speaking. Reads 100,000 characters.
+- `dialog_safe(value, limit=2400, *, lang=None, lines=False)`: a cleaned value without `( ) [ ] { } |`, which OVOS's dialog renderer expands. A `str` subclass of a skill's own is cleaned like any text. What is not text, and an `ssml.Speech`, is returned as it is.
 
 None of them redacts secrets.
 
@@ -683,7 +683,17 @@ Padatious cannot read a slotted line in Japanese, Chinese or Thai, or where a ca
 4. the hub's configured location;
 5. UTC.
 
-The location `ovos-config` ships (Lawrence, Kansas) counts as no location at every step (`is_packaged_location`). `location_of(source, *, setting=None)` gives the best location itself, or None; `hub_location()` the hub's. A request's location is the client's own word: use it for a forecast or a clock, never to decide who is asking.
+The location `ovos-config` ships (Lawrence, Kansas) counts as no location at every step (`is_packaged_location`). `location_of(source, *, setting=None)` gives the best location itself, or None; `hub_location()` the hub's. Its `setting` is a location dictionary; a zone name there is passed over with a warning. A request's location is the client's own word: use it for a forecast or a clock, never to decide who is asking.
+
+A skill that moves to `place` can answer differently than before, so check these when adopting it. This table is from the skills as they stood in December 2026.
+
+| Skill | What it does today that `place` does not |
+|---|---|
+| fart (quiet hours) | Its `quiet_hours_timezone` setting wins over the request; `place` puts the request first. Reads `message.data["location"]`. Ignores `context.timezone`, browser locations and `THALOVANT_DEFAULT_TIMEZONE`. Counts the packaged placeholder as a location. With nothing known it uses the host's own zone, not UTC. |
+| on-this-day | An attached location ranks above `context.timezone`. Reads `message.data` for `location`, `browser_location`, `client_location`, `timezone` and `tz`. Takes only the first attached location, even one without a zone. Counts the packaged placeholder, from a request or from the hub. Accepts `gmt` and `etc/utc` in any case. Orders locations as date-time does. |
+| date-time | An attached location ranks above `context.timezone`. Reads `message.data`, `data["session"]` included. Ranks `hivemind.client.location` above a session's browser location, and `client_location` and `client.location` above `context.location`; `place` has them the other way. Takes a zone from a location's city name, and a city name where a zone name is expected. |
+
+Pass `message.data` in yourself where a client sends it there.
 
 ### Turns: `turn`
 
@@ -694,7 +704,7 @@ The location `ovos-config` ships (Lawrence, Kansas) counts as no location at eve
 
 - `joining.list_text(items, lang, *, style="and")`: "A, B and C" or, with `style="or"`, "A, B or C", with CLDR's patterns. American English has the serial comma.
 - `cadence.repeat_cadence(utterance, aliases, lang)`: which `(canonical, alias)` the sentence says. An alias is whole words, so a table lists every form it means, plurals and case endings included.
-- `settings_store.persist_settings(skill)`: writes the settings if they changed. Call it after changing a list or dictionary inside them, which OVOS does not notice.
+- `settings_store.persist_settings(skill)`: writes the settings if their file does not hold them, and answers whether it does now. Call it after changing a list or dictionary inside them, which OVOS does not notice. It reads the file, so a write by OVOS or an edit by hand is seen.
 - `spoken.spoken_int(value, lang, *, resources=None)` and `spoken.parser_lang(lang, resources=None)`: pass the skill's `SkillResources` so the parser reads the language the skill answers in.
 - `cards.clip(value, limit)` for a card field, and `cards.try_card(build, *args, **kwargs)`, which gives None instead of raising.
 
@@ -967,7 +977,7 @@ HTTP 5xx and unusable JSON up to the attempt limit without backoff. Timeout is
 passed to each request; it is not a total wall-clock deadline. A reply longer
 than `max_bytes` (2 MiB unless you ask for more; the argument is new in this
 release, so an older kit refuses it) is not asked for again and answers `None`.
-The limit applies to `requests` and a `requests.Session`, not to another
+`max_bytes=None` is the usual 2 MiB, not no limit. The limit applies to `requests` and a `requests.Session`, not to another
 `client`. The decoded JSON
 is **not validated as a dictionary**, despite the return annotation. Validate
 the response your skill requires; `None` can also be a decoded JSON null.
@@ -1038,7 +1048,8 @@ source. With `Accept: application/x-ndjson` the service announces the source
 first (`{"event": "source", "provider": "wikipedia", "pending": true}`), then
 the answer or an error. `ask_service(*, service_url, request_payload, headers,
 timeout, lang=None)` posts one question and returns the answer document,
-raising what `requests` raises, and `ValueError` for a reply over 2 MiB. A
+raising what `requests` raises, and `ValueError` for a reply over 2 MiB, the
+body of a redirect included. A
 `timeout` of `None` (or a pair holding one) is given to `requests` as 60 seconds,
 so a service that stops sending cannot hold the call for good. Inside a
 `lookup_notice` the whole lookup ends after 60 seconds, or a longer number you
