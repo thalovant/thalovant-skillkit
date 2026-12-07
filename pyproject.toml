@@ -128,4 +128,6 @@ select = ["E", "F", "I", "UP", "B"]
 # on 4.x from this lock. A pip install of the kit still gets 3.x until
 # combo-lock widens its requirement (forslund/combo-lock#28); drop this when
 # it does.
-override-dependencies = ["filelock>=4.2.1"]
+# 4.3.1 since 2026-12-06: three more advisories on 4.2.x (GHSA-jcf5-mpj4-xfg8,
+# GHSA-69rv-9gxw-r2jh, GHSA-gvhc-qmqx-22pq), and the runtime images floor it there.
+override-dependencies = ["filelock>=4.3.1"]
