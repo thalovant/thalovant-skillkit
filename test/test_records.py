@@ -49,6 +49,20 @@ def rec(owner, rid, **more):
     return {"id": rid, "owner": owner, **more}
 
 
+class StrictBackend(MemoryBackend):
+    """A database that holds strict JSON only, as PostgreSQL's jsonb does."""
+
+    strict = True
+
+    def apply(self, puts, deletes):
+        for row in [*puts, *deletes]:
+            for part in row:
+                if "\x00" in part:
+                    raise ValueError("a NUL cannot be stored")
+                part.encode("utf-8")
+        return super().apply(puts, deletes)
+
+
 def by_id(records):
     return sorted(records, key=lambda r: (str(r.get("owner")), str(r.get("id"))))
 
@@ -414,7 +428,7 @@ def test_a_record_that_is_not_json_is_refused_before_anything_is_written():
     ids=["too-large", "surrogate", "nul", "nan"],
 )
 def test_one_record_no_database_can_hold_does_not_stop_the_others(bad):
-    store = make(MemoryBackend())
+    store = make(StrictBackend())
     kept = [rec("anna", "1", text="milk"), rec("mal", "9", text="fine")]
     store.save_changes([], kept)
     after = [kept[0], rec("mal", "9", text=bad), rec("bob", "2", text="pills")]
@@ -426,8 +440,38 @@ def test_one_record_no_database_can_hold_does_not_stop_the_others(bad):
     assert store.add_missing([rec("cleo", "3"), rec("mal", "4", text=bad)]).rejected == 1
 
 
-def test_the_text_backslash_u0000_is_not_a_nul():
+@pytest.mark.parametrize("odd", ["a\x00b", float("nan")], ids=["nul", "nan"])
+def test_what_only_a_strict_database_refuses_is_still_written_to_the_others(odd):
     store = make(MemoryBackend())
+    first = [rec("anna", "1", score=odd, state="ringing")]
+    assert store.save_changes([], first).puts == 1
+    done = [rec("anna", "1", score=odd, state="done")]
+    assert store.save_changes(first, done).puts == 1
+    assert store.load_all()[0]["state"] == "done"
+
+
+@pytest.mark.parametrize("bad", ["a\x00", "a\ud800"], ids=["nul", "surrogate"])
+def test_an_id_no_database_can_hold_does_not_stop_later_saves(bad):
+    store = make(StrictBackend())
+    first = [rec("anna", bad)]
+    assert store.save_changes([], first).rejected == 1
+    result = store.save_changes(first, [rec("bob", "2")])
+    assert (result.puts, result.deletes) == (1, 0)
+
+
+def test_a_record_without_an_id_that_grows_too_large_keeps_what_was_stored():
+    store = make(StrictBackend())
+    first = [{"owner": "anna", "note": "short"}]
+    store.save_changes([], first)
+    grown = [{"owner": "anna", "note": "x" * (MAX_BODY_BYTES + 1)}]
+    result = store.save_changes(first, grown)
+    assert (result.puts, result.deletes, result.rejected) == (0, 0, 1)
+    assert store.load_all() == first
+    assert store.save_changes(grown, []).deletes == 0
+
+
+def test_the_text_backslash_u0000_is_not_a_nul():
+    store = make(StrictBackend())
     assert store.save_changes([], [rec("anna", "1", text="\\u0000")]).puts == 1
 
 

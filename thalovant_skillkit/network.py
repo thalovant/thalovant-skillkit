@@ -5,7 +5,7 @@ import json
 import math
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
-from http.client import HTTPException
+from http.client import HTTPException, HTTPResponse
 from threading import Lock
 from time import monotonic
 from urllib.error import HTTPError, URLError
@@ -66,10 +66,10 @@ class RequestBudget:
         total = 0
         # `read(n)` waits for all n bytes, and a socket timeout restarts at every one that
         # arrives, so the budget was never looked at while a server dripped. `read1` returns
-        # what one receive gave.
-        read = getattr(response, "read1", None)
-        if not callable(read):
-            read = response.read
+        # what one receive gave. Only on urllib's own reply: a caller's wrapper or test double
+        # is read through its `read`, as before (a `Mock` has a `read1` that returns no bytes).
+        real = issubclass(type(response), HTTPResponse)
+        read = response.read1 if real else response.read
         while True:
             if self.remaining() <= 0:
                 raise TimeoutError("reply network budget exhausted")
@@ -78,7 +78,7 @@ class RequestBudget:
                 raise TimeoutError("reply network budget exhausted")
             if not chunk:
                 # `read1` ends quietly where `read` raised on a cut-off body.
-                left = getattr(response, "length", None)
+                left = response.length if real else None
                 if isinstance(left, int) and left > 0:
                     raise ValueError("response ended before its declared length")
                 return b"".join(chunks)

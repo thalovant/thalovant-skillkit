@@ -550,9 +550,12 @@ class _SkillPlumbing:
         """
         meta = display_module.attach(meta, display if display is not None
                                      else display_module.pending())
-        return _speak_to(self, message, text, lang=lang or self.lang_of(message),
-                         expect_response=expect_response, written=written, meta=meta,
-                         wait=wait, untrusted=untrusted)
+        # Attached, or left off, above: a `showing` block must not put its card in the place of
+        # a `display=` card that was refused.
+        with display_module.showing(None):
+            return _speak_to(self, message, text, lang=lang or self.lang_of(message),
+                             expect_response=expect_response, written=written, meta=meta,
+                             wait=wait, untrusted=untrusted)
 
     # -- not ours after all -----------------------------------------------------
 

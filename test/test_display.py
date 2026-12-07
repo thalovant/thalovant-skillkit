@@ -611,3 +611,30 @@ def test_a_tap_carries_the_peer_the_hub_stamped(punchline):
                                  {"session": dict(ALICE), "peer": "a::1", "source": "a::1"}))
     assert taps[0].peer == "a::1"
     assert display.tap(data).peer == ""
+
+
+def test_a_refused_card_is_not_replaced_by_the_one_around_it(punchline):
+    outer = display.text("outer")
+    bad = display.text("x", actions=[display.action("a", "")])
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+
+        def say(message):
+            with display.showing(outer):
+                harness.skill.speak_to(message, "one", display=bad)
+                harness.skill.speak_to(message, "two")
+
+        _turn(harness, say)
+    assert "display" not in heard[0].data["meta"]
+    assert heard[1].data["meta"]["display"] == outer.as_dict()
+
+
+def test_a_figure_that_cleaning_makes_too_long_leaves_the_card_off(punchline):
+    card = display.stat("<250 000")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, lambda m: harness.skill.speak_to(m, "hello", display=card, untrusted=True))
+    assert heard[0].data["utterance"] == "hello"
+    assert "display" not in heard[0].data["meta"]

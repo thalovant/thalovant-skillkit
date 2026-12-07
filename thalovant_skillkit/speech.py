@@ -291,7 +291,23 @@ def _outside_card(entry: dict, lang: str | None) -> dict | None:
     for key in ("figures", "data"):
         if isinstance(card.get(key), dict):
             card[key] = _outside_values(card[key], lang)
-    return card if _still_a_card(card) else None
+    return card if _still_a_card(card) and not _newly_flawed(entry, card) else None
+
+
+def _newly_flawed(before: dict, after: dict) -> bool:
+    """Whether cleaning made a visual card one a screen would show changed ("<5" is words)."""
+    layout = after.get("layout")
+    if after.get("kind") != "layout" or not isinstance(layout, dict):
+        return False
+    try:
+        from . import visuals
+    except ImportError:  # pragma: no cover - a kit without visual cards
+        return False
+    flaw = getattr(visuals, "flaw", None)  # an older `visuals` still loaded has none
+    name = layout.get("name")
+    if flaw is None or name not in getattr(visuals, "VISUALS", ()):
+        return False
+    return bool(flaw(name, after.get("data"))) and not flaw(name, before.get("data"))
 
 
 def _still_a_card(entry: dict) -> bool:

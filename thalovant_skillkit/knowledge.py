@@ -384,6 +384,24 @@ def _reply_lines(response) -> Iterator[str]:
         yield pending.decode("utf-8")
 
 
+def _longest(timeout: object) -> float:
+    """How long a streamed lookup may take: MAX_LOOKUP_SECONDS, or a longer number the caller
+    gave, up to an hour. `requests` also takes None, a pair or text as a timeout."""
+    if isinstance(timeout, int | float) and timeout > MAX_LOOKUP_SECONDS:
+        return min(timeout, 3600.0)
+    return MAX_LOOKUP_SECONDS
+
+
+def _keep_error_body(response) -> None:
+    """Read a refusal's body, bounded, before the reply is closed: a caller may read it."""
+    if _from_requests(response) and (response.status_code or 0) >= 400:
+        try:
+            body = b"".join(_chunks(response, 64 * 1024))
+        except (ValueError, OSError, requests.RequestException):
+            body = b""
+        response._content = body
+
+
 def ask_service(*, service_url: str, request_payload: dict, headers: dict[str, str],
                 timeout: float, lang: str | None = None) -> dict:
     """Post one question to the knowledge service and return its response document.
@@ -417,6 +435,7 @@ def ask_service(*, service_url: str, request_payload: dict, headers: dict[str, s
     if notice is None:
         response = _post(url, request_payload, headers, timeout, stream=True)
         try:
+            _keep_error_body(response)
             response.raise_for_status()
             return _document(_reply_json(response))
         finally:
@@ -430,7 +449,7 @@ def ask_service(*, service_url: str, request_payload: dict, headers: dict[str, s
               {**headers, "Accept": f"{NDJSON}, application/json"}, timeout),
         name="knowledge-stream", daemon=True)
     worker.start()
-    return _wait_and_tell(events, notice, lang, max(MAX_LOOKUP_SECONDS, timeout))
+    return _wait_and_tell(events, notice, lang, _longest(timeout))
 
 
 def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: dict[str, str],

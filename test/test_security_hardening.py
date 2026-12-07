@@ -193,3 +193,34 @@ def test_untrusted_words_are_cleaned_for_the_screen_too():
     shown = json.dumps(sent[0].data, ensure_ascii=False)
     for needle in ("<audio", "[[", "://", "\u202e", "www."):
         assert needle not in shown
+
+
+# -- found by the review of this branch ---------------------------------------------------
+
+
+def test_a_mock_body_is_read_as_it_always_was():
+    response = MagicMock()
+    response.read.side_effect = [b'{"a":1}', b""]
+    budget = RequestBudget()
+    with budget.limit(2.0):
+        assert budget.read(response) == b'{"a":1}'
+
+
+@pytest.mark.parametrize("timeout", [None, (3, 10), "10", float("inf"), 1e100],
+                         ids=["none", "pair", "text", "inf", "huge"])
+def test_a_lookup_with_a_notice_takes_the_timeouts_it_took(monkeypatch, timeout):
+    reply = b'{"event":"answer","answer":{"text":"ada"}}\n'
+    monkeypatch.setattr(knowledge.requests, "post",
+                        lambda *a, **k: _real_response(reply, knowledge.NDJSON))
+    with knowledge.lookup_notice(lambda line: None):
+        assert knowledge.ask_service(service_url="http://k", request_payload={}, headers={},
+                                     timeout=timeout) == {"text": "ada"}
+
+
+def test_a_refused_requests_body_is_still_there_to_read(monkeypatch):
+    response = _real_response(b'{"detail":"why"}')
+    response.status_code = 422
+    monkeypatch.setattr(knowledge.requests, "post", lambda *a, **k: response)
+    with pytest.raises(requests.HTTPError) as refused:
+        knowledge.ask_service(service_url="http://k", request_payload={}, headers={}, timeout=1)
+    assert refused.value.response.json() == {"detail": "why"}

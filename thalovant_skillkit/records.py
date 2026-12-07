@@ -124,6 +124,10 @@ class RecordStoreError(Exception):
         self.acl = acl
 
 
+#: The slot of a record that has no id and cannot be written.
+_NO_ID = "~unstorable-"
+
+
 class _Unstorable(RecordStoreError):
     """One record's own content cannot be stored: what a person said or a client sent can cause
     it, so it costs that record only, never the other records of the same save."""
@@ -185,10 +189,20 @@ def _text(value: Any) -> str:
     return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
 
-def _body(record: Any) -> str:
+def _storable_id(rid: str, strict: bool) -> bool:
+    try:
+        rid.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return not (strict and "\x00" in rid)
+
+
+def _body(record: Any, strict: bool) -> str:
+    """The record as JSON text. `strict` is for a database that holds neither NaN nor NUL."""
     try:
         body = json.dumps(
-            record, separators=(",", ":"), ensure_ascii=False, sort_keys=True, allow_nan=False
+            record, separators=(",", ":"), ensure_ascii=False, sort_keys=True,
+            allow_nan=not strict,
         )
     except ValueError as error:  # NaN, infinity, a cycle
         raise _Unstorable(f"a record is not JSON: {error}") from error
@@ -200,7 +214,7 @@ def _body(record: Any) -> str:
         raise _Unstorable(f"a record is not valid text: {error}") from error
     if size > MAX_BODY_BYTES:
         raise _Unstorable(f"a record is over {MAX_BODY_BYTES} bytes")
-    if "\\u0000" in body and _NUL.search(body):
+    if strict and "\\u0000" in body and _NUL.search(body):
         raise _Unstorable("a record is not valid text: it holds a NUL character")
     return body
 
@@ -423,6 +437,9 @@ class PostgresBackend:
     `close()`): one per backend, used under a lock and dropped, then made again
     on the next call, when anything fails.
     """
+
+    #: jsonb holds neither NaN nor a NUL.
+    strict = True
 
     name = "postgres"
 
@@ -683,6 +700,9 @@ class ApiBackend:
     """
 
     name = "api"
+
+    #: The API keeps strict JSON.
+    strict = True
 
     def __init__(self, url: str, token: str, scope: str, key: str, *, session: Any = None,
                  clock: Callable[[], float] = time.monotonic):
@@ -1161,20 +1181,26 @@ class RecordStore:
             return "~" + hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
         return str(rid)
 
+    def _strict(self) -> bool:
+        """Whether one of the databases holds strict JSON only (PostgreSQL, the records API;
+        Redis takes any text)."""
+        return any(getattr(backend, "strict", False) for backend in self._backend_list())
+
     def _index(self, records: Iterable[dict]) -> dict[tuple[str, str], tuple[dict, str | None]]:
         """The records by (owner key, id). A body of None is a record no database can hold."""
         found: dict[tuple[str, str], tuple[dict, str | None]] = {}
+        strict = self._strict()
         for record in records:
             if not isinstance(record, dict):
                 raise RecordStoreError("a record is not a dict")
             try:
-                body = _body(record)
+                body = _body(record, strict)
                 slot = (self.owner_key_of(record), self._id_of(record, body))
             except _Unstorable as error:
                 LOG.error("record store %s: one record is not written: %s", self.scope, error)
                 rid = record.get(self.id_field)
                 if rid is None or str(rid) == "":
-                    rid = f"~unstorable-{len(found)}"
+                    rid = f"{_NO_ID}{len(found)}"
                 found[(self.owner_key_of(record), str(rid))] = (record, None)
                 continue
             if slot in found:
@@ -1198,7 +1224,17 @@ class RecordStore:
             if body is not None and ((ok, rid) not in old or old[(ok, rid)][1] != body)
         ]
         # A record that cannot be written keeps its slot: what is stored there is not deleted.
-        deletes = [(ok, rid) for (ok, rid) in old if (ok, rid) not in new]
+        # Without an id its slot is unknown, so none of that owner's id-less records is.
+        held = {ok for (ok, rid), (_, body) in new.items()
+                if body is None and rid.startswith(_NO_ID)}
+        strict = self._strict()
+        deletes = [
+            (ok, rid) for (ok, rid) in old
+            if (ok, rid) not in new
+            and not rid.startswith(_NO_ID)  # nothing was ever stored there
+            and not (ok in held and rid.startswith("~"))
+            and _storable_id(rid, strict)  # nor under an id no database takes
+        ]
         return puts, deletes, sum(1 for _, body in new.values() if body is None)
 
     def save_changes(self, before: Iterable[dict], after: Iterable[dict]) -> Changes:
