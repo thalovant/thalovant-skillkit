@@ -133,10 +133,11 @@ left as it was.
 Clean a value before it goes into a dialog, and say a whole relayed answer with
 `self.speak_to(message, text, untrusted=True)`: it is never promoted to `utterance_ssml`.
 `self.pass_on(message)` hands a sentence the skill must not answer back to the other skills, silently, once.
-`safety` also refuses a server URL that would leak the token, reach this machine or reach inside the cluster
-(`url_problem`), and `dial_vetted` connects to the address that was checked, never to the name again. `device` and
-`safety` are 0.37, the link gate, `untrusted`, `pass_on` and `dial_vetted` 0.38; import them behind a guard on a skill
-whose floor is older (see the reference).
+`safety` also refuses a server URL that would leak the token, reach this machine or name something inside
+the cluster (`url_problem`), and `dial_vetted` connects to the address that was checked, never to the name again.
+A private address that is the cluster's own looks like a household's and passes: the network has to stop it.
+`device` and `safety` are 0.37, the link gate, `untrusted`, `pass_on` and `dial_vetted` 0.38; import them behind a
+guard on a skill whose floor is older (see the reference).
 
 **A skill that must load on an older kit.** A hub keeps the kit it loaded at boot while it
 installs a newer skill, so import anything newer than your floor behind a guard, or through
@@ -196,8 +197,11 @@ card = display.layout(layout, data={"place": "Toronto", "temperature": "11"},
                       body=summary, actions=[display.action("refresh", "Refresh")])
 ```
 
-The file travels with every card, with its hash; a screen that
-cannot draw it shows `body`, the words that were said. `display.layout(...,
+The file travels with every card, with its hash. It must be in your wheel:
+`new` names `gui/thalovant/*.rfwtxt` in the package data, and `check` reports a
+layout the wheel would leave out. A screen that cannot read the file shows
+`body`, the words that were said; a widget the screen does not have is drawn as
+an error, so use only the widgets it lists. `display.layout(...,
 fullscreen=True)` gives the layout the whole screen, with no frame and no
 time along the top: for a card that is a scene of its own, such as a
 thank-you mosaic; an ordinary card keeps its frame.

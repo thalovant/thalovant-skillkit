@@ -414,8 +414,8 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--no-fleet", action="store_true",
                        help="only the skill's own contracts; do not fetch the fleet's model")
     check.add_argument("--fleet-only", action="store_true",
-                       help="only the fleet comparison and the speech-markup check; "
-                            "skip the skill's other contracts")
+                       help="only the fleet comparison and the speech-markup and "
+                            "intent-template checks; skip the skill's other contracts")
     check.add_argument("--model", metavar="ID|DIR",
                        help=f"the fleet's model to compare with (default {MODEL_ID})")
     check.add_argument("--fleet", metavar="DIR",

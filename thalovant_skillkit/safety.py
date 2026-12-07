@@ -310,6 +310,10 @@ def url_problem(url: str, *, loopback: bool = False) -> str:
 
     `loopback=True` admits loopback addresses and `localhost` (a test server); a skill on a hub
     never passes it.
+
+    Cluster NAMES are refused; cluster ADDRESSES are not. A pod's or a Service's address is a
+    private one, as a household server's is, so neither this nor `dial_vetted` can refuse it: the
+    runtime's egress policy has to.
     """
     try:
         parts = urlsplit(url)

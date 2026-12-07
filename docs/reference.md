@@ -140,8 +140,8 @@ fallback is not a claim of a new translation or an available ASR/TTS voice.
 | `lang(lang)` | Resolve and cache the language choice. |
 | `matching_langs(lang)` | Ordered compatible bundled locales, without an unrelated default. |
 | `candidate_langs(lang)` | Compatible locales, then configured default, without duplicates. |
-| `lines(lang, folder, filename, fallback=False)` | Cached tuple of stripped, nonblank, non-comment lines. Always resolves language; `fallback=True` tries the remaining compatible locales before the default when the file has no usable lines. |
-| `combined_lines(lang, folder, filename, include_regions=True, unique=False)` | Additive union in candidate order, including the default. Use for aliases or blocklists, not spoken dialogs. `include_regions=False` uses only the resolved locale and default; `unique=True` removes case-insensitive duplicates. Cached results are immutable, instance-local and capped at 512 entries. |
+| `lines(lang, folder, filename, *, fallback=False)` | Cached tuple of stripped, nonblank, non-comment lines. Always resolves language; `fallback=True` tries the remaining compatible locales before the default when the file has no usable lines. |
+| `combined_lines(lang, folder, filename, *, include_regions=True, unique=False)` | Additive union in candidate order, including the default. Use for aliases or blocklists, not spoken dialogs. `include_regions=False` uses only the resolved locale and default; `unique=True` removes case-insensitive duplicates. Cached results are immutable, instance-local and capped at 512 entries. |
 | `vocab(voc_name, lang)` | Lines from `vocab/<name>.voc`, without secondary file fallback. |
 | `dialog_lines(name, lang)` | Lines from `dialog/<name>.dialog`, with regional, same-language and default fallback. |
 | `dialog_twins(name, lang)` | `dialog_lines`, and the lines of `<name>.ssml` from the same locale (or `None`). |
@@ -348,7 +348,8 @@ the SkillKit it imported at boot until the pod restarts. A skill whose module do
 then raises `ImportError` while it loads, and the whole skill stops answering (the
 weather skill was gone for twelve hours that way). Any name a skill uses that is
 newer than its kit floor is a nicety, and a nicety is imported behind a guard. Keep
-the floor in `requirements.txt` as it is, and use one of these.
+the floor your project declares (`pyproject.toml`, or `requirements.txt`) as it is,
+and use one of these.
 
 Anywhere, on every kit, with nothing from SkillKit's newer modules:
 
@@ -585,8 +586,8 @@ README).
 | `list_card(items, *, title, subtitle, ...)` | up to 12 `item(label, value, icon=, identifier=)` rows, or bare labels |
 | `weather(place, *, condition, icon, temperature, high, low, feels_like, unit, wind, humidity, precipitation, days, ...)` | the forecast; a number keeps up to four decimals as given and a longer tail is rounded to two (three significant digits below 1), so pass text to format it yourself; `icon` is one of `WEATHER_ICONS` |
 | `media(image_bytes, mime, *, title, body, ...)` | a PNG, JPEG or WebP under 512 kB, embedded |
-| `layout(layout, *, data, body, actions, image, fullscreen=False, ...)` | the skill's own layout bound to `data` (strict JSON: no `NaN`, at most 16 kB); `body` is shown where it cannot be drawn; `image=(bytes, mime)` is checked as `media` checks one; `fullscreen=True` gives it the whole screen, with no frame and no time along the top |
-| `layout_file(skill, name, *, root=None)` | reads `gui/thalovant/<name>.rfwtxt` beside the skill, hashed |
+| `layout(layout, *, data, body, actions, image, fullscreen=False, ...)` | the skill's own layout bound to `data` (strict JSON: no `NaN`, at most 16 kB); `body` is shown by a screen that cannot read the layout (a widget the screen does not have is drawn as an error instead, so use only the widgets it lists); `image=(bytes, mime)` is checked as `media` checks one; `fullscreen=True` gives it the whole screen, with no frame and no time along the top |
+| `layout_file(skill, name, *, root=None)` | reads `gui/thalovant/<name>.rfwtxt` beside the skill, hashed. The file must be in the wheel: name `gui/thalovant/*.rfwtxt` under `[tool.setuptools.package-data]` (`new` does, and `check` reports a layout the wheel would leave out) |
 | `action(identifier, label)` | a button; `identifier` comes back in the tap |
 | `clear(skill="")` | takes every card down, or one skill's |
 
@@ -596,7 +597,8 @@ Charts and other visuals: `chart(labels, [series(name, values)], style="line|are
 `heat(values, labels=, start=, heads=, low=, high=)`, `timeline(rows, now=)`, `table(columns, rows)` and
 `stack(card, ...)`. Each is a `layout` card named for its shape, carrying the shape's data; the Thalovant web
 Board draws it itself (its `docs/cards.md`), and a screen that does not know the shape lists the caption, the
-body and every figure (a layout of your own replaces that list). They take the common
+body and every figure (a layout of your own replaces that list; in the data it reads, a gap in a series is `""`,
+because a screen removes a null and would move the later values one place). They take the common
 arguments (`title`, `body`, `layout`, `identifier`, `actions`, `ttl`, `lang`). The sizes are refused with
 `CardError`: 24 points, 3 series, 6 parts or rows, 4 columns, 3 rings, 62 days, 3 cards in a stack. A card the
 Board would show changed is built, then left off the reply with a warning while the words are sent: a value beyond
@@ -614,7 +616,10 @@ screen would drop (a blank button label, picture bytes that are not their type,
 a card changed after it was built) is found as the card is attached
 (`card.check()` says why): the card is left off with a warning and the words
 are sent. A row with a blank label is left out of the card. An entry written
-into `meta["display"]` by hand is not checked. `lang` names
+into `meta["display"]` by hand is sent as written: the speak path only logs a
+warning when a screen would likely drop or change it, so pass `display=card`
+instead. A screen may also show less of a card than it holds (thalovant-screen
+0.3.2 draws five days of a weather card). `lang` names
 the card's language for the screen's typography; the satellite drops a value
 that is not a language tag.
 
@@ -881,11 +886,16 @@ sets User-Agent, a fresh X-Request-ID, skill name and version headers. With
 platform's services (see [The service token](#the-service-token)); without
 `url`, or for any other host, it supplies no credential.
 
-`post_json(url, payload, *, headers=None, timeout=2.4, attempts=2, client=requests)`
+`post_json(url, payload, *, headers=None, timeout=2.4, attempts=2, client=requests,
+max_bytes=2097152)`
 returns `response.json()` or `None` after failure. It makes at least one attempt,
 returns immediately for HTTP 4xx (including 429), and retries connection errors,
 HTTP 5xx and unusable JSON up to the attempt limit without backoff. Timeout is
-passed to each request; it is not a total wall-clock deadline. The decoded JSON
+passed to each request; it is not a total wall-clock deadline. A reply longer
+than `max_bytes` (2 MiB unless you ask for more; the argument is new in this
+release, so an older kit refuses it) is not asked for again and answers `None`.
+The limit applies to `requests` and a `requests.Session`, not to another
+`client`. The decoded JSON
 is **not validated as a dictionary**, despite the return annotation. Validate
 the response your skill requires; `None` can also be a decoded JSON null.
 It sends the service token to the platform's services and drops one the kit
@@ -955,8 +965,12 @@ source. With `Accept: application/x-ndjson` the service announces the source
 first (`{"event": "source", "provider": "wikipedia", "pending": true}`), then
 the answer or an error. `ask_service(*, service_url, request_payload, headers,
 timeout, lang=None)` posts one question and returns the answer document,
-raising what `requests` raises; inside a `lookup_notice` it asks for the
-stream and tells the visitor what is happening:
+raising what `requests` raises, and `ValueError` for a reply over 2 MiB. A
+`timeout` of `None` (or a pair holding one) is given to `requests` as 60 seconds,
+so a service that stops sending cannot hold the call for good. Inside a
+`lookup_notice` the whole lookup ends after 60 seconds, or a longer number you
+gave, up to an hour (`requests.Timeout`); it asks for the stream and tells the
+visitor what is happening:
 
 | What the service says | What the visitor hears |
 |---|---|
@@ -1132,7 +1146,7 @@ that is shared: say so in the skill's settings help.
 
 A name is never resolved by `url_problem`; a client that dials one goes through `dial_vetted(host, port, plain=<the scheme is http or ws>)` at the moment of the call. A redirect is a new URL: check it with `url_problem` and dial it the same way, or refuse it. `loopback=True` admits loopback and `localhost` for a test server; a skill on a hub never passes it.
 
-What these rules do not see: a literal private address that happens to be the cluster's own (`10.0.0.1`). A LAN server is a private address too, so the text cannot tell them apart; the hub's egress policy is what stops that one.
+What these rules do not see: a private address that happens to be the cluster's own (a pod's or a Service's, such as `10.0.0.1`), written as it is or answered by a name's DNS record, and the hub machine's own non-loopback address. A LAN server is a private address too, so neither the text nor the address tells them apart. Only the network can: the runtime's egress policy is what stops those, and where there is none, nothing here does.
 
 ### Words that are somebody else's
 

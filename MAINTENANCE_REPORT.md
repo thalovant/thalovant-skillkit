@@ -1,3 +1,17 @@
+## 2026-12-07 — what the review of 0.42.1 left open
+
+Done on `fix/review-2026-12-06`: the "SSML read by phoonnx" check accepts both French year spellings (checked with `ovos-date-parser` 0.41.6a4 and 15.0.0a1, `phoonnx` 1.96.2a2; no dependency pinned); a lookup with `timeout=None` gives `requests` 60 seconds; `post_json` refuses a reply over 2 MiB, with `max_bytes=` to ask for more; a hand-written `meta["display"]` is sent as written and warned about when a screen would likely drop it; documentation errors and gaps from the review. `www..evil.example` still passes `speakable`, but `tidy_sentence` no longer joins it into an address, so it was left.
+
+Left open: the URL guard accepts private cluster and pod addresses. Refusing them needs the platform to tell the kit its pod and Service ranges (and the node's own addresses), or an egress policy on every runtime; the guard was not changed and no address was connected to. A knowledge reply that arrives a byte at a time can still hold the background reader past the caller's deadline.
+
+Verification: the kit suite with real Redis 7 and PostgreSQL 16; `scripts/card-differential.py`; old and new modules mixed in one process. Not verified: no live hub, satellite or service.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
+- **Actions Taken**: fixed and tested on the branch; pushed to the open pull request. Nothing was merged or released.
+- **Oversight**: the owner asked for the work; no person has reviewed the code yet.
+
 ## 2026-12-07 — review of 0.42.1 for security, speed and screens
 
 The owner asked for a review of the kit and the skills, then that the kit be secure, accurate and fast. The fixes are listed under "Unreleased" in `CHANGELOG.md`: screen cards (tap replies, numbers, visual cards, refusals that never cost the words), record store, network, knowledge, URL guard, language and owner handling, and much faster vocabulary matching. No version change and no release.

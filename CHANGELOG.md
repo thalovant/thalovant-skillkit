@@ -17,6 +17,7 @@ Fixes from a review of 0.42.1 for security, speed and accuracy. The Python floor
 - **Fix: `new` packages `gui/thalovant/*.rfwtxt`**, and `check` reports a layout the wheel would leave out or a screen would not take.
 - **Fix: a backslash-n inside a value passed to `dialog()` is no longer turned into a line break.**
 - `display.layout` warns when a skill's own layout takes a visual card's name.
+- **A card written by hand into `meta["display"]` is looked at.** It is still sent as written; the speak path logs a warning when a screen would likely drop or change it.
 
 ### Security and robustness
 
@@ -25,8 +26,12 @@ Fixes from a review of 0.42.1 for security, speed and accuracy. The Python floor
 - **Fix: a hub `QUERY`, which carries a `query_id` and no label, was read as the local owner.** `owner_of` now answers None for it.
 - **Fix: `RequestBudget.read` did not see its deadline while a server sent a byte at a time**, and `JsonServiceClient.post` raised on some failures, accepted `file:` and `data:` URLs. A cut-off body is refused, `post` returns None, and only `http` and `https` are opened.
 - **Fix: knowledge replies were unbounded.** `ask_service` refuses more than 2 MiB (`ValueError`), a reader nobody is waiting for stops at its next chunk, and a streamed lookup ends after 60 seconds, or the caller's `timeout` if that is a longer number, up to an hour (`requests.Timeout`). The plain request is now made with `stream=True`: a hand-written test double of `requests.post` must accept it. A double that stands in for the reply (a `Mock`) is read as before.
+- **Fix: a lookup with no `timeout` could be held for good by a service that stopped sending.** `ask_service` (so `knowledge_reply` and `knowledge_answer`) gives `requests` 60 seconds where the caller gave None, also for one half of a pair.
+- **Changed: `post_json` refuses a reply over 2 MiB** (it had no limit) and answers None without asking again; `max_bytes=` asks for more. A caller's own client is called as before.
 - **Fix: `url_problem` and `normalize_base_url` could read a different host from the one a client would dial** (a backslash in the host part, a percent-encoded host). Both refuse such a URL. `address_problem` judges 6to4 and `64:ff9b::/96` NAT64 addresses by the IPv4 address they carry, refuses an address of the local-use NAT64 block that could carry to a metadata or link-local one, and refuses one more cloud metadata address. These were checked by parsing only, with no connection made.
 - **Fix: `tidy_sentence` could join `www..evil.example` into an address.** A doubled full stop is mended only where a sentence ends.
+- `check --fleet-only`'s help names the intent-template check it also runs.
+- Documentation: layout files and the wheel, hand-written cards, what the URL guard cannot see, keyword-only arguments.
 - `check-artifacts` stops reading an archive member once it is longer than its source, and a directory in a checkout that has the fleet model's name no longer stands in for the model.
 - **Dependencies:** `requests>=2.32.4`. The `filelock` override is gone, and the lock file has `filelock` 4.3.3.
 - **Releases:** the built package is uploaded before the installed-package check runs, and the check is a separate job that publishing waits for.
