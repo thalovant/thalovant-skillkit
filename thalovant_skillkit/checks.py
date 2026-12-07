@@ -5,7 +5,8 @@ fifteen skills. Changing a rule meant fifteen pull requests, and a skill that
 missed the copy shipped a translation with a missing placeholder that nobody
 caught until it was heard. The other checks catch the packaging mistakes that
 read as a broken skill: an entry point naming a class that does not exist, or
-a `locale/` tree left out of the wheel so every reply is a dialog file's name.
+a `locale/` tree left out of the wheel so every reply is a dialog file's name,
+or a screen layout left out of it so no card is ever drawn.
 
 Each check returns a list of problems, empty when all is well, so the same
 functions serve a test (`assert not problems`) and the command line.
@@ -24,6 +25,7 @@ import json
 import re
 import string
 from collections import Counter
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from .intents import MalformedTemplate, expand, vocabularies
@@ -493,6 +495,147 @@ def check_package_data(skill_root: Path) -> list[str]:
             "the installed skill will have no dialog or vocabulary files"]
 
 
+# What thalovant-screen imports for a layout, and refuses a layout without.
+_LAYOUT_LIBRARIES = frozenset({"core.widgets", "material.widgets", "thalovant.widgets"})
+_LAYOUT_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+_MAX_LAYOUT_BYTES = 64 * 1024
+# Comments and strings, which brackets and keywords inside do not count in.
+_RFW_ASIDE = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", re.S)
+_RFW_PAIRS = {")": "(", "]": "[", "}": "{"}
+
+
+def _layout_problems(path: Path, where: str) -> list[str]:
+    """What the kit, the satellite or the screen would refuse in one layout file.
+
+    Not a parser of the layout language: its name, size and encoding, the
+    libraries it imports, a `root` widget and brackets that pair.
+    """
+    if not _LAYOUT_NAME.fullmatch(path.stem):
+        return [f"{where}: {path.stem!r} is not a plain layout name (a-z, digits, . _ -)"]
+    raw = path.read_bytes()
+    if len(raw) > _MAX_LAYOUT_BYTES:
+        return [f"{where}: is over {_MAX_LAYOUT_BYTES} bytes, which no satellite takes"]
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return [f"{where}: is not UTF-8 text"]
+    code = _RFW_ASIDE.sub(lambda m: " " if m[0].startswith("/") else " 0 ", text)
+    if not code.strip():
+        return [f"{where}: is empty"]
+    if "/*" in code or '"' in code or "'" in code:
+        return [f"{where}: has a comment or a string that never ends"]
+    open_marks: list[str] = []
+    for mark in re.findall(r"[()\[\]{}]", code):
+        if mark not in _RFW_PAIRS:
+            open_marks.append(mark)
+        elif not open_marks or open_marks.pop() != _RFW_PAIRS[mark]:
+            return [f"{where}: its brackets do not pair"]
+    if open_marks:
+        return [f"{where}: its brackets do not pair"]
+    problems = [f"{where}: imports {name!r}, which the screen does not have "
+                f"(only {', '.join(sorted(_LAYOUT_LIBRARIES))})"
+                for name in re.findall(r"\bimport\s+([A-Za-z_][\w.]*)\s*;", code)
+                if name not in _LAYOUT_LIBRARIES]
+    if not re.search(r"\bwidget\s+root\b", code):
+        problems.append(f"{where}: declares no `widget root`")
+    return problems
+
+
+def _glob(pattern: str) -> re.Pattern[str]:
+    """A setuptools or MANIFEST.in pattern: `*` stays within a directory, `**` does not."""
+    parts = re.split(r"(\*\*/|\*\*|\*|\?)", pattern)
+    wild = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+    return re.compile("".join(wild.get(part, re.escape(part)) for part in parts))
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+
+
+def _in_wheel(skill_root: Path, package: Path, relative: str) -> bool:
+    """Whether the declared packaging puts `package/relative` in the wheel.
+
+    Reads pyproject's package-data and MANIFEST.in. A `setup.py` computes its
+    list, so naming `gui` or the suffix in it is taken at its word; another
+    build backend ships the package's files, as does setuptools-scm.
+    """
+    import tomllib
+
+    try:
+        project = tomllib.loads(_read(skill_root / "pyproject.toml"))
+    except tomllib.TOMLDecodeError:
+        return True  # nothing can be built from it, which says so itself
+    build = project.get("build-system", {})
+    backend = build.get("build-backend", "")
+    if backend and not backend.startswith("setuptools"):
+        return True
+    if any("setuptools" in need and "scm" in need for need in build.get("requires", [])):
+        return True
+    setuptools = project.get("tool", {}).get("setuptools", {})
+    for key, patterns in (setuptools.get("package-data") or {}).items():
+        if key in ("", "*", package.name):
+            inside = relative
+        elif key.startswith(f"{package.name}."):
+            prefix = key[len(package.name) + 1:].replace(".", "/") + "/"
+            if not relative.startswith(prefix):
+                continue
+            inside = relative[len(prefix):]
+        else:
+            continue
+        if any(_glob(pattern).fullmatch(inside) for pattern in patterns):
+            return True
+    setup = _read(skill_root / "setup.py")
+    if "rfwtxt" in setup or re.search(r"""["']gui\b""", setup):
+        return True
+    # MANIFEST.in reaches the wheel only with include-package-data, which a
+    # pyproject project has unless it says otherwise.
+    included = (re.search(r"include_package_data\s*=\s*True", setup) is not None
+                or ("project" in project and setuptools.get("include-package-data", True)))
+    if not included:
+        return False
+    path = f"{package.name}/{relative}"
+    for line in _read(skill_root / "MANIFEST.in").splitlines():
+        words = line.split()
+        if not words:
+            continue
+        command, args = words[0], words[1:]
+        if command == "include" and any(_glob(p).fullmatch(path) for p in args):
+            return True
+        if command == "global-include" and any(
+                fnmatchcase(path.rsplit("/", 1)[-1], p) for p in args):
+            return True
+        if command == "graft" and any(path.startswith(f"{d.rstrip('/')}/") for d in args):
+            return True
+        if (command == "recursive-include" and args and path.startswith(f"{args[0].rstrip('/')}/")
+                and any(fnmatchcase(path.rsplit("/", 1)[-1], p) for p in args[1:])):
+            return True
+    return False
+
+
+def check_layouts(skill_root: Path) -> list[str]:
+    """Every `gui/thalovant/*.rfwtxt` can be drawn and is going to be in the wheel.
+
+    Left out, `display.layout_file` finds nothing once the skill is installed;
+    the tests in the checkout, where the file is, pass all the same.
+    """
+    skill_root = Path(skill_root)
+    package = find_package(skill_root)
+    if package is None:
+        return []
+    files = sorted(path for path in (package / "gui" / "thalovant").glob("*.rfwtxt")
+                   if path.is_file())
+    problems: list[str] = []
+    for path in files:
+        relative = path.relative_to(package).as_posix()
+        where = f"{package.name}/{relative}"
+        problems += _layout_problems(path, where)
+        packaged = (skill_root / "pyproject.toml").is_file() or (skill_root / "setup.py").is_file()
+        if packaged and not _in_wheel(skill_root, package, relative):
+            problems.append(f"{where} is not named in package_data or MANIFEST.in; the installed "
+                            'skill will have no layout (add "gui/thalovant/*.rfwtxt")')
+    return problems
+
+
 SSML_SUFFIX = ".ssml"
 _FORMAT = string.Formatter()
 _MUSTACHE = re.compile(r"\{\{+\s*(.*?)\s*\}\}+")
@@ -627,6 +770,7 @@ def check_all(skill_root: Path) -> list[str]:
     return (
         check_entry_point(root)
         + check_package_data(root)
+        + check_layouts(root)
         + check_fallback_priority(root)
         + check_locale_contract(root)
         + check_intent_templates(root)

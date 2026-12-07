@@ -11,6 +11,7 @@ from thalovant_skillkit.checks import (
     check_entry_point,
     check_fallback_priority,
     check_intent_templates,
+    check_layouts,
     check_locale_contract,
     check_package_data,
     collapsed_alias,
@@ -383,3 +384,70 @@ def test_a_pipe_outside_a_group_in_an_intent_is_named(skill):
     assert len(problems) == 1
     assert problems[0].startswith("locale/en-US/intents/hello.intent:2: ")
     assert "write the choice as (a|b)" in problems[0]
+
+
+# --- a screen layout left out of the wheel, or one no screen can draw ---------
+
+
+LAYOUT = 'import thalovant.widgets;\n// a "card" {\nwidget root = Title(text: "a ) b");\n'
+
+
+def _layout(skill, text=LAYOUT, name="card.rfwtxt"):
+    folder = skill / "thalovant_skill_demo" / "gui" / "thalovant"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text(text, encoding="utf-8")
+
+
+def _pyproject(skill, packaging):
+    (skill / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nversion = "1"\n[project.entry-points."opm.skill"]\n'
+        'a = "thalovant_skill_demo:DemoSkill"\n' + packaging, encoding="utf-8")
+
+
+def test_a_layout_left_out_of_the_wheel_is_caught(skill):
+    _layout(skill)
+    problems = check_all(skill)
+    assert len(problems) == 1 and "card.rfwtxt is not named in package_data" in problems[0]
+
+
+@pytest.mark.parametrize("patterns", [
+    '["locale/*/*/*", "gui/thalovant/*.rfwtxt"]', '["locale/**/*", "gui/**/*"]', '["gui/*/*"]',
+])
+def test_package_data_that_names_the_layout_is_enough(skill, patterns):
+    _layout(skill)
+    _pyproject(skill, f"[tool.setuptools.package-data]\nthalovant_skill_demo = {patterns}\n")
+    assert check_layouts(skill) == []
+
+
+@pytest.mark.parametrize("patterns", ['["gui/*"]', '["gui/*.rfwtxt"]', '["locale/**/*"]'])
+def test_package_data_that_stops_short_of_the_layout_is_not(skill, patterns):
+    _layout(skill)
+    _pyproject(skill, f"[tool.setuptools.package-data]\nthalovant_skill_demo = {patterns}\n")
+    assert len(check_layouts(skill)) == 1
+
+
+def test_a_layout_may_come_in_through_manifest_in_or_a_computed_setup_py(skill):
+    _layout(skill)
+    _pyproject(skill, "")
+    (skill / "MANIFEST.in").write_text("recursive-include thalovant_skill_demo/gui *\n")
+    assert check_layouts(skill) == []
+    _pyproject(skill, "[tool.setuptools]\ninclude-package-data = false\n")
+    assert len(check_layouts(skill)) == 1
+    (skill / "setup.py").write_text('for res in ("locale", "gui"):\n    pass\n')
+    assert check_layouts(skill) == []
+
+
+@pytest.mark.parametrize("text, name, why", [
+    ("", "card.rfwtxt", "is empty"),
+    ("widget root = Title(text: data.caption;\n", "card.rfwtxt", "brackets"),
+    ('widget root = Title(text: "never);\n', "card.rfwtxt", "never ends"),
+    ("import vendor.widgets;\nwidget root = Title();\n", "card.rfwtxt", "does not have"),
+    ("widget main = Title();\n", "card.rfwtxt", "no `widget root`"),
+    ("x" * (64 * 1024 + 1), "card.rfwtxt", "over 65536"),
+    (LAYOUT, "My Card.rfwtxt", "plain layout name"),
+])
+def test_a_layout_no_screen_would_draw_is_named(skill, text, name, why):
+    _layout(skill, text, name)
+    _pyproject(skill, '[tool.setuptools.package-data]\nthalovant_skill_demo = ["gui/**/*"]\n')
+    problems = check_layouts(skill)
+    assert len(problems) == 1 and why in problems[0], problems

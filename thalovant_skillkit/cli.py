@@ -171,9 +171,10 @@ test = ["pytest"]
 packages = ["{n['package']}"]
 
 # The locale tree ships in the wheel. Without this the installed skill has no
-# dialog files and answers with their names.
+# dialog files and answers with their names. The same goes for the layout of a
+# card for a screen, `gui/thalovant/<name>.rfwtxt`.
 [tool.setuptools.package-data]
-{n['package']} = ["locale/*.json", "locale/*/*", "locale/*/*/*"]
+{n['package']} = ["locale/*.json", "locale/*/*", "locale/*/*/*", "gui/thalovant/*.rfwtxt"]
 
 [tool.setuptools.dynamic]
 version = {{ attr = "{n['package']}.version.__version__" }}
