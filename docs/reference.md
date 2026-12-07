@@ -949,7 +949,7 @@ passed to each request; it is not a total wall-clock deadline. A reply longer
 than `max_bytes` (2 MiB unless you ask for more; the argument is new in this
 release, so an older kit refuses it) is not asked for again and answers `None`.
 `max_bytes=None` is the usual 2 MiB, not no limit. The limit applies to `requests` and a `requests.Session`, not to another
-`client`. The decoded JSON
+`client`; a session class that replaces `request` reads a redirect's body without it. The decoded JSON
 is **not validated as a dictionary**, despite the return annotation. Validate
 the response your skill requires; `None` can also be a decoded JSON null.
 It sends the service token to the platform's services and drops one the kit
