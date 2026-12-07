@@ -28,7 +28,7 @@ def _session() -> requests.Session:
 
 def post_json(url: str, payload: Any, *, headers: Mapping[str, str] | None = None,
               timeout: float | tuple[float, float] = (3, 70),
-              max_bytes: int = MAX_REPLY_BYTES,
+              max_bytes: int | None = MAX_REPLY_BYTES,
               accept: Collection[int] = (200,),
               send_token_to: str | None = None) -> Any:
     """The decoded JSON reply of one POST to `url`.
@@ -36,7 +36,8 @@ def post_json(url: str, payload: Any, *, headers: Mapping[str, str] | None = Non
     Raises `ValueError` for a URL that is not plain http or https, a status not in
     `accept` (a redirect is one: it is never followed), a reply over `max_bytes`
     or one that is not JSON, and `requests.RequestException` as `requests` does.
-    `timeout` limits each wait, not the whole reply.
+    `timeout` limits each wait, not the whole reply. `max_bytes=None` is the usual
+    limit, not no limit.
 
     `headers` are sent as given, and nothing is added, with one exception: an
     `Authorization` holding the kit's service token is taken out unless `url` is one
@@ -44,6 +45,8 @@ def post_json(url: str, payload: Any, *, headers: Mapping[str, str] | None = Non
     character, `send_token_to`. Name there only a URL fixed in the skill's own code
     for a service known to verify the token, never one from a setting or a request.
     """
+    if max_bytes is None:
+        max_bytes = MAX_REPLY_BYTES
     if not isinstance(url, str):
         raise ValueError("not a plain http or https URL")
     parts = urlsplit(url)

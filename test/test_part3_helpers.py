@@ -185,6 +185,14 @@ def test_a_redirect_is_refused_not_followed(answer):
     assert len(adapter.asked) == 1
 
 
+def test_no_limit_given_as_none_is_the_usual_limit(answer):
+    answer(body=b'{"ok": true}')
+    assert direct_http.post_json("http://service.invalid/", {}, max_bytes=None) == {"ok": True}
+    answer(body=b'"' + b"x" * direct_http.MAX_REPLY_BYTES + b'"')
+    with pytest.raises(ValueError, match="longer than"):
+        direct_http.post_json("http://service.invalid/", {}, max_bytes=None)
+
+
 def test_the_reply_is_bounded_and_the_statuses_named(answer):
     answer(body=b'"' + b"a" * 100 + b'"')
     with pytest.raises(ValueError, match="longer"):
