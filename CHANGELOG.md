@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+Fixes from a review of 0.42.1 for security, speed and accuracy. The Python floor is unchanged.
+
+### Security and robustness
+
+- **Fix: one record no database can hold stopped everyone's saves.** A skill keeps every owner's records in one list, and a record over `MAX_BODY_BYTES` (or with a lone surrogate, a NUL or a NaN) raised for the whole `save_changes`, so other people's new records were not written and their cancelled ones came back after a restart. Now that record alone is left out, logged, and counted in the new `Changes.rejected` (use `getattr`; a hub may hold an older `records`). A value that is not a dict, or cannot be serialised at all, still raises.
+- **Fix: a client's `lang` was cached without bound.** `message_lang` ignores a value that is not a string or is longer than 64 characters (a number or a list raised `TypeError`), and each `SkillResources` remembers at most 256 requested languages.
+- **Fix: a hub `QUERY`, which carries a `query_id` and no label, was read as the local owner.** `owner_of` now answers None for it.
+- **Fix: `RequestBudget.read` did not see its deadline while a server sent a byte at a time**, and `JsonServiceClient.post` raised on some failures, accepted `file:` and `data:` URLs. A cut-off body is refused, `post` returns None, and only `http` and `https` are opened.
+- **Fix: knowledge replies were unbounded.** `ask_service` refuses more than 2 MiB (`ValueError`), and a streamed lookup ends after 60 seconds, or the caller's `timeout` if longer (`requests.Timeout`). The plain request is now made with `stream=True`: a test double must accept it.
+- **Fix: `url_problem` and `normalize_base_url` could read a different host from the one a client would dial** (a backslash, a percent-encoded host). Both refuse such a URL. `address_problem` judges 6to4 and NAT64 addresses by the IPv4 address they carry, and refuses one more cloud metadata address. These were checked by parsing only, with no connection made.
+- **Fix: `tidy_sentence` could join `www..evil.example` into an address.** A doubled full stop is mended only where a sentence ends.
+- `check-artifacts` stops reading an archive member once it is longer than its source, and a directory in a checkout that has the fleet model's name no longer stands in for the model.
+- **Dependencies:** `requests>=2.32.4`. The `filelock` override is gone, and the lock file has `filelock` 4.3.3.
+- **Releases:** the built package is uploaded before the installed-package check runs, and the check is a separate job that publishing waits for.
+
+### Speed
+
+- **Vocabulary matching is much faster and answers the same.** `contains_term` no longer compiles a pattern per term, regional vocabularies are no longer searched twice, `fold` skips its per-character loop, and `WORD_CHAR` is written as ranges (the same characters). `voc_match`, `voc_term` and `voc_match_lang` now read a vocabulary in every candidate locale on first use and keep it until `clear_cache()`.
+
 ## 0.42.1
 
 Documentation only: no code change, and no new name or signature.

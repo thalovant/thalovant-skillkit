@@ -269,6 +269,7 @@ no PostgreSQL. Nothing is set up by the skill author or the workspace owner.
 | Import | None: the API is used only where no other database is, so there is no older document to import. `add_missing(records)` brings values a skill kept elsewhere (its settings) in without overwriting. |
 | Which stores | Only Skill Studio's (scope `studio`). Every other store, the alarm, reminder, timer and stopwatch skills' among them, never calls the API. |
 | Refused | 401, 403 or 404 (or a redirect): the store is not offered, `enabled` is False for 300 s and the skill uses its settings; `save_changes` raises rather than doing nothing. |
+| Rejected | A record no database can hold (over `MAX_BODY_BYTES`, a lone surrogate, a NUL character, NaN or infinity) is logged as an error and counted in `Changes.rejected`; the rest of the save is written, and what is already stored under that record's id stays. Read it with `getattr(changes, "rejected", 0)`: a hub may still have an older `records` loaded. |
 | Skipped | A change for an owner the runtime does not serve (its own device `default`, a preview visitor) is skipped by the API and counted in `Changes.skipped`: keep it yourself. |
 | Transport | https, or plain http only to a `*.svc.cluster.local` host; no proxy or netrc from the environment (`trust_env` off, which also ignores `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE`: an https URL is checked against certifi's bundle); deletes are sent before puts. |
 

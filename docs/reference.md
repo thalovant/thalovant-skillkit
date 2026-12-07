@@ -24,7 +24,7 @@ Import these helpers from `thalovant_skillkit` or
 |---|---|
 | `utterance(message)` | First nonblank string in `data.utterance`, `phrase`, `text`, `query`, then `data.utterances`; trimmed, or `""`. |
 | `utterances(message)` | All nonblank strings in that order, trimmed and deduplicated. |
-| `message_lang(message, fallback="en-US")` | First truthy `data.lang`, `context.lang`, `context.session.lang`, fallback, then `en-US`; standardized language tag. |
+| `message_lang(message, fallback="en-US")` | First truthy `data.lang`, `context.lang`, `context.session.lang`, fallback, then `en-US`; standardized language tag. A value on the message that is not a string, or is longer than 64 characters, is ignored. |
 | `data_of(message)`, `context_of(message)` | The existing dictionary, or `{}` for a missing/non-dictionary value; not a copy. |
 | `session_of(message)` | The existing `context.session` dictionary, or `{}`. Does not create or resolve an OVOS Session. |
 | `context_value(message, *keys, default=None)` | For **each key in order**, check context then data. Skip `None`, `""`, `{}` and `[]`; preserve `False` and `0`. |
@@ -1104,7 +1104,7 @@ that is shared: say so in the skill's settings help.
 | `strip_markup(text, *, lang=None)` | The markup step alone, on text of any length: tags removed, comparisons said, every other bracket dropped, `[[` and `]]` broken, characters XML cannot carry turned into spaces. Entities are not read (so it says nothing about what a later reader decodes), addresses and other invisible characters are left. |
 | `contains_url(value)` | Whether text carries something address-like. |
 | `normalize_base_url(raw)` | `scheme://host:port/prefix` for what an owner typed (a bare `host:port` is http; credentials, query and fragment are dropped), or `""`. |
-| `url_problem(url, *, loopback=False)` | Why a URL must not be dialled, or `""`. The host is read as the resolver reads it (`canonical_host`: Unicode full stops and IDNA labels folded to ASCII, a numbers-and-dots host such as `134744072` or `2852039166` as the address it means; a host that cannot be encoded is refused). Refused: an address that is never a household server's (loopback: on a hub that is the hub's own bus; link-local and the other metadata addresses; unspecified; multicast; an IPv4-mapped IPv6 judged as its IPv4), `localhost`, the names a cluster or host gives only to itself (`*.svc`, `*.cluster.local`, `*.internal`, `metadata.google.internal`), a name of a single label (`nas`, `secrets`: the resolver completes it from its search list, and in a cluster that is a Service beside the hub), and a plain `http://` or `ws://` to a public address or name (the token would cross the internet in clear). |
+| `url_problem(url, *, loopback=False)` | Why a URL must not be dialled, or `""`. The host is read as the resolver reads it (`canonical_host`: Unicode full stops and IDNA labels folded to ASCII, a numbers-and-dots host such as `134744072` or `2852039166` as the address it means; a host that cannot be encoded is refused). Refused: an address that is never a household server's (loopback: on a hub that is the hub's own bus; link-local and the other metadata addresses; unspecified; multicast; an IPv6 address that is IPv4-mapped, 6to4 or NAT64 judged as the IPv4 address it carries to), a URL that a parser and a client would read as two hosts (a backslash anywhere, or a percent-encoded host), `localhost`, the names a cluster or host gives only to itself (`*.svc`, `*.cluster.local`, `*.internal`, `metadata.google.internal`), a name of a single label (`nas`, `secrets`: the resolver completes it from its search list, and in a cluster that is a Service beside the hub), and a plain `http://` or `ws://` to a public address or name (the token would cross the internet in clear). |
 | `address_problem(address, *, loopback=False)` | The address rule alone, for an `ipaddress` object. |
 | `canonical_host(host)` | The host as the resolver will read it, or `None` when it cannot be encoded. |
 | `vetted_addresses(host, port, *, plain=False, loopback=False)` | The addresses a name resolves to *now*, each checked with `address_problem`; with `plain=True` (an `http://` or `ws://` connection) an answer that is not a private address is refused too, which is where a LAN name that resolves publicly is stopped. The name is asked as a full name (with the root's dot), so the resolver's search list never applies: in a cluster `secrets.infra` stops meaning the Service `secrets` of the namespace `secrets`. Raises `UnsafeAddress` for a name that is never dialled and for a refused or empty answer, `socket.gaierror` when the name does not resolve. |
@@ -1450,7 +1450,8 @@ def fetch_answer(service_url, question):
 
 Create the client once per skill instance so cooldown history survives turns.
 `post()` returns `None` for an empty URL, an exhausted budget, an active cooldown,
-network failure, invalid JSON, a non-object result or an oversized response.
+network failure, invalid JSON, a non-object result, an oversized or cut-off
+response, or a URL that is not `http` or `https`.
 It does not retry a POST: the server might already have performed its action.
 The one exception is a 401 from a service after which the token file holds a
 different token: the request was refused before it was handled.
@@ -1463,7 +1464,9 @@ than putting the utterance into the URL.
 `ValueError`; it never silently truncates. Deadline checks occur between reads.
 They cannot interrupt a blocked socket, DNS lookup or transport: the budget is
 not hard wall-clock cancellation. Supply finite transport timeouts too. A stalled
-read can overshoot the deadline by one socket timeout. `limit()` restores the
+read can overshoot the deadline by one socket timeout. A body is read as it
+arrives (`read1`), so a server that sends one byte at a time meets the deadline
+too. `limit()` restores the
 previous context on exit, including exceptions, and separates concurrent threads.
 
 ### Background refresh
@@ -1522,7 +1525,8 @@ message reaches, from the label hivemind-core stamps (`context["peer"]`:
 `<announced name>::<hub db number>::client-<uuid>::<session>`) and nothing a
 device writes. `owner_of(context)` returns `client-<uuid>`, `LOCAL` for a
 message that never crossed HiveMind, `<bridge>|<session id>` for a public
-preview visitor, or None when nobody can be named. `asked_by(context, message)`
+preview visitor, or None when nobody can be named (a hub `QUERY`, which has a
+`query_id` and no label, is nobody). `asked_by(context, message)`
 takes the label from the bus message, never from a skill API caller's data;
 `migrate(items)` decides once more the owner of items stored under an older
 rule.
