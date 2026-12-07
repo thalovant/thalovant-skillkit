@@ -5,6 +5,7 @@ import socket
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
 
 import pytest
 import requests
@@ -167,3 +168,15 @@ def test_a_streamed_lookup_ends(monkeypatch):
     finally:
         release.set()
     assert time.monotonic() - started < 4
+
+
+@pytest.mark.parametrize("make", [Mock, MagicMock, lambda: Mock(spec=requests.Response)],
+                         ids=["mock", "magic", "spec"])
+def test_a_skills_mock_reply_is_read_as_it_always_was(monkeypatch, make):
+    response = make()
+    response.status_code = 200
+    response.json.return_value = {"text": "ada"}
+    monkeypatch.setattr(knowledge.requests, "post", Mock(return_value=response))
+    assert knowledge.ask_service(service_url="http://k", request_payload={}, headers={},
+                                 timeout=1) == {"text": "ada"}
+

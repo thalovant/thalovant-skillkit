@@ -345,6 +345,14 @@ def run_noticing(work: Callable[[], T], *, lang: str | None = None, mode: str = 
 #: One reply of the knowledge service, at most, and how long a streamed one may take in all.
 MAX_REPLY_BYTES = 2 * 1024 * 1024
 MAX_LOOKUP_SECONDS = 60.0
+#: Held here: a test may patch `requests`.
+_RESPONSE = requests.Response
+
+
+def _from_requests(response) -> bool:
+    """Whether `requests` made this reply. A skill's test double is read as it always was: a
+    `Mock` has every method, `iter_content` among them."""
+    return issubclass(type(response), _RESPONSE)
 
 
 def _chunks(response, size: int) -> Iterator[bytes]:
@@ -357,14 +365,14 @@ def _chunks(response, size: int) -> Iterator[bytes]:
 
 
 def _reply_json(response) -> object:
-    if not callable(getattr(response, "iter_content", None)):  # a test's double
+    if not _from_requests(response):
         return response.json()
     return json.loads(b"".join(_chunks(response, 64 * 1024)))
 
 
 def _reply_lines(response) -> Iterator[str]:
     """`iter_lines`, with the whole reply bounded: a line without an end grew without one."""
-    if not callable(getattr(response, "iter_content", None)):
+    if not _from_requests(response):
         yield from response.iter_lines(decode_unicode=True)
         return
     pending = b""
