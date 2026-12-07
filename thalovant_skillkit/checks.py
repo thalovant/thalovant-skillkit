@@ -570,8 +570,9 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
 
 
-def _declared(table: dict | None, package: Path, relative: str) -> bool:
-    """Whether a `package-data` style table names `package/relative`."""
+def _declared(table: dict | None, package: Path, relative: str, *, excluding=False) -> bool:
+    """Whether a `package-data` style table names `package/relative`. setuptools applies an
+    exclusion with `fnmatch`, where `*` also crosses directories."""
     for key, patterns in (table or {}).items():
         if key in ("", "*", package.name):
             inside = relative
@@ -582,7 +583,8 @@ def _declared(table: dict | None, package: Path, relative: str) -> bool:
             inside = relative[len(prefix):]
         else:
             continue
-        if any(_glob(pattern).fullmatch(inside) for pattern in patterns):
+        if any(fnmatchcase(inside, pattern) if excluding else _glob(pattern).fullmatch(inside)
+               for pattern in patterns):
             return True
     return False
 
@@ -606,7 +608,7 @@ def _in_wheel(skill_root: Path, package: Path, relative: str) -> bool:
         return True
     setuptools = project.get("tool", {}).get("setuptools", {})
     # An exclusion wins over every way in.
-    if _declared(setuptools.get("exclude-package-data"), package, relative):
+    if _declared(setuptools.get("exclude-package-data"), package, relative, excluding=True):
         return False
     if any("setuptools" in need and "scm" in need for need in build.get("requires", [])):
         return True

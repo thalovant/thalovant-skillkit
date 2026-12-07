@@ -183,9 +183,6 @@ def _rows_of(shape: str, data: dict[str, Any]) -> list[str]:
                 text += f" / {_shown(row['max'])}"
             lines.append(_named_line(row["label"], _with(unit, text)))
     elif shape == "dial":
-        share = data.get("share")
-        if isinstance(share, int | float):
-            lines.append(f"{round(share * 100)}%")
         ends = [end for end in (data.get("low"), data.get("high")) if end]
         if ends:
             lines.append(" \u2013 ".join(ends))

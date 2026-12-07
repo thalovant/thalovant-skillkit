@@ -221,7 +221,7 @@ def test_a_skills_own_layout_keeps_the_shape_name_so_a_stack_still_takes_it(tmp_
     (lambda: display.split({"Food": 188, "Home": 104}, unit="$"),
      ["Food: 188 $", "Home: 104 $"]),
     (lambda: display.bars({"Kitchen": 9.8}, maximum=20, unit="kWh"), ["Kitchen: 9.8 / 20 kWh"]),
-    (lambda: display.dial(640, 0.28, unit="ppm", low="400", high="2000"), ["28%", "400 – 2000"]),
+    (lambda: display.dial(640, 0.28, unit="ppm", low="400", high="2000"), ["400 – 2000"]),
     (lambda: display.rings([display.ring("Move", 420, 600, "kcal")]), ["Move: 420 / 600 kcal"]),
     (lambda: display.heat([0, 3, 5, 1, 0, 2, 4, 7]), ["1–7: 0 · 3 · 5 · 1 · 0 · 2 · 4", "8–8: 7"]),
     (lambda: display.heat([2, 3], labels=["Dec 1", "Dec 2"]), ["Dec 1: 2", "Dec 2: 3"]),
@@ -368,9 +368,9 @@ def test_a_long_caption_does_not_cost_the_card(caplog):
     assert entry["data"]["caption"] == "c" * 121 and "left off" not in caplog.text
 
 
-@pytest.mark.parametrize("share, said", [(0.28, "28%"), (0, "0%")])
-def test_a_dials_share_is_written_out(share, said):
-    assert said in display.dial(640, share, unit="ppm").data["lines"]
+def test_a_dials_arc_position_is_not_printed_as_a_figure():
+    card = display.dial("22", 0.4667, unit="°C", low="15", high="30")
+    assert card.data["lines"] == ["15 – 30"]
 
 
 def test_a_layout_of_ones_own_keeps_the_caption_it_binds():

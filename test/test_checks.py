@@ -474,6 +474,14 @@ def test_an_excluded_layout_is_not_in_the_wheel(skill):
     assert len(check_layouts(skill)) == 1
 
 
+@pytest.mark.parametrize("pattern", ["*.rfwtxt", "gui/*"])
+def test_an_exclusion_reaches_into_directories_as_setuptools_applies_it(skill, pattern):
+    _layout(skill)
+    _pyproject(skill, '[tool.setuptools.package-data]\nthalovant_skill_demo = ["gui/**/*"]\n'
+                      f'[tool.setuptools.exclude-package-data]\n"*" = ["{pattern}"]\n')
+    assert len(check_layouts(skill)) == 1
+
+
 def test_an_excluded_layout_is_not_in_a_wheel_built_with_setuptools_scm(skill):
     _layout(skill)
     _pyproject(skill, '[build-system]\nrequires = ["setuptools", "setuptools-scm"]\n'
