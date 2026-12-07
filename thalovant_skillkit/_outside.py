@@ -1504,7 +1504,9 @@ def _network_paths(text: str) -> list[tuple[int, int, str]]:
     return [(source[match.start()], source[match.end() - 1] + 1, " ")
             for match in _NETWORK_PATH.finditer(seen)
             if not _INSIDE_A_PATH.match(text, max(0, source[match.start()] - 1),
-                                        source[match.start()])]
+                                        source[match.start()])
+            or _ENDS_IN_A_WRITTEN_BREAK.search(text, max(0, source[match.start()] - 2),
+                                               source[match.start()])]
 
 
 # "//host.tld", which a browser opens with the page's own scheme. After a colon it is a scheme's,
