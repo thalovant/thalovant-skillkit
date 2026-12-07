@@ -146,7 +146,7 @@ def test_changed_files_are_read_again_after_clear_cache(regional):
 def test_the_term_cache_is_bounded(regional):
     for index in range(1100):
         regional.voc_match(f"missing-{index}", "hello", "en-US")
-    assert len(regional._terms_cache) == 1024
+        assert len(regional._terms_cache) <= 1024
     assert regional.voc_match("topic", "the news", "en-US")
 
 

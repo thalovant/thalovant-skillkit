@@ -259,7 +259,9 @@ class SkillResources:
                 # so a match before that file still answers.
                 return self._new_terms(*key)
             if len(self._terms_cache) >= 1024:
-                self._terms_cache.pop(next(iter(self._terms_cache), None), None)
+                # Cleared, not evicted: iterating while another handler's thread
+                # inserts would raise.
+                self._terms_cache.clear()
             self._terms_cache[key] = groups
         return groups
 
