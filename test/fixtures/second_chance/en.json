@@ -1,0 +1,52 @@
+{
+  "function_words": [
+    "a",
+    "an",
+    "for",
+    "me",
+    "my",
+    "of",
+    "our",
+    "that",
+    "the",
+    "these",
+    "this",
+    "those",
+    "to",
+    "us",
+    "your"
+  ],
+  "polite": [
+    "please",
+    "thank you",
+    "thanks",
+    "right now",
+    "now",
+    "will you",
+    "would you"
+  ],
+  "openers": [
+    "uh",
+    "um",
+    "hmm",
+    "well",
+    "so",
+    "ok",
+    "okay",
+    "hey",
+    "hi",
+    "hello",
+    "say",
+    "and"
+  ],
+  "negations": [
+    "doesn",
+    "don",
+    "dont",
+    "never",
+    "no",
+    "not",
+    "t",
+    "without"
+  ]
+}

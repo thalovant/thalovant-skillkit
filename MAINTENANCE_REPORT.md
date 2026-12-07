@@ -1,3 +1,21 @@
+## 2026-12-07 — shared state, the connection gate and the rest of the repeats
+
+On `feat/owned-state-principal`, on top of `feat/shared-skill-helpers`: new modules `owned_state`, `schedule`, `principal`, `second_chance`, `request_location` and `direct_http`, with tests and reference entries. No existing module changes. No version bump, and no skill adopts them.
+
+Compared with the copies on the same inputs: `second_chance` with the copies' English and French lists matched 100,000 generated sentences identically to the five copies; `schedule` matched 200,000 messages per skill except where a copy raised `OverflowError` on a huge integer; `request_location` matched the five City copies on 100,000 pairs; `principal` was compared on 300,000 messages per copy and differs only where it refuses (a connection name over 256 characters, or a fallback stamped with another skill). Removing or weakening `principal`'s conditions one at a time (36 ways) failed the tests in all but two, which change nothing. The module was written before its attack tests, not after.
+
+Found while building `owned_state`: the records API returns nothing for an owner its runtime does not serve, and the four skills replace their list with what it returns. By reading and with the test stand-in of the API; not tried against the real one.
+
+The City service was not added to `service_auth.SERVICES`: nothing read says it accepts the runtime's service token (service-auth does not list it, and its deployment example is not applied).
+
+Not verified: no skill has run with these, and no live hub, device or service was used. `principal` and `owned_state`'s merge need a review by someone who did not write them.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
+- **Actions Taken**: wrote the modules and tests on the branch and opened a pull request. Nothing was merged or released.
+- **Oversight**: the owner asked for the work; no person has reviewed the code yet.
+
 ## 2026-12-07 — helpers the skills had each written
 
 On `feat/shared-skill-helpers`, on top of the review branch: new modules `outside_text`, `own_lines`, `place`, `turn`, `joining`, `cadence`, `settings_store`, `spoken` and `cards`, with tests and reference entries. No existing module changes. No version bump, and no skill adopts them: that needs a release and runtime images that carry it.

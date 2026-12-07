@@ -4,6 +4,16 @@
 
 Fixes from a review of 0.42.1 for security, speed and accuracy. The Python floor is unchanged.
 
+### Shared state, the connection gate and what else the skills repeated
+
+New modules again; nothing existing changes and no skill uses them yet. `docs/reference.md`, "Helpers the skills share".
+
+- **`owned_state.OwnedState`**: the list alarm, reminder, timer and stopwatch kept in memory, settings and the record store. Stored records are unchanged and owner keys do not move. A database that was down at start is read and merged when it answers; owners the records API does not keep stay in the settings.
+- **`schedule`**: the client schedule contract of alarm, reminder and timer.
+- **`principal.resolve_principal`**: the connection gate of four skills, with every allowance an explicit argument. Stricter than two copies on name and id length, and than two on a fallback stamped with another skill.
+- **`second_chance`**: the matcher five skills copied, with the word lists supplied by the skill.
+- **`request_location.request_location`** and **`direct_http.post_json`**, from the City skills.
+
 ### Helpers the skills had each written
 
 New modules, so a hub upgraded in place gets them whole. Nothing existing changes, nothing is exported from the package itself, and no skill uses them yet: that needs a release and runtime images that carry it. `docs/reference.md`, "Helpers the skills share".

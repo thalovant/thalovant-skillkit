@@ -698,6 +698,33 @@ The location `ovos-config` ships (Lawrence, Kansas) counts as no location at eve
 - `spoken.spoken_int(value, lang, *, resources=None)` and `spoken.parser_lang(lang, resources=None)`: pass the skill's `SkillResources` so the parser reads the language the skill answers in.
 - `cards.clip(value, limit)` for a card field, and `cards.try_card(build, *args, **kwargs)`, which gives None instead of raising.
 
+### A person's list: `owned_state`
+
+`OwnedState(skill, key, records, legacy=None, *, migrate=owner.migrate)` is the list alarm, reminder, timer and stopwatch each kept: in memory, in `settings[key]` and in a `records.RecordStore`. It writes records as it is given them; what an item means stays in the skill.
+
+- `all()` is the live list, `of(owner)` one owner's items (nobody's for `None`), `replace(items)` and `save()` write. Both return False, and never raise, when the database did not take the change; it is sent again later.
+- `refresh(owner)` at the start of a turn reads what other pods did and returns `Refreshed(before, after)`, or None when nothing was replaced. A change not yet taken is sent first.
+- A database that was down at start is read, for everyone, at the first `refresh` that works, and merged: what was changed or added meanwhile stays, what was removed stays removed. An item that is only in the settings is kept, so one deleted by another pod during the outage can come back.
+- The records API skips owners its runtime does not serve (`default`, a preview visitor). Their items stay in the settings, marked under `<key>_kept_here`. Items such an owner had only in the settings before a skill took this up are not marked, and are replaced by the first read, as the skills do today.
+- Hold `state.lock` around a read, a change and its `save`. `seen(context)` and `share(owner, meta, kind=...)` tell the owner's other screens (`sync`).
+
+### The schedule a client keeps: `schedule`
+
+The contract alarm, reminder and timer share with the apps: the state names, `parse_update(data, now, kind)` for `thalovant.schedule.update`, and `Collector(kind)`, which carries the entries a reply makes to its `meta`. Make one `Collector` per skill, at import. `parse_update` reads the message only: whose item it is, and whether the sender may change it, is the skill's check. What an entry holds and how an item repeats stay in each skill.
+
+### Who may ask: `principal`
+
+`principal.resolve_principal(message, pins, ...)` gives the admitted HiveMind connection a message is from, or None. **It is a security gate and every allowance is an argument.** With only `pins` (`{connection name: database id}`) it accepts only what the pinned connection sent itself; `{}` and `None` refuse everyone, and admitting every connection takes `pins=None, allow_unpinned=True`. The shapes ovos-core derives (`intents`, `converse`, `fallback`, `fallback_unstamped`, `extra_topics`) each need `native_skill_id` and their own argument. `allow_broadcast_ping` and `probe_topics` are for questions that change and reveal nothing. It reads the listener's stamp, so it means something only behind the HiveMind listener. The module's docstring says the rest.
+
+### Phrases the engine missed: `second_chance`
+
+`Phrases({"en": Lexicon.from_mapping(data), "fr": ...}, default="en")` matches a sentence to an authored phrase with the same content words. The word lists are the skill's, from its locale files; all four (`function_words`, `polite`, `openers`, `negations`) are required. A negated sentence, a phrase with a slot, and a form two commands share match nothing. Latin alphabet only. Without `default`, a language with no list matches nothing.
+
+### Location and a direct request
+
+- `request_location.request_location(context, data=None)`: the first location a request carries under `location`, `client_location`, `browser_location` or `client.location`, or `{}`. The client's own word, and possibly an address: send on only what a service needs.
+- `direct_http.post_json(url, payload, *, headers=None, timeout=(3, 70), max_bytes=524288, accept=(200,))`: one POST with no proxy from the environment, no redirect followed and a bounded reply. It raises `ValueError` or `requests.RequestException`, and adds no credential. The City service is not in `service_auth.SERVICES`, so `is_service_url` says False for it.
+
 ## Non-repeating choices
 
 Import `ShuffleBag` from
