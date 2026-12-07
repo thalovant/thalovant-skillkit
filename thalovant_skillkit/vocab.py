@@ -34,6 +34,10 @@ DEFAULT_LANG = "en-US"
 # install rather than an unknown language, which the fallback below covers.
 _FALLBACK_RULES = {"word_separated": True, "inflection_max": 3}
 
+_ONE_WORD_CHAR = re.compile(WORD_CHAR)
+_WORD_RUN = re.compile(rf"{WORD_CHAR}*")
+_NOT_A_WORD_CHAR = re.compile(rf"(?!{WORD_CHAR})(?s:.)")
+
 
 @lru_cache(maxsize=1)
 def available_langs() -> tuple[str, ...]:
@@ -95,6 +99,29 @@ def term_pattern(term: str, inflection_max: int = 3) -> re.Pattern:
     )
 
 
+def _begins_a_word(text: str, term: str, inflection_max: int) -> bool:
+    """`bool(term_pattern(term, inflection_max).search(text))`, compiling nothing per term.
+
+    A pattern holds `WORD_CHAR` three times and takes most of a millisecond to
+    compile, a fleet of skills has more terms than any pattern cache holds, and
+    most of them are not in the sentence at all. So look for the term as plain
+    characters first, then test the two boundaries around each place it is.
+    """
+    at = text.find(term)
+    while at >= 0:
+        if not (at and _ONE_WORD_CHAR.match(text, at - 1)):
+            end = at + len(term)
+            # At most `inflection_max` more word characters; one past that is enough to know.
+            if _WORD_RUN.match(text, end, end + inflection_max + 1).end() - end <= inflection_max:
+                return True
+        # Nothing can begin before the next character that is not part of a word.
+        gap = _NOT_A_WORD_CHAR.search(text, at)
+        if gap is None:
+            return False
+        at = text.find(term, gap.end())
+    return False
+
+
 def is_wordless(lang: str | None) -> bool:
     """Whether this language writes without spaces between words."""
     separated, _ = matching_rules(lang)
@@ -116,7 +143,7 @@ def contains_term(text: str, term: str, lang: str = DEFAULT_LANG) -> bool:
     separated, inflection = matching_rules(lang)
     if not separated:
         return term in text
-    return bool(term_pattern(term, inflection).search(text))
+    return _begins_a_word(text, term, inflection)
 
 
 def matches_any(text: str, terms, lang: str = DEFAULT_LANG) -> bool:
