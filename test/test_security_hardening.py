@@ -10,13 +10,14 @@ from unittest.mock import MagicMock, Mock
 import pytest
 import requests
 
-from thalovant_skillkit import fleet, knowledge, owner
+from thalovant_skillkit import display, fleet, knowledge, owner
 from thalovant_skillkit.artifacts import _digest
 from thalovant_skillkit.locale import SkillResources
 from thalovant_skillkit.message import message_lang
 from thalovant_skillkit.moments import tidy_sentence
 from thalovant_skillkit.network import JsonServiceClient, RequestBudget
 from thalovant_skillkit.safety import address_problem, normalize_base_url, speakable, url_problem
+from thalovant_skillkit.speech import speak_to
 
 
 def test_a_query_without_a_label_is_nobody_not_the_local_device():
@@ -180,3 +181,15 @@ def test_a_skills_mock_reply_is_read_as_it_always_was(monkeypatch, make):
     assert knowledge.ask_service(service_url="http://k", request_payload={}, headers={},
                                  timeout=1) == {"text": "ada"}
 
+
+
+def test_untrusted_words_are_cleaned_for_the_screen_too():
+    sent = []
+    skill = SimpleNamespace(skill_id="s", bus=SimpleNamespace(emit=sent.append))
+    evil = "Hi <audio src=x/> [[a]] https://evil.example/\u202ex www.evil.example"
+    card = display.list_card([display.item(evil, evil)], title=evil)
+    speak_to(skill, None, evil, lang="en-US", written=evil,
+             meta=display.attach(None, card), untrusted=True)
+    shown = json.dumps(sent[0].data, ensure_ascii=False)
+    for needle in ("<audio", "[[", "://", "\u202e", "www."):
+        assert needle not in shown
