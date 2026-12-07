@@ -662,7 +662,7 @@ Things several skills had each written, in modules of their own: import them fro
 
 `safety.speakable` cleans one line of at most 2400 characters. These use it for the rest.
 
-- `speakable_long(value, lang=None, *, limit=None, lines=False)`: the whole of a longer text, cleaned in pieces. `limit` bounds what was written, and a cut ends with an ellipsis; without one, nothing past 100,000 characters is read. `lines=True` keeps line breaks and indentation. Closed HTML comments are removed first. A written backslash-n is a break unless a small letter follows it (`C:\new` stays).
+- `speakable_long(value, lang=None, *, limit=None, lines=False)`: the whole of a longer text, cleaned in pieces. `limit` bounds what was written, and a cut ends with an ellipsis; without one, nothing past 100,000 characters is read. `lines=True` keeps line breaks and indentation. Closed HTML comments are removed first, and so is any tag that the lines or pieces would otherwise cut in two. A written backslash-n is a break unless a small letter follows it (`C:\new` stays).
 - `clean_data(value, lang=None, *, words=None, limit=500, lines=False, depth=8)`: every string and key of a JSON-like value. With `words={...}`, only the strings under those keys; the others are left exactly as the server sent them.
 - `matching_view(text)`: invisible characters out, then NFKC, for a skill's own checks. Not for speaking.
 - `dialog_safe(value, lang=None, *, limit=2400, lines=False)`: a cleaned value without `( ) [ ] { } |`, which OVOS's dialog renderer expands. A value that is not exactly a `str` is returned as it is.
@@ -1260,7 +1260,8 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
 3. Tags go, until nothing changes: `<|...|>`; comments, `<!DOCTYPE>`, `<![...]>`, `<?...?>`; `<name>`, `</name>`,
    `<name/>`; `<name attributes>` with a quoted value, an attribute of the tag's own, or (known tags) only values and
    boolean words, also left unclosed when that clear; links and addresses in brackets. After "< " only a known tag with
-   an attribute of its own, `< br />` or `< /speak >`. Wide and look-alike brackets count.
+   an attribute of its own, `< br />` or `< /speak >`. Wide and look-alike brackets count. A written `\n`, `\r` or
+   `\t` inside a tag is read as a break.
 4. A comparison sign is said in words ("Comparison words") **only where a number stands right next to it**. The signs:
    `<`, `>`, `<=`, `>=` (also wide, as entities, `</=`, `>/=`, `< =`, `=<` for at most, `<<` and `>>` said once),
    "≤", "≥", "≮" (at least), "≯" (at most), and `!>`, `!<` after a space (at most, at least; in French, which spaces its
@@ -1287,6 +1288,9 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
    colon and slashes of `http`, `https`, `ftp`, `ftps`, `ws`, `wss` and `file` written with a backslash
    (`https:\\host`, JSON's `https:\/\/host`), and the backslashes of a network path to a dotted name or an IPv4
    address (`\\files.example.com\share`; `\\server\share` and `C:\\Users` stay).
+   - The two slashes of `//host.tld` or `//1.2.3.4` become a space (after a word, a colon, a dot or a slash they stay),
+     and so does the ideographic full stop right after `www` or `www.name` (`www。example。net`). Only those
+     characters go. A path ends where a written `\n`, `\r` or `\t` begins, so the words after it stay.
    - **Where an address may begin** (0.41.1): anywhere but right after an ASCII letter or digit, which makes it part of
      another word or name ("awww.so", "9www.example.com" stay). So "visit-www…", "_www…_" and "cdn.www…" lose the
      address and keep what is before it. After a backslash sequence as text writes one (`\n`, `\t`, `\x0A`, `\u000A`,
