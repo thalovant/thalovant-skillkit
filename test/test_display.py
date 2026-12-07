@@ -18,6 +18,7 @@ SPEECH = ("ovos.utterance.speak", "speak")
 ALICE = {"session_id": "alice", "lang": "en-US"}
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(24)
 LAYOUT = "import thalovant.widgets;\nwidget root = Title(text: data.place);\n"
+SHA = hashlib.sha256(LAYOUT.encode("utf-8")).hexdigest()
 
 
 @pytest.fixture(scope="module")
@@ -184,23 +185,23 @@ def test_a_clear_takes_the_cards_down():
     (lambda: display.media(PNG, "image/gif"), "not one of"),
     (lambda: display.media(b"", "image/png"), "is bytes"),
     (lambda: display.media(bytes(display.MAX_IMAGE_BYTES + 1), "image/png"), "at most"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA),
                             data={"big": "x" * display.MAX_DATA_BYTES}), "at most"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64), data={"f": object()}),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), data={"f": object()}),
      "must be JSON"),
     # Review follow-ups on #47: what the satellite's strict JSON reader and its
     # image check would refuse is refused here, with a reason, not a traceback.
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64), data={"t": float("nan")}),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), data={"t": float("nan")}),
      "finite numbers"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64), data={"t": float("inf")}),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), data={"t": float("inf")}),
      "finite numbers"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64), image=("a path", "image/png")),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), image=("a path", "image/png")),
      "is bytes"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64), image=(b"", "image/png")),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), image=(b"", "image/png")),
      "is bytes"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64), image=(PNG, "image/gif")),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), image=(PNG, "image/gif")),
      "not one of"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64), image=PNG), "(bytes, mime)"),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), image=PNG), "(bytes, mime)"),
     (lambda: display.weather("Toronto", temperature=10 ** 400), "a screen can print"),
     (lambda: display.item("x", 10 ** 400), "a screen can print"),
 ])
@@ -301,3 +302,108 @@ def test_a_fullscreen_layout_says_so_and_an_ordinary_one_does_not(tmp_path):
     file = display.layout_file(None, "scene", root=tmp_path)
     assert display.layout(file, fullscreen=True).as_dict()["fullscreen"] is True
     assert "fullscreen" not in display.layout(file).as_dict()
+
+
+# -- numbers are printed as they are --------------------------------------------------------
+
+
+@pytest.mark.parametrize("given, shown", [
+    (2.99, "2.99"), (1.25, "1.25"), (0.05, "0.05"), (0.004, "0.004"), (-0.04, "-0.04"),
+    (99.95, "99.95"), (1.3574, "1.3574"), (12.5, "12.5"), (-3.0, "-3"), (11, "11"),
+    (-0.0, "0"), (11.333333333333334, "11.33"), (0.1 + 0.2, "0.3"), (3.14159265, "3.14"),
+    (29.999999999999996, "30"), (0.000123456, "0.000123"), (0.00001, "0.00001"),
+    (-1e-17, "0"), (-0.123456, "-0.123"), (1234567.891011, "1234567.89"),
+    (1e16, "10000000000000000"),
+])
+def test_a_figure_says_what_the_skill_sent(given, shown):
+    assert display.weather("x", temperature=given).figures["temperature"] == shown
+    assert display.item("x", given).value == shown
+
+
+def test_a_figure_stays_within_the_satellites_limit():
+    """The satellite cuts a figure after 24 characters, which changes a number."""
+    for number in (10 ** 30, 1e300, -(10 ** 24)):
+        with pytest.raises(display.CardError, match="longer than 24"):
+            display.weather("x", temperature=number)
+    assert display.item("x", 10 ** 30).value == "1" + "0" * 30  # a row holds 160
+
+
+# -- what the satellite would drop is refused here ------------------------------------------
+
+
+@pytest.mark.parametrize("build, why", [
+    (lambda: display.action("a", ""), "label is empty"),
+    (lambda: display.action("a", "  \n"), "label is empty"),
+    (lambda: display.item(""), "label is empty"),
+    (lambda: display.item(None, "x"), "label is empty"),
+    (lambda: display.list_card(["milk", ""]), "label is empty"),
+    (lambda: display.list_card([display.Item(" ")]), "label is empty"),
+    (lambda: display.text("   "), "title or a body"),
+    (lambda: display.text(" ", title=" "), "title or a body"),
+    (lambda: display.weather("x", condition="   "), "needs figures"),
+    (lambda: display.media(b"GIF89a" + bytes(20), "image/png"), "not image/png"),
+    (lambda: display.media(PNG, "image/jpeg"), "not image/jpeg"),
+    (lambda: display.media(b"RIFF1234WAVE" + bytes(8), "image/webp"), "not image/webp"),
+    (lambda: display.layout(display.Layout("Bad Name", LAYOUT, SHA)), "plain name"),
+    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64)), "sha256"),
+    (lambda: display.layout(display.Layout("w", " ", SHA)), "is empty"),
+    (lambda: display.layout("w"), "takes a Layout"),
+    # ... and what used to raise something else, or raise only inside `speak`
+    (lambda: display.weather("x", days=["Mon"]), "display.item"),
+    (lambda: display.list_card([{"label": "a"}]), "display.item"),
+    (lambda: display.list_card([("a", "b")]), "display.item"),
+    (lambda: display.list_card("milk"), "are a list"),
+    (lambda: display.list_card(5), "are a list"),
+    (lambda: display.text("x", actions=["a"]), "display.action"),
+    (lambda: display.text("x", actions=5), "are a list"),
+    (lambda: display.text("\udc80"), "cannot be sent"),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), data={"a": "\udc80"}),
+     "must be JSON"),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), data=[1]), "is a dict"),
+    (lambda: display.layout_file(None, 5), "plain name"),
+    (lambda: display.layout_file(None, "w", root=5), "directory path"),
+    (lambda: display.media(PNG, ["image/png"]), "not one of"),
+])
+def test_a_refusal_is_always_a_card_error(build, why):
+    with pytest.raises(display.CardError, match=why):
+        build()
+
+
+def test_the_three_picture_types_are_known_by_their_first_bytes():
+    for mime, head in (("image/png", PNG), ("image/jpeg", b"\xff\xd8\xff" + bytes(9)),
+                       ("image/webp", b"RIFF\x00\x00\x00\x00WEBPVP8 ")):
+        assert display.media(head, mime).image == (head, mime)
+
+
+@pytest.mark.parametrize("name", ["chart", "stat", "split", "bars", "dial", "rings", "heat",
+                                  "timeline", "table", "stack"])
+def test_a_skills_own_layout_may_not_take_a_visual_cards_name(name):
+    """The web page would draw the skill's data as that visual."""
+    from thalovant_skillkit import visuals
+
+    assert name in visuals.VISUALS
+    with pytest.raises(display.CardError, match="a visual card's"):
+        display.layout(display.Layout(name, LAYOUT, SHA), data={})
+    assert set(visuals.VISUALS) == set(display._SHAPE_NAMES)
+
+
+# -- a card changed after it was built ------------------------------------------------------
+
+
+def test_a_card_changed_after_it_was_built_is_checked_again(caplog):
+    card = display.layout(display.Layout("w", LAYOUT, SHA), data={"place": "x"}, body="y")
+    card.check()
+    assert display.attach({"a": 1}, card)["display"]["data"] == {"place": "x"}
+    for change in ({"big": "x" * display.MAX_DATA_BYTES}, {"n": float("nan")}, {"o": object()}):
+        card.data = {"place": "x", **change}
+        with pytest.raises(display.CardError):
+            card.check()
+        assert display.attach({"a": 1}, card) == {"a": 1}
+    assert "left off" in caplog.text
+
+
+def test_a_card_that_cannot_be_written_out_costs_no_words():
+    broken = display.list_card(["a"])
+    broken.items.append({"label": "not an Item"})
+    assert display.attach(None, broken) is None
+    assert display.attach(None, "not a card") is None

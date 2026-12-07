@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
@@ -27,8 +28,9 @@ def test_a_chart_is_a_layout_named_for_its_shape_with_its_words_as_the_body():
         "series": [{"name": "kWh", "values": [3, None]}],
         "unit": "kWh",
         "caption": "Power",
+        "lines": ["Power", "Mon: 3 kWh", "Tue: \u2013"],
     }
-    assert "data.caption" in entry["layout"]["rfw"], "the fallback layout prints the caption"
+    assert "data.lines" in entry["layout"]["rfw"], "the fallback layout prints the figures"
 
 
 def test_a_skills_own_layout_replaces_the_fallback(tmp_path):
@@ -203,3 +205,143 @@ def test_a_skills_own_layout_keeps_the_shape_name_so_a_stack_still_takes_it(tmp_
     assert card.layout.sha256 == own.sha256
     parts = display.stack(card, display.bars({"a": 1})).as_dict()["data"]["parts"]
     assert [part["kind"] for part in parts] == ["stat", "bars"]
+
+
+# -- what a screen without the shape prints ------------------------------------------
+
+
+@pytest.mark.parametrize("card, expected", [
+    (lambda: display.chart(["Mon", "Tue"], [display.series("kWh", [31, 28])]),
+     ["Mon: 31", "Tue: 28"]),
+    (lambda: display.chart(["Mon"], [display.series("high", [12]), display.series("low", [3])],
+                           unit="°C", figure="12 °C"),
+     ["12 °C", "Mon: high 12 °C · low 3 °C"]),
+    (lambda: display.stat(8420, unit="steps", delta="+12 %", vs="last week", caption="Steps"),
+     ["Steps", "+12 % last week"]),
+    (lambda: display.split({"Food": 188, "Home": 104}, unit="$"),
+     ["Food: 188 $", "Home: 104 $"]),
+    (lambda: display.bars({"Kitchen": 9.8}, maximum=20, unit="kWh"), ["Kitchen: 9.8 / 20 kWh"]),
+    (lambda: display.dial(640, 0.28, unit="ppm", low="400", high="2000"), ["400 – 2000"]),
+    (lambda: display.rings([display.ring("Move", 420, 600, "kcal")]), ["Move: 420 / 600 kcal"]),
+    (lambda: display.heat([0, 3, 5, 1, 0, 2, 4, 7]), ["1–7: 0 · 3 · 5 · 1 · 0 · 2 · 4", "8–8: 7"]),
+    (lambda: display.heat([2, 3], labels=["Dec 1", "Dec 2"]), ["Dec 1: 2", "Dec 2: 3"]),
+    (lambda: display.timeline([("2:30", "Walk", "the dog"), ("4:00", "Pick up")], now=0),
+     ["• 2:30  Walk — the dog", "4:00  Pick up"]),
+    (lambda: display.table(["Team", "W"], [["Lynx", 9]]), ["Team · W", "Lynx · 9"]),
+    (lambda: display.stack(display.stat(34, unit="kWh"), display.bars({"a": 1})),
+     ["34 kWh", "a: 1"]),
+])
+def test_every_visual_writes_its_figures_for_a_screen_that_cannot_draw_it(card, expected):
+    entry = card().as_dict()
+    assert entry["data"]["lines"] == expected
+    assert "...for line in data.lines" in entry["layout"]["rfw"]
+    assert entry["layout"]["sha256"] == hashlib.sha256(
+        entry["layout"]["rfw"].encode("utf-8")).hexdigest()
+
+
+def test_a_stat_and_a_dial_print_their_figure_large():
+    for card in (display.stat(8420, unit="steps"), display.dial(8420, 0.5, unit="steps")):
+        entry = card.as_dict()
+        assert entry["data"]["headline"] == "8420 steps"
+        assert "data.headline" in entry["layout"]["rfw"]
+
+
+def test_the_words_a_title_does_not_say_are_printed_once():
+    entry = display.chart(["Mon"], [display.series("kWh", [1])], title="Power",
+                          caption="Power", body="You used 1 kWh on Monday.").as_dict()
+    assert entry["data"]["lines"] == ["You used 1 kWh on Monday.", "Mon: 1"]
+
+
+def test_long_words_are_not_cut_into_a_caption():
+    body = "word " * 40
+    entry = display.stat(1, title="Power", body=body).as_dict()
+    assert entry["data"]["caption"] == "Power" and entry["body"] == body
+    with pytest.raises(CardError, match="longer than 120"):
+        display.stat(1, caption="c" * 121)
+
+
+def test_a_stack_prints_lines_without_carrying_its_parts_lines():
+    entry = display.stack(display.stat(34), display.bars({"a": 1})).as_dict()
+    assert all("lines" not in part and "headline" not in part for part in entry["data"]["parts"])
+
+
+def test_the_printed_lines_never_push_a_card_over_the_size_limit():
+    """Four bytes a character, two calendars of 62 labelled days: the data alone
+    fits, the data and every line would not."""
+    wide = "\U0001f600" * 24
+    one = display.heat([1] * 62, labels=[wide] * 62)
+    entry = display.stack(one, one).as_dict()
+    assert len(json.dumps(entry["data"], ensure_ascii=False).encode()) <= display.MAX_DATA_BYTES
+    assert entry["data"]["lines"][-1] == "…"
+    assert [len(part["values"]) for part in entry["data"]["parts"]] == [62, 62]
+
+
+def test_a_gap_keeps_its_place_in_a_skills_own_layout(tmp_path):
+    """The screen removes a null from a list, so Wednesday's value moved to Tuesday."""
+    folder = tmp_path / "gui" / "thalovant"
+    folder.mkdir(parents=True)
+    (folder / "mine.rfwtxt").write_text(
+        "import thalovant.widgets;\nwidget root = Title(text: data.caption);\n")
+    own = display.layout_file(object(), "mine", root=tmp_path)
+    values = [31, None, 34]
+    card = display.chart(["Mon", "Tue", "Wed"], [display.series("kWh", values)], layout=own)
+    assert card.data["series"][0]["values"] == [31, "", 34]
+    assert "lines" not in card.data
+    plain = display.chart(["Mon", "Tue", "Wed"], [display.series("kWh", values)])
+    assert plain.data["series"][0]["values"] == [31, None, 34]
+
+
+# -- numbers are what the skill sent --------------------------------------------------
+
+
+@pytest.mark.parametrize("build", [
+    lambda: display.bars({"a": 2e9, "b": 4e9}),
+    lambda: display.chart(["a"], [display.series("x", [2_000_000_000])]),
+    lambda: display.split({"a": 1_000_000_001}),
+    lambda: display.rings([display.ring("a", 1, 2e9)]),
+    lambda: display.heat([1, 10 ** 400]),
+    lambda: display.stat(1, trend=[-2e9]),
+    lambda: display.bars({"a": 1}, maximum=2e9),
+])
+def test_a_value_the_page_would_clamp_is_refused(build):
+    with pytest.raises(CardError, match="over 1000000000"):
+        build()
+
+
+@pytest.mark.parametrize("build, why", [
+    (lambda: display.stat(1234567890123), "longer than 12"),
+    (lambda: display.stat("$1,234,567.89"), "longer than 12"),
+    (lambda: display.dial(1234567890123, 0.5), "longer than 12"),
+    (lambda: display.stat(""), "figure is empty"),
+    (lambda: display.heat([-3, -1]), "not below zero"),
+    (lambda: display.split({"a": 5, "b": -1}), "not below zero"),
+    (lambda: display.split({"": 5}), "is empty"),
+    (lambda: display.bars({" ": 5}), "is empty"),
+    (lambda: display.bars({}), "need a row"),
+    (lambda: display.bars({"a": 1}, maximum=0), "above zero"),
+    (lambda: display.rings([display.ring("", 1, 2)]), "is empty"),
+    (lambda: display.timeline([("2:30", "")]), "is empty"),
+    (lambda: display.timeline([("2:30",)]), "timeline row"),
+    (lambda: display.timeline(["ab"]), "timeline row"),
+    (lambda: display.table(["a"], [["x", "y"]]), "more cells"),
+    (lambda: display.table(["a"], [[""]]), "needs a row"),
+    (lambda: display.table(["a"], ["xy"]), "a row is a list"),
+    (lambda: display.heat([1, 2], start="1"), "weekday"),
+    (lambda: display.heat([1, 2], start=None), "weekday"),
+    (lambda: display.series("x", [10 ** 400]), "over 1000000000"),
+    (lambda: display.stack("x"), "holds"),
+    (lambda: display.split([("a",)]), "pairs"),
+    (lambda: display.bars(5), "a list"),
+    (lambda: display.chart(["a"], [display.series("x", [1])], layout="chart"), "from layout_file"),
+    (lambda: display.chart(["\udc80"], [display.series("x", [1])]), "cannot be sent"),
+])
+def test_what_no_screen_could_draw_is_a_card_error(build, why):
+    with pytest.raises(CardError, match=why):
+        build()
+
+
+def test_minus_zero_is_zero_and_numbers_in_a_table_are_printed_as_figures():
+    entry = display.chart(["a"], [display.series("x", [-0.0])]).as_dict()["data"]
+    assert json.dumps(entry["series"][0]["values"]) == "[0.0]"
+    rows = display.table(["a", "b"], [["x", 11.333333333333334], ["y", 0.1 + 0.2]]).data["rows"]
+    assert rows == [["x", "11.33"], ["y", "0.3"]]
