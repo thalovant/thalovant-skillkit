@@ -1,6 +1,10 @@
 """Talking to a service, and staying quiet when it does not answer."""
 from __future__ import annotations
 
+import io
+
+import requests
+
 from thalovant_skillkit import post_json, request_headers
 
 
@@ -87,3 +91,107 @@ def test_a_server_error_is_retried():
     client = Client(Status(503), Status(200, {"answer": "recovered"}))
     assert post_json("http://x/v1", {}, client=client, attempts=2) == {"answer": "recovered"}
     assert client.calls == 2
+
+
+# -- how much of a reply is read ----------------------------------------------------------
+
+
+class Wire(requests.adapters.BaseAdapter):
+    """Stands where the connection would: no socket is opened."""
+
+    def __init__(self, *bodies, status=200):
+        super().__init__()
+        self.bodies, self.status, self.sent, self.raw = list(bodies), status, [], []
+
+    def send(self, request, **kwargs):
+        self.sent.append(kwargs)
+        response = requests.Response()
+        response.status_code, response.url, response.request = self.status, request.url, request
+        response.raw = io.BytesIO(self.bodies[min(len(self.sent), len(self.bodies)) - 1])
+        self.raw.append(response.raw)
+        return response
+
+    def close(self):
+        return None
+
+
+def wired(*bodies, status=200):
+    session, wire = requests.Session(), Wire(*bodies, status=status)
+    session.mount("http://", wire)
+    return session, wire
+
+
+def document(size: int) -> bytes:
+    return b'{"a":"' + b"x" * (size - 8) + b'"}'
+
+
+def test_a_reply_longer_than_the_limit_is_refused_without_being_read_whole():
+    session, wire = wired(document(10 * 1024 * 1024))
+    assert post_json("http://x/v1", {}, client=session, attempts=3) is None
+    assert len(wire.sent) == 1, "asking again gets the same long answer"
+    assert wire.raw[0].closed
+
+
+def test_the_limit_is_two_mebibytes_and_a_caller_can_ask_for_more():
+    limit = 2 * 1024 * 1024
+    session, _ = wired(document(limit))
+    assert post_json("http://x/v1", {}, client=session) is not None
+    session, _ = wired(document(limit + 1))
+    assert post_json("http://x/v1", {}, client=session) is None
+    session, _ = wired(document(limit + 1))
+    assert post_json("http://x/v1", {}, client=session, max_bytes=4 * limit) is not None
+    session, _ = wired(document(100))
+    assert post_json("http://x/v1", {}, client=session, max_bytes=99) is None
+
+
+def test_the_requests_module_itself_is_bounded_too(monkeypatch):
+    wire = Wire(document(3 * 1024 * 1024))
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send",
+                        lambda adapter, request, **kwargs: wire.send(request, **kwargs))
+    assert post_json("http://x/v1", {}) is None
+    assert wire.sent[0]["stream"] is True
+
+
+def test_a_reply_that_breaks_off_while_it_is_read_is_asked_again():
+    class Broken(io.BytesIO):
+        def read(self, *args):
+            raise OSError("connection reset")
+
+    session, wire = wired(b"{}")
+    send = wire.send
+
+    def first_breaks(request, **kwargs):
+        response = send(request, **kwargs)
+        if len(wire.sent) == 1:
+            response.raw = Broken()
+        return response
+
+    wire.send = first_breaks
+    assert post_json("http://x/v1", {}, client=session) == {}
+    assert len(wire.sent) == 2
+
+
+def test_other_replies_decode_as_they_did():
+    session, _ = wired('{"a":"é"}'.encode("utf-16"))
+    assert post_json("http://x/v1", {}, client=session) == {"a": "é"}
+    session, wire = wired(b"not json")
+    assert post_json("http://x/v1", {}, client=session, attempts=2) is None
+    assert len(wire.sent) == 2
+    session, wire = wired(b"{}", status=503)
+    assert post_json("http://x/v1", {}, client=session, attempts=2) is None
+    assert len(wire.sent) == 2
+
+
+def test_a_patched_requests_post_is_called_as_it_always_was(monkeypatch):
+    calls = []
+
+    def post(url, json=None, timeout=None, headers=None):  # no **kwargs, like a skill's double
+        calls.append(url)
+        return Response({"ok": True})
+
+    monkeypatch.setattr(requests, "post", post)
+    assert post_json("http://x/v1", {}) == {"ok": True}
+    session = requests.Session()
+    monkeypatch.setattr(session, "post", post)
+    assert post_json("http://x/v1", {}, client=session) == {"ok": True}
+    assert len(calls) == 2

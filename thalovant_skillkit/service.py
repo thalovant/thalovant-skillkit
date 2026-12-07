@@ -20,6 +20,58 @@ from .service_auth import retry_headers, with_service_token
 
 LOG = logging.getLogger(__name__)
 
+#: The longest reply `post_json` reads unless its caller asks for more.
+MAX_REPLY_BYTES = 2 * 1024 * 1024
+#: Held here: a test may patch `requests`.
+_RESPONSE = requests.Response
+_SESSION_POST = requests.Session.post
+
+
+class _TooLarge(ValueError):
+    pass
+
+
+def _takes_stream(client: Any) -> bool:
+    """Whether the post about to be made is `requests`' own, which takes `stream=True`.
+
+    A skill's own client, its test double and a patched `requests.post` are called exactly as
+    before: one without `**kwargs` would refuse the argument.
+    """
+    post = getattr(client, "post", None)
+    return post is requests.api.post or getattr(post, "__func__", None) is _SESSION_POST
+
+
+def _close(response: Any) -> None:
+    if issubclass(type(response), _RESPONSE) and getattr(response, "raw", None) is not None:
+        response.close()
+
+
+def _send(client: Any, url: str, payload: dict, timeout: float,
+          headers: dict[str, str] | None):
+    options = {"stream": True} if _takes_stream(client) else {}
+    return client.post(url, json=payload, timeout=timeout, headers=headers, **options)
+
+
+def _take_body(response: Any, max_bytes: int) -> None:
+    """Read a good reply from a connection, up to `max_bytes`, and leave it on the response.
+
+    `response.json()` then decodes it as it always did. A reply `requests` did not make from a
+    connection (a test double) is left alone.
+    """
+    if not (issubclass(type(response), _RESPONSE) and getattr(response, "raw", None) is not None):
+        return
+    if getattr(response, "_content_consumed", False) or (response.status_code or 0) >= 400:
+        return
+    body = bytearray()
+    try:
+        for chunk in response.iter_content(chunk_size=64 * 1024):
+            body += chunk
+            if len(body) > max_bytes:
+                raise _TooLarge(f"the reply is longer than {max_bytes} bytes")
+    finally:
+        response.close()
+    response._content, response._content_consumed = bytes(body), True
+
 
 def request_headers(skill_name: str, skill_version: str, user_agent: str, *,
                     url: str | None = None) -> dict[str, str]:
@@ -49,6 +101,7 @@ def post_json(
     timeout: float = 2.4,
     attempts: int = 2,
     client: Any = requests,
+    max_bytes: int = MAX_REPLY_BYTES,
 ) -> dict | None:
     """POST and return the decoded body, or None if the service did not answer.
 
@@ -61,19 +114,26 @@ def post_json(
     removed for any other URL (`service_auth.with_service_token`). A 401 from
     a service makes one more request if the token file now holds a different
     token; it does not count as an attempt.
+
+    A reply longer than ``max_bytes`` (2 MiB unless the caller asks for more) is
+    refused, and not asked for again: it answers None. The limit holds for
+    `requests` and a `requests.Session`; another ``client`` reads as it likes.
     """
     headers = with_service_token(url, headers)
     reauthorized = False
     for attempt in range(max(1, attempts)):
         try:
-            response = client.post(url, json=payload, timeout=timeout,
-                                   headers=headers)
+            response = _send(client, url, payload, timeout, headers)
             status = getattr(response, "status_code", None)
             fresh = None if reauthorized else retry_headers(url, headers, status)
             if fresh is not None:
                 reauthorized, headers = True, fresh
-                response = client.post(url, json=payload, timeout=timeout,
-                                       headers=headers)
+                _close(response)
+                response = _send(client, url, payload, timeout, headers)
+            _take_body(response, max_bytes)
+        except _TooLarge as failure:
+            LOG.warning("POST %s refused: %s", url, failure)
+            return None
         except Exception as failure:  # noqa: BLE001 - the caller speaks, not raises
             # The connection failed; another attempt may not. Logged rather
             # than dropped: returning None tells the caller nothing about why,
@@ -86,11 +146,13 @@ def post_json(
         # again with the same body gets the same answer -- while the person is
         # waiting for a spoken reply. Only retry what a retry can fix.
         if isinstance(status, int) and 400 <= status < 500:
+            _close(response)
             return None
         try:
             response.raise_for_status()
             return response.json()
         except Exception as failure:  # noqa: BLE001
+            _close(response)
             LOG.debug("POST %s returned an unusable response (attempt %d): %s",
                       url, attempt + 1, failure)
             if attempt == max(1, attempts) - 1:
