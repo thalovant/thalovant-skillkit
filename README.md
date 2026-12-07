@@ -39,6 +39,10 @@ This example pins SkillKit 0.42.1. `--pre` allows the current OVOS prerelease
 stack; see the [reference](docs/reference.md#tested-ovos-environments) for legacy
 Workshop 8 compatibility.
 
+`new` writes the version you have installed as your skill's minimum. A hub whose
+runtime ships an older SkillKit cannot install it, so lower the minimum to the
+oldest version that has what you use.
+
 You should have a fallback skill with **five passing tests**, English and French
 locale resources, package metadata, and a GitHub test workflow. The check reports
 `ok: thalovant-skill-garden-watering keeps its contracts`. This scaffold uses
@@ -129,10 +133,11 @@ left as it was.
 Clean a value before it goes into a dialog, and say a whole relayed answer with
 `self.speak_to(message, text, untrusted=True)`: it is never promoted to `utterance_ssml`.
 `self.pass_on(message)` hands a sentence the skill must not answer back to the other skills, silently, once.
-`safety` also refuses a server URL that would leak the token, reach this machine or reach inside the cluster
-(`url_problem`), and `dial_vetted` connects to the address that was checked, never to the name again. `device` and
-`safety` are 0.37, the link gate, `untrusted`, `pass_on` and `dial_vetted` 0.38; import them behind a guard on a skill
-whose floor is older (see the reference).
+`safety` also refuses a server URL that would leak the token, reach this machine or name something inside
+the cluster (`url_problem`), and `dial_vetted` connects to the address that was checked, never to the name again.
+A private address that is the cluster's own looks like a household's and passes: the network has to stop it.
+`device` and `safety` are 0.37, the link gate, `untrusted`, `pass_on` and `dial_vetted` 0.38; import them behind a
+guard on a skill whose floor is older (see the reference).
 
 **A skill that must load on an older kit.** A hub keeps the kit it loaded at boot while it
 installs a newer skill, so import anything newer than your floor behind a guard, or through
@@ -171,10 +176,15 @@ with display.showing(card):
 
 `display.text`, `display.list_card`, `display.weather` and `display.media`
 build the four kinds; `display.showing(card)` attaches it to every reply
-spoken inside the block (`speak` and `speak_dialog` keep OVOS's signatures),
-and `speak_to(message, text, display=card)` to one. `display.clear()` takes
-the cards down. The sizes the satellite enforces are checked here first, so
-a card that will not be shown raises `CardError` with the reason.
+spoken inside the block, and `speak`, `speak_dialog` and `speak_to` take
+`display=card` for one reply. `display.clear()` takes the cards down. The sizes
+the satellite enforces are checked as the card is built (`CardError`); a card
+that a screen would still drop is left off the reply with a warning, and the
+words are sent.
+
+Figures have visual cards of their own (`display.chart`, `stat`, `split`,
+`bars`, `dial`, `rings`, `heat`, `timeline`, `table`, `stack`), which the
+Thalovant web Board draws: see `docs/reference.md`, "What the screen shows".
 
 **A layout of your own.** Ship `gui/thalovant/<name>.rfwtxt`, a Remote
 Flutter Widgets file composed from the screen's widget library (`Title`,
@@ -187,8 +197,13 @@ card = display.layout(layout, data={"place": "Toronto", "temperature": "11"},
                       body=summary, actions=[display.action("refresh", "Refresh")])
 ```
 
-The file travels with every card, with its hash; a screen that
-cannot draw it shows `body`, the words that were said. `display.layout(...,
+The file travels with every card, with its hash. It must be in your wheel:
+`new` names `gui/thalovant/*.rfwtxt` in the package data, and `check` reports a
+layout it can tell the wheel would leave out. It reads the declared packaging and
+builds nothing: a `setup.py` that names `gui` or `rfwtxt` is taken at its word, so
+after changing the packaging look inside a built wheel. A screen that cannot read the file shows
+`body`, the words that were said; a widget the screen does not have is drawn as
+an error, so use only the widgets it lists. `display.layout(...,
 fullscreen=True)` gives the layout the whole screen, with no frame and no
 time along the top: for a card that is a scene of its own, such as a
 thank-you mosaic; an ordinary card keeps its frame.
@@ -196,8 +211,9 @@ thank-you mosaic; an ordinary card keeps its frame.
 **When a button is tapped**, the satellite reports it as
 `thalovant.display.action`; `self.add_display_action_handler(handler)`
 delivers `handler(tap, message)` for this skill's cards (`display.Tap`:
-`card`, `action`, `skill`, `at`). Answer with `speak_to(message, ...,
-display=...)`, so the reply reaches the screen that was tapped. The
+`card`, `action`, `skill`, `at`, `peer`). Answer with `speak`, `speak_dialog` or
+`speak_to(message, ..., display=...)`: the reply reaches the screen that was
+tapped. The
 contract, with every size, is in thalovant-voice's README, "What the screen
 shows".
 

@@ -24,7 +24,7 @@ Import these helpers from `thalovant_skillkit` or
 |---|---|
 | `utterance(message)` | First nonblank string in `data.utterance`, `phrase`, `text`, `query`, then `data.utterances`; trimmed, or `""`. |
 | `utterances(message)` | All nonblank strings in that order, trimmed and deduplicated. |
-| `message_lang(message, fallback="en-US")` | First truthy `data.lang`, `context.lang`, `context.session.lang`, fallback, then `en-US`; standardized language tag. |
+| `message_lang(message, fallback="en-US")` | First truthy `data.lang`, `context.lang`, `context.session.lang`, fallback, then `en-US`; standardized language tag. A value on the message that is not a string, or is longer than 64 characters, is ignored. |
 | `data_of(message)`, `context_of(message)` | The existing dictionary, or `{}` for a missing/non-dictionary value; not a copy. |
 | `session_of(message)` | The existing `context.session` dictionary, or `{}`. Does not create or resolve an OVOS Session. |
 | `context_value(message, *keys, default=None)` | For **each key in order**, check context then data. Skip `None`, `""`, `{}` and `[]`; preserve `False` and `0`. |
@@ -140,8 +140,8 @@ fallback is not a claim of a new translation or an available ASR/TTS voice.
 | `lang(lang)` | Resolve and cache the language choice. |
 | `matching_langs(lang)` | Ordered compatible bundled locales, without an unrelated default. |
 | `candidate_langs(lang)` | Compatible locales, then configured default, without duplicates. |
-| `lines(lang, folder, filename, fallback=False)` | Cached tuple of stripped, nonblank, non-comment lines. Always resolves language; `fallback=True` tries the remaining compatible locales before the default when the file has no usable lines. |
-| `combined_lines(lang, folder, filename, include_regions=True, unique=False)` | Additive union in candidate order, including the default. Use for aliases or blocklists, not spoken dialogs. `include_regions=False` uses only the resolved locale and default; `unique=True` removes case-insensitive duplicates. Cached results are immutable, instance-local and capped at 512 entries. |
+| `lines(lang, folder, filename, *, fallback=False)` | Cached tuple of stripped, nonblank, non-comment lines. Always resolves language; `fallback=True` tries the remaining compatible locales before the default when the file has no usable lines. |
+| `combined_lines(lang, folder, filename, *, include_regions=True, unique=False)` | Additive union in candidate order, including the default. Use for aliases or blocklists, not spoken dialogs. `include_regions=False` uses only the resolved locale and default; `unique=True` removes case-insensitive duplicates. Cached results are immutable, instance-local and capped at 512 entries. |
 | `vocab(voc_name, lang)` | Lines from `vocab/<name>.voc`, without secondary file fallback. |
 | `dialog_lines(name, lang)` | Lines from `dialog/<name>.dialog`, with regional, same-language and default fallback. |
 | `dialog_twins(name, lang)` | `dialog_lines`, and the lines of `<name>.ssml` from the same locale (or `None`). |
@@ -209,7 +209,9 @@ format arguments (`KeyError`/`IndexError`), not malformed braces (`ValueError`).
 Use native `self.speak_dialog` for OVOS's speech renderer and delivery behavior.
 
 `self.speak_to(message, text, *, lang=None, expect_response=False, written=None,
-meta=None, wait=False, display=None)` speaks `text` to whoever sent `message`: it forwards that message,
+meta=None, wait=False, display=None, untrusted=False)` speaks `text` to whoever sent `message`
+(`untrusted=True` is for words somebody else wrote; see
+[Words that are somebody else's](#words-that-are-somebody-elses)): it forwards that message,
 so the reply keeps its session, source and destination, and speaks in the
 message's language unless `lang` is given. It uses the topic the installed
 workshop's own `speak` uses (`ovos.utterance.speak` on workshop 9, legacy `speak`
@@ -346,7 +348,8 @@ the SkillKit it imported at boot until the pod restarts. A skill whose module do
 then raises `ImportError` while it loads, and the whole skill stops answering (the
 weather skill was gone for twelve hours that way). Any name a skill uses that is
 newer than its kit floor is a nicety, and a nicety is imported behind a guard. Keep
-the floor in `requirements.txt` as it is, and use one of these.
+the floor your project declares (`pyproject.toml`, or `requirements.txt`) as it is,
+and use one of these.
 
 Anywhere, on every kit, with nothing from SkillKit's newer modules:
 
@@ -581,10 +584,10 @@ README).
 |---|---|
 | `text(body, *, title, subtitle, identifier, actions, ttl, lang)` | a title and a body |
 | `list_card(items, *, title, subtitle, ...)` | up to 12 `item(label, value, icon=, identifier=)` rows, or bare labels |
-| `weather(place, *, condition, icon, temperature, high, low, feels_like, unit, wind, humidity, precipitation, days, ...)` | the forecast; numbers are printed as given, `icon` is one of `WEATHER_ICONS` |
+| `weather(place, *, condition, icon, temperature, high, low, feels_like, unit, wind, humidity, precipitation, days, ...)` | the forecast; a number keeps up to four decimals as given and a longer tail is rounded to two (three significant digits below 1), so pass text to format it yourself; `icon` is one of `WEATHER_ICONS` |
 | `media(image_bytes, mime, *, title, body, ...)` | a PNG, JPEG or WebP under 512 kB, embedded |
-| `layout(layout, *, data, body, actions, image, fullscreen=False, ...)` | the skill's own layout bound to `data` (strict JSON: no `NaN`, at most 16 kB); `body` is shown where it cannot be drawn; `image=(bytes, mime)` is checked as `media` checks one; `fullscreen=True` gives it the whole screen, with no frame and no time along the top |
-| `layout_file(skill, name, *, root=None)` | reads `gui/thalovant/<name>.rfwtxt` beside the skill, hashed |
+| `layout(layout, *, data, body, actions, image, fullscreen=False, ...)` | the skill's own layout bound to `data` (strict JSON: no `NaN`, at most 16 kB); `body` is shown by a screen that cannot read the layout (a widget the screen does not have is drawn as an error instead, so use only the widgets it lists); `image=(bytes, mime)` is checked as `media` checks one; `fullscreen=True` gives it the whole screen, with no frame and no time along the top |
+| `layout_file(skill, name, *, root=None)` | reads `gui/thalovant/<name>.rfwtxt` beside the skill, hashed. The file must be in the wheel: name `gui/thalovant/*.rfwtxt` under `[tool.setuptools.package-data]` (`new` does, and `check` reports a layout the wheel would leave out) |
 | `action(identifier, label)` | a button; `identifier` comes back in the tap |
 | `clear(skill="")` | takes every card down, or one skill's |
 
@@ -593,25 +596,43 @@ Charts and other visuals: `chart(labels, [series(name, values)], style="line|are
 `dial(figure, share, level=, low=, high=)`, `rings([ring(label, value, goal, unit)])`,
 `heat(values, labels=, start=, heads=, low=, high=)`, `timeline(rows, now=)`, `table(columns, rows)` and
 `stack(card, ...)`. Each is a `layout` card named for its shape, carrying the shape's data; the Thalovant web
-Board draws it itself (its `docs/cards.md`), and any other screen shows the `body`. They take the common
+Board draws it itself (its `docs/cards.md`), and a screen that does not know the shape lists the caption, the
+body and every figure (a layout of your own replaces that list; in the data it reads, a gap in a series is `""`,
+because a screen removes a null and would move the later values one place). They take the common
 arguments (`title`, `body`, `layout`, `identifier`, `actions`, `ttl`, `lang`). The sizes are refused with
-`CardError`: 24 points, 3 series, 6 parts or rows, 4 columns, 3 rings, 62 days, 3 cards in a stack.
+`CardError`: 24 points, 3 series, 6 parts or rows, 4 columns, 3 rings, 62 days, 3 cards in a stack. A card the
+Board would show changed is built, then left off the reply with a warning while the words are sent: a value beyond
+1 000 000 000 either way, a stat or dial figure that is empty or over 12 characters, a negative share or heat
+value, a row with no label, empty bars or a maximum of zero or less, more cells than columns, a table with no words.
 
 `ttl` is seconds (up to a day); `None` keeps the card until it is cleared,
 replaced or closed; the default leaves it to the satellite (two minutes). An
 `identifier` names the card so a later one replaces it; without one the
-satellite uses `<skill_id>:<kind>`. Every size the satellite enforces
+satellite uses `<skill_id>:<kind>`. The satellite's sizes
 (`TITLE_LIMIT`, `TEXT_LIMIT`, `ITEM_LIMIT`, `ACTION_LIMIT`, `MAX_IMAGE_BYTES`,
-`MAX_LAYOUT_BYTES`, `MAX_DATA_BYTES`) is checked when the card is built and
-raises `CardError` with the reason, as is a figure or a value a screen cannot
-print (a non-finite number, or an integer too large for a float). `lang` names
+`MAX_LAYOUT_BYTES`, `MAX_DATA_BYTES`) are checked when the card is built and
+raise `CardError` with the reason, as does a non-finite number. What else a
+screen would drop (a blank button label, picture bytes that are not their type,
+a card changed after it was built) is found as the card is attached
+(`card.check()` says why): the card is left off with a warning and the words
+are sent. A row with a blank label is left out of the card. An entry written
+into `meta["display"]` by hand is sent as written: the speak path only logs a
+warning when a screen would likely drop it, cut a figure or change a visual
+card's numbers, so pass `display=card` instead. It does not warn about all a
+screen trims: a title, subtitle, body or label that is too long, rows past the
+twelfth, buttons past the fourth, a `ttl` over a day. A screen may also show less of a card than it holds (thalovant-screen
+0.3.2 draws five days of a weather card). `lang` names
 the card's language for the screen's typography; the satellite drops a value
 that is not a language tag.
 
 Putting it on a reply: `showing(card)` is a context manager that attaches the
-card to every reply spoken inside it, through `speak`, `speak_dialog` and the
-kit's helpers alike; `speak_to(message, text, display=card)` and
-`speak_varied_dialog(key, display=card)` take one directly. `attach(meta,
+card to every reply spoken inside it on the same thread, through `speak`,
+`speak_dialog` and the kit's helpers alike; `speak(..., display=card)`,
+`speak_dialog(..., display=card)`, `speak_to(message, text, display=card)` and
+`speak_varied_dialog(key, display=card)` take one directly. `speak` and
+`speak_dialog` take `display=` from this release: a skill with a lower floor
+uses `showing(card)`. With `untrusted=True`, `speak_to` also cleans the card's
+words and `written`; it does not read picture bytes or the layout file. `attach(meta,
 card)` returns `meta` with the entry, for a skill that builds its own speak
 message. A layout's text is always sent inline, with its `sha256`, since
 0.29.1 (0.29.0 sent it once per process, and the satellites that were not the
@@ -625,7 +646,15 @@ calls `handler(tap, message)` with a `Tap` (`card`, `action`, `skill`, `at` as
 a float) for this skill's cards only: the report's `skill` is this skill's id,
 or its `card` starts with `<skill_id>:`. `tap(data)` is the parser, `None` for
 a report that cannot be believed: ids that are not plain ids, or an `at` that
-is not a finite number.
+is not a finite number. Card and action ids are input from a screen, and card
+ids are shared by every skill, so prefix your own.
+
+Answer a tap with `speak`, `speak_dialog` or `speak_to`: the reply goes to the
+screen that was tapped. Do not rewrite the message. From a worker thread, hand it
+the tap's message and call `speak_to(message, ...)`: a plain `speak` there cannot
+tell which screen asked. For a bus message you emit yourself, set
+`destination=[tap.peer]` and a `source` that is not that peer (`Tap.peer` is the
+screen the hub named, empty when it named none).
 
 ## Non-repeating choices
 
@@ -859,11 +888,19 @@ sets User-Agent, a fresh X-Request-ID, skill name and version headers. With
 platform's services (see [The service token](#the-service-token)); without
 `url`, or for any other host, it supplies no credential.
 
-`post_json(url, payload, *, headers=None, timeout=2.4, attempts=2, client=requests)`
+`post_json(url, payload, *, headers=None, timeout=2.4, attempts=2, client=requests,
+max_bytes=2097152)`
 returns `response.json()` or `None` after failure. It makes at least one attempt,
 returns immediately for HTTP 4xx (including 429), and retries connection errors,
 HTTP 5xx and unusable JSON up to the attempt limit without backoff. Timeout is
-passed to each request; it is not a total wall-clock deadline. The decoded JSON
+passed to each request; it is not a total wall-clock deadline. A reply longer
+than `max_bytes` (2 MiB unless you ask for more; the argument is new in this
+release, so an older kit refuses it) is not asked for again and answers `None`.
+`max_bytes=None` is the usual 2 MiB, not no limit. With `requests` and a
+`requests.Session` the limit holds only while nothing else reads the body first: not
+if the session's own response hook reads `content`, nor if a session class's `request`
+reads it or passes `stream=False`. A session class that replaces `request` also reads
+a redirect's body without the limit. Another `client` is not limited. The decoded JSON
 is **not validated as a dictionary**, despite the return annotation. Validate
 the response your skill requires; `None` can also be a decoded JSON null.
 It sends the service token to the platform's services and drops one the kit
@@ -900,7 +937,8 @@ name, an address, a URL with userinfo, or a host an owner typed in.
 - The token is never logged.
 
 [`knowledge_reply(...)`](../thalovant_skillkit/knowledge.py) makes one POST to
-`<service_url>/v1/knowledge/answer`, with no retry. Required keyword arguments:
+`<service_url>/v1/knowledge/answer`, with no retry (except one more request after
+a 401 when the service token file then holds a different token). Required keyword arguments:
 `service_url`, `prompt`, `lang`, `mode`, `max_sources`, `augmentation`,
 `age_policy_setting`, `headers`, `timeout`; `logger=None` is optional.
 It returns `KnowledgeReply(answer, policy, augmented=False)`; `provenance` is
@@ -932,8 +970,17 @@ source. With `Accept: application/x-ndjson` the service announces the source
 first (`{"event": "source", "provider": "wikipedia", "pending": true}`), then
 the answer or an error. `ask_service(*, service_url, request_payload, headers,
 timeout, lang=None)` posts one question and returns the answer document,
-raising what `requests` raises; inside a `lookup_notice` it asks for the
-stream and tells the visitor what is happening:
+raising what `requests` raises, and `ValueError` for a reply over 2 MiB, the
+body of a redirect included. A
+`timeout` of `None` (or a pair holding one) is given to `requests` as 60 seconds,
+so a service that stops sending cannot hold the call for good. That limit is for
+each read: one that sends a byte at a time can hold it far longer, and a lookup
+without a notice has no total deadline. Inside a
+`lookup_notice` the whole lookup ends after 60 seconds, or a longer number you
+gave, up to an hour (`requests.Timeout`); the thread reading the reply is then
+woken and closes it, also while the body comes a byte at a time, though not while
+the headers are still arriving, nor through an HTTPS proxy (TLS inside TLS). Such
+a lookup asks for the stream and tells the visitor what is happening:
 
 | What the service says | What the visitor hears |
 |---|---|
@@ -1101,15 +1148,15 @@ that is shared: say so in the skill's settings help.
 | `strip_markup(text, *, lang=None)` | The markup step alone, on text of any length: tags removed, comparisons said, every other bracket dropped, `[[` and `]]` broken, characters XML cannot carry turned into spaces. Entities are not read (so it says nothing about what a later reader decodes), addresses and other invisible characters are left. |
 | `contains_url(value)` | Whether text carries something address-like. |
 | `normalize_base_url(raw)` | `scheme://host:port/prefix` for what an owner typed (a bare `host:port` is http; credentials, query and fragment are dropped), or `""`. |
-| `url_problem(url, loopback=False)` | Why a URL must not be dialled, or `""`. The host is read as the resolver reads it (`canonical_host`: Unicode full stops and IDNA labels folded to ASCII, a numbers-and-dots host such as `134744072` or `2852039166` as the address it means; a host that cannot be encoded is refused). Refused: an address that is never a household server's (loopback: on a hub that is the hub's own bus; link-local and the other metadata addresses; unspecified; multicast; an IPv4-mapped IPv6 judged as its IPv4), `localhost`, the names a cluster or host gives only to itself (`*.svc`, `*.cluster.local`, `*.internal`, `metadata.google.internal`), a name of a single label (`nas`, `secrets`: the resolver completes it from its search list, and in a cluster that is a Service beside the hub), and a plain `http://` or `ws://` to a public address or name (the token would cross the internet in clear). |
-| `address_problem(address, loopback=False)` | The address rule alone, for an `ipaddress` object. |
+| `url_problem(url, *, loopback=False)` | Why a URL must not be dialled, or `""`. The host is read as the resolver reads it (`canonical_host`: Unicode full stops and IDNA labels folded to ASCII, a numbers-and-dots host such as `134744072` or `2852039166` as the address it means; a host that cannot be encoded is refused). Refused: an address that is never a household server's (loopback: on a hub that is the hub's own bus; link-local and the other metadata addresses; unspecified; multicast; an IPv6 address that is IPv4-mapped, 6to4 or NAT64 `64:ff9b::/96` judged as the IPv4 address it carries to, and one of the local-use block `64:ff9b:1::/48` refused when it could carry to a metadata or link-local address), a URL that a parser and a client would read as two hosts (a backslash in the host part, or a percent-encoded host), `localhost`, the names a cluster or host gives only to itself (`*.svc`, `*.cluster.local`, `*.internal`, `metadata.google.internal`), a name of a single label (`nas`, `secrets`: the resolver completes it from its search list, and in a cluster that is a Service beside the hub), and a plain `http://` or `ws://` to a public address or name (the token would cross the internet in clear). |
+| `address_problem(address, *, loopback=False)` | The address rule alone, for an `ipaddress` object. |
 | `canonical_host(host)` | The host as the resolver will read it, or `None` when it cannot be encoded. |
-| `vetted_addresses(host, port, plain=False, loopback=False)` | The addresses a name resolves to *now*, each checked with `address_problem`; with `plain=True` (an `http://` or `ws://` connection) an answer that is not a private address is refused too, which is where a LAN name that resolves publicly is stopped. The name is asked as a full name (with the root's dot), so the resolver's search list never applies: in a cluster `secrets.infra` stops meaning the Service `secrets` of the namespace `secrets`. Raises `UnsafeAddress` for a name that is never dialled and for a refused or empty answer, `socket.gaierror` when the name does not resolve. |
-| `dial_vetted(host, port, plain=False, loopback=False, timeout=4.0)` | A TCP socket connected to one of those checked addresses, never to the name again: a name that answers differently a moment later cannot move the connection. The caller wraps TLS around it (`server_hostname=host`). |
+| `vetted_addresses(host, port, *, plain=False, loopback=False)` | The addresses a name resolves to *now*, each checked with `address_problem`; with `plain=True` (an `http://` or `ws://` connection) an answer that is not a private address is refused too, which is where a LAN name that resolves publicly is stopped. The name is asked as a full name (with the root's dot), so the resolver's search list never applies: in a cluster `secrets.infra` stops meaning the Service `secrets` of the namespace `secrets`. Raises `UnsafeAddress` for a name that is never dialled and for a refused or empty answer, `socket.gaierror` when the name does not resolve. |
+| `dial_vetted(host, port, *, plain=False, loopback=False, timeout=4.0)` | A TCP socket connected to one of those checked addresses, never to the name again: a name that answers differently a moment later cannot move the connection. The caller wraps TLS around it (`server_hostname=host`). |
 
 A name is never resolved by `url_problem`; a client that dials one goes through `dial_vetted(host, port, plain=<the scheme is http or ws>)` at the moment of the call. A redirect is a new URL: check it with `url_problem` and dial it the same way, or refuse it. `loopback=True` admits loopback and `localhost` for a test server; a skill on a hub never passes it.
 
-What these rules do not see: a literal private address that happens to be the cluster's own (`10.0.0.1`). A LAN server is a private address too, so the text cannot tell them apart; the hub's egress policy is what stops that one.
+What these rules do not see: a private address that happens to be the cluster's own (a pod's or a Service's, such as `10.0.0.1`), written as it is or answered by a name's DNS record, and the hub machine's own non-loopback address. A LAN server is a private address too, so neither the text nor the address tells them apart. Only the network can: the runtime's egress policy is what stops those, and where there is none, nothing here does.
 
 ### Words that are somebody else's
 
@@ -1152,7 +1199,8 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
 3. Tags go, until nothing changes: `<|...|>`; comments, `<!DOCTYPE>`, `<![...]>`, `<?...?>`; `<name>`, `</name>`,
    `<name/>`; `<name attributes>` with a quoted value, an attribute of the tag's own, or (known tags) only values and
    boolean words, also left unclosed when that clear; links and addresses in brackets. After "< " only a known tag with
-   an attribute of its own, `< br />` or `< /speak >`. Wide and look-alike brackets count.
+   an attribute of its own, `< br />` or `< /speak >`. Wide and look-alike brackets count. A written `\n`, `\r` or
+   `\t` inside a tag is read as a break.
 4. A comparison sign is said in words ("Comparison words") **only where a number stands right next to it**. The signs:
    `<`, `>`, `<=`, `>=` (also wide, as entities, `</=`, `>/=`, `< =`, `=<` for at most, `<<` and `>>` said once),
    "≤", "≥", "≮" (at least), "≯" (at most), and `!>`, `!<` after a space (at most, at least; in French, which spaces its
@@ -1179,6 +1227,9 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
    colon and slashes of `http`, `https`, `ftp`, `ftps`, `ws`, `wss` and `file` written with a backslash
    (`https:\\host`, JSON's `https:\/\/host`), and the backslashes of a network path to a dotted name or an IPv4
    address (`\\files.example.com\share`; `\\server\share` and `C:\\Users` stay).
+   - The two slashes of `//host.tld` or `//1.2.3.4` become a space (after a word, a colon, a dot or a slash they stay),
+     and so does the ideographic full stop right after `www` or `www.name` (`www。example。net`). Only those
+     characters go. A path ends where a written `\n`, `\r` or `\t` begins, so the words after it stay.
    - **Where an address may begin** (0.41.1): anywhere but right after an ASCII letter or digit, which makes it part of
      another word or name ("awww.so", "9www.example.com" stay). So "visit-www…", "_www…_" and "cdn.www…" lose the
      address and keep what is before it. After a backslash sequence as text writes one (`\n`, `\t`, `\x0A`, `\u000A`,
@@ -1447,7 +1498,8 @@ def fetch_answer(service_url, question):
 
 Create the client once per skill instance so cooldown history survives turns.
 `post()` returns `None` for an empty URL, an exhausted budget, an active cooldown,
-network failure, invalid JSON, a non-object result or an oversized response.
+network failure, invalid JSON, a non-object result, an oversized or cut-off
+response, or a URL that is not `http` or `https`.
 It does not retry a POST: the server might already have performed its action.
 The one exception is a 401 from a service after which the token file holds a
 different token: the request was refused before it was handled.
@@ -1460,7 +1512,9 @@ than putting the utterance into the URL.
 `ValueError`; it never silently truncates. Deadline checks occur between reads.
 They cannot interrupt a blocked socket, DNS lookup or transport: the budget is
 not hard wall-clock cancellation. Supply finite transport timeouts too. A stalled
-read can overshoot the deadline by one socket timeout. `limit()` restores the
+read can overshoot the deadline by one socket timeout. A body is read as it
+arrives (`read1`), so a server that sends one byte at a time meets the deadline
+too. `limit()` restores the
 previous context on exit, including exceptions, and separates concurrent threads.
 
 ### Background refresh
@@ -1519,7 +1573,8 @@ message reaches, from the label hivemind-core stamps (`context["peer"]`:
 `<announced name>::<hub db number>::client-<uuid>::<session>`) and nothing a
 device writes. `owner_of(context)` returns `client-<uuid>`, `LOCAL` for a
 message that never crossed HiveMind, `<bridge>|<session id>` for a public
-preview visitor, or None when nobody can be named. `asked_by(context, message)`
+preview visitor, or None when nobody can be named (a hub `QUERY`, which has a
+`query_id` and no label, is nobody). `asked_by(context, message)`
 takes the label from the bus message, never from a skill API caller's data;
 `migrate(items)` decides once more the owner of items stored under an older
 rule.

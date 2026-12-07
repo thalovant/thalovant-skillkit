@@ -24,7 +24,8 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio :: Speech",
 ]
 dependencies = [
-    "requests>=2.31",
+    # 2.32.4: netrc credentials could go to the wrong host (CVE-2024-47081).
+    "requests>=2.32.4",
     "ovos-utils>=0.8.5",
     # Shared script-aware regional matching, also used by OVOS's resource loader.
     "ovos-spec-tools>=1.12.0a1",
@@ -83,6 +84,20 @@ Documentation = "https://docs.thalovant.com/developers/writing-a-skill"
 Source = "https://github.com/thalovant/thalovant-skillkit"
 Issues = "https://github.com/thalovant/thalovant-skillkit/issues"
 
+# What the test suite needs beyond the package: the record backends it drives
+# with fakes or scratch servers, and the linter. `uv run` installs this group by
+# default; CI installs the same names with pip.
+[dependency-groups]
+dev = [
+    "fakeredis>=2",
+    "lupa>=2",
+    "psycopg[binary]>=3",
+    "pytest>=8",
+    "pytest-timeout>=2",
+    "redis>=5",
+    "ruff>=0.6",
+]
+
 [tool.setuptools.packages.find]
 include = ["thalovant_skillkit*"]
 
@@ -103,15 +118,3 @@ line-length = 100
 # knowledge client's deliberate fail-closed ValueError, and the typographic
 # apostrophe in text.py that exists precisely to be normalised away.
 select = ["E", "F", "I", "UP", "B"]
-
-[tool.uv]
-# This lock, and only this lock. combo-lock 0.3.1 (under ovos-utils) still
-# says `filelock~=3.0`, and every filelock 3.x carries the thirteen advisories
-# Dependabot reports on this file (GHSA-v4x8-3wr5-3wq8 and the twelve beside
-# it; all fixed in 4.2.1). combo-lock uses `FileLock(path, mode=)`,
-# `acquire(timeout=)` and `Timeout`, which 4.x kept: its own test suite gives
-# the same result on 3.32.7 and 4.2.9 (2026-11-05), and this kit's suite runs
-# on 4.x from this lock. A pip install of the kit still gets 3.x until
-# combo-lock widens its requirement (forslund/combo-lock#28); drop this when
-# it does.
-override-dependencies = ["filelock>=4.2.1"]

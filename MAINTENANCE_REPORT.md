@@ -1,3 +1,29 @@
+## 2026-12-07 — what the review of 0.42.1 left open
+
+Done on `fix/review-2026-12-06`: the "SSML read by phoonnx" check accepts both French year spellings (checked with `ovos-date-parser` 0.41.6a4 and 15.0.0a1, `phoonnx` 1.96.2a2; no dependency pinned); a lookup with `timeout=None` gives `requests` 60 seconds; `post_json` refuses a reply over 2 MiB, with `max_bytes=` to ask for more; a hand-written `meta["display"]` is sent as written and warned about when a screen would likely drop it; documentation errors and gaps from the review. After a further CodeRabbit pass: `post_json` bounds the body of a redirect too; the hand-written card warning covers the visual shapes; the packaging check follows `namespaces = false` (compared with built wheels); two sentences in the changelog and README were wrong or too wide. Then, asked for before a release: a written `\\n` inside a tag is read as a break (it had kept the tag from being seen), `//host.tld` and `www。host` are broken, and a removed address leaves the words after a written break. Checked by tests, and by 200,000 generated strings against `13aa5f53` (no word lost, no bracket or scheme let through); nothing was connected to. thalovant-connector-spec carries its own copy of this cleaner and was not looked at. `www..evil.example` still passes `speakable`, but `tidy_sentence` no longer joins it into an address, so it was left.
+
+Left open: the URL guard accepts private cluster and pod addresses. Refusing them needs the platform to tell the kit its pod and Service ranges (and the node's own addresses), or an egress policy on every runtime; the guard was not changed and no address was connected to. A knowledge lookup's background reader can still be held past the caller's deadline while the reply's headers are still arriving, and through an HTTPS proxy (TLS inside TLS); a lookup without a notice has no total deadline.
+
+Verification: the kit suite with real Redis 7 and PostgreSQL 16; `scripts/card-differential.py`; old and new modules mixed in one process. Not verified: no live hub, satellite or service.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
+- **Actions Taken**: fixed and tested on the branch; pushed to the open pull request. Nothing was merged or released.
+- **Oversight**: the owner asked for the work; no person has reviewed the code yet.
+
+## 2026-12-07 — review of 0.42.1 for security, speed and screens
+
+The owner asked for a review of the kit and the skills, then that the kit be secure, accurate and fast. The fixes are listed under "Unreleased" in `CHANGELOG.md`: screen cards (tap replies, numbers, visual cards, refusals that never cost the words), record store, network, knowledge, URL guard, language and owner handling, and much faster vocabulary matching. No version change and no release.
+
+Verification: the kit suite on Linux; the record tests against a real Redis 7 and PostgreSQL 16; every one of the 51 skill repositories' own tests on 0.42.1 and on this branch, compared by count and failing test name (many fail alike on both in a local environment, and those parts prove less); `scripts/card-differential.py` for the card builders; old and new vocabulary matching compared answer by answer. An independent review of the combined change found defects over three rounds, and the automated review on the pull request found more; those that held up against the code were fixed. Not verified: no live hub, satellite, screen or device; the URL guard changes were checked by parsing only, with no connection made.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`), including the delegated reviews and fixes.
+- **Actions Taken**: reviewed, fixed and tested on the branch `fix/review-2026-12-06`; opened the pull request. Nothing was merged or released.
+- **Oversight**: the owner asked for the work; no person has reviewed the code yet.
+
 ## 2026-12-02 — 0.42.1 review fixes (docs only)
 
 CodeRabbit's review of #85 found three text errors, each checked before changing anything. The 0.42.1 changelog entry said the 0.42.0 entry was "above" when it is below. The 0.42.1 report entry said the sdist carries the changelog; the published 0.42.1 sdist has no changelog file (`MANIFEST.in` and `pyproject.toml` do not add it), so the entry now says where the floor can be read. The report recorded the merge and release as done while the pull request was still open; both have since happened and the entry gives the merge commit and the PyPI check. No code or version change, so no release.

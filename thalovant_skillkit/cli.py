@@ -171,9 +171,10 @@ test = ["pytest"]
 packages = ["{n['package']}"]
 
 # The locale tree ships in the wheel. Without this the installed skill has no
-# dialog files and answers with their names.
+# dialog files and answers with their names. The same goes for the layout of a
+# card for a screen, `gui/thalovant/<name>.rfwtxt`.
 [tool.setuptools.package-data]
-{n['package']} = ["locale/*.json", "locale/*/*", "locale/*/*/*"]
+{n['package']} = ["locale/*.json", "locale/*/*", "locale/*/*/*", "gui/thalovant/*.rfwtxt"]
 
 [tool.setuptools.dynamic]
 version = {{ attr = "{n['package']}.version.__version__" }}
@@ -413,8 +414,8 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--no-fleet", action="store_true",
                        help="only the skill's own contracts; do not fetch the fleet's model")
     check.add_argument("--fleet-only", action="store_true",
-                       help="only the fleet comparison and the speech-markup check; "
-                            "skip the skill's other contracts")
+                       help="only the fleet comparison and the speech-markup and "
+                            "intent-template checks; skip the skill's other contracts")
     check.add_argument("--model", metavar="ID|DIR",
                        help=f"the fleet's model to compare with (default {MODEL_ID})")
     check.add_argument("--fleet", metavar="DIR",

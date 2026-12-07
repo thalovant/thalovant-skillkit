@@ -144,11 +144,20 @@ def normalize_base_url(raw: str) -> str:
     scheme = parts.scheme.lower()
     if scheme not in ("http", "https") or not parts.hostname:
         return ""
+    if _read_two_ways(parts.netloc, parts.hostname):
+        return ""
     host = parts.hostname
     if ":" in host:
         host = f"[{host}]"
     netloc = f"{host}:{port}" if port else host
     return urlunsplit((scheme, netloc, parts.path.rstrip("/"), "", ""))
+
+
+def _read_two_ways(authority: str, hostname: str) -> bool:
+    """Whether `urlsplit` and what dials (`requests`, urllib) would name different hosts: a
+    backslash ends the authority for urllib3 only, and `%31%32%37.0.0.1` is decoded by both
+    dialers and not by `urlsplit`. An IPv6 zone keeps its "%"."""
+    return "\\" in authority or ("%" in hostname and ":" not in hostname)
 
 
 #: Unicode full stops the IDNA codec reads as label separators ("kubernetes.default。svc").
@@ -191,8 +200,39 @@ def _lan_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool
 #: Cloud metadata services that do not sit in a link-local range (the link-local ones,
 #: 169.254.169.254 and 169.254.170.2, are refused with their range).
 _METADATA = frozenset(
-    ipaddress.ip_address(text) for text in ("100.100.100.200", "fd00:ec2::254", "192.0.0.192")
+    ipaddress.ip_address(text)
+    for text in ("100.100.100.200", "fd00:ec2::254", "fd00:ec2::23", "192.0.0.192")
 )
+
+#: NAT64: the last four bytes are the IPv4 address a translator dials.
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+#: NAT64 for local use (RFC 8215): each network picks its own prefix length inside this block.
+_NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
+
+
+def _may_carry_to_metadata(address) -> bool:
+    """Whether a local translator could take `address` to a metadata or link-local one, read
+    with each prefix length the block holds: /48, /56, /64 or /96 (RFC 6052). Which one the
+    network uses cannot be told from the address."""
+    if address.version != 6 or address not in _NAT64_LOCAL:
+        return False
+    packed = address.packed
+    # Byte 8 is reserved, so the shorter prefixes split the IPv4 address around it.
+    targets = (packed[6:8] + packed[9:11], packed[7:8] + packed[9:12],
+               packed[9:13], packed[12:])
+    return any(target.is_link_local or target in _METADATA
+               for target in map(ipaddress.IPv4Address, targets))
+
+
+def _carried(address) -> ipaddress.IPv4Address | None:
+    """The IPv4 address an IPv6 address carries to: mapped, 6to4 or NAT64."""
+    if address.version != 6:
+        return None
+    if address.ipv4_mapped is not None or address.sixtofour is not None:
+        return address.ipv4_mapped or address.sixtofour
+    if address in _NAT64:
+        return ipaddress.IPv4Address(address.packed[-4:])
+    return None
 
 
 def address_problem(
@@ -208,9 +248,11 @@ def address_problem(
     `loopback=True` admits loopback: for a test server, or a program that is meant to dial the
     machine it runs on. A skill on a hub never passes it.
     """
-    mapped = getattr(address, "ipv4_mapped", None)
-    if mapped is not None:
-        address = mapped
+    if _may_carry_to_metadata(address):
+        return "an address that is not a server's"
+    carried = _carried(address)
+    if carried is not None:
+        address = carried
     if (
         address.is_link_local
         or address.is_unspecified
@@ -268,10 +310,16 @@ def url_problem(url: str, *, loopback: bool = False) -> str:
 
     `loopback=True` admits loopback addresses and `localhost` (a test server); a skill on a hub
     never passes it.
+
+    Cluster NAMES are refused; cluster ADDRESSES are not. A pod's or a Service's address is a
+    private one, as a household server's is, so neither this nor `dial_vetted` can refuse it: the
+    runtime's egress policy has to.
     """
     try:
         parts = urlsplit(url)
         hostname = parts.hostname or ""
+        if _read_two_ways(parts.netloc, hostname):
+            return "an address that cannot be read"
     except (ValueError, TypeError, AttributeError):  # `http://[::1`: a gate says no
         return "an address that cannot be read"
     host = canonical_host(hostname)

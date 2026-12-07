@@ -255,7 +255,8 @@ SPEECH_OVERRIDES = {"speak", "speak_dialog"}
 def test_the_speech_overrides_keep_the_framework_signatures():
     """Every skill already calls `speak` and `speak_dialog`, positionally and
     by keyword. The overrides take exactly OVOS's parameters, in its order,
-    with its defaults, so no existing call changes meaning."""
+    with its defaults, so no existing call changes meaning. The one addition
+    is `display=`, keyword-only and absent by default."""
     import inspect
 
     from ovos_workshop.skills import OVOSSkill
@@ -263,7 +264,9 @@ def test_the_speech_overrides_keep_the_framework_signatures():
     from thalovant_skillkit import skill as module
 
     for name in SPEECH_OVERRIDES:
-        ours = inspect.signature(getattr(module._SkillPlumbing, name)).parameters
+        ours = dict(inspect.signature(getattr(module._SkillPlumbing, name)).parameters)
+        card = ours.pop("display")
+        assert card.kind is inspect.Parameter.KEYWORD_ONLY and card.default is None, name
         theirs = inspect.signature(getattr(OVOSSkill, name)).parameters
         assert list(ours) == list(theirs), name
         assert [p.default for p in ours.values()] == [p.default for p in theirs.values()], name
@@ -547,3 +550,23 @@ def test_speak_to_answers_the_message_it_was_given(demo):
     assert sent.context["session"]["session_id"] == "salon"
     assert sent.context["skill_id"] == skill.skill_id
     assert skill._bus.emitted == [sent]
+
+
+def test_a_written_line_break_is_the_dialogs_and_never_a_values(tmp_path):
+    """`C:\\new` placed in a dialog came out with a line break in it (0.42.1)."""
+    from thalovant_skillkit.skill import ThalovantSkill
+
+    folder = tmp_path / "en-US" / "dialog"
+    folder.mkdir(parents=True)
+    (folder / "path.dialog").write_text("The file is\\n{path}\n", encoding="utf-8")
+    (folder / "broken.dialog").write_text("One\\ntwo {missing}\n", encoding="utf-8")
+
+    class Paths(ThalovantSkill):
+        LOCALE_DIR = tmp_path
+
+        def __del__(self):  # never initialised, so OVOS has nothing to shut down
+            pass
+
+    skill = Paths.__new__(Paths)
+    assert skill.dialog("path", "en-US", {"path": r"C:\new"}) == "The file is\nC:\\new"
+    assert skill.dialog("broken", "en-US", {}) == "One\ntwo {missing}"

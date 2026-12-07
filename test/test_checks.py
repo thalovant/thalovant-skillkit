@@ -11,6 +11,7 @@ from thalovant_skillkit.checks import (
     check_entry_point,
     check_fallback_priority,
     check_intent_templates,
+    check_layouts,
     check_locale_contract,
     check_package_data,
     collapsed_alias,
@@ -383,3 +384,171 @@ def test_a_pipe_outside_a_group_in_an_intent_is_named(skill):
     assert len(problems) == 1
     assert problems[0].startswith("locale/en-US/intents/hello.intent:2: ")
     assert "write the choice as (a|b)" in problems[0]
+
+
+# --- a screen layout left out of the wheel, or one no screen can draw ---------
+
+
+LAYOUT = 'import thalovant.widgets;\n// a "card" {\nwidget root = Title(text: "a ) b");\n'
+
+
+def _layout(skill, text=LAYOUT, name="card.rfwtxt"):
+    folder = skill / "thalovant_skill_demo" / "gui" / "thalovant"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text(text, encoding="utf-8")
+
+
+def _pyproject(skill, packaging):
+    (skill / "pyproject.toml").write_text(
+        '[project]\nname = "x"\nversion = "1"\n[project.entry-points."opm.skill"]\n'
+        'a = "thalovant_skill_demo:DemoSkill"\n' + packaging, encoding="utf-8")
+
+
+def test_a_layout_left_out_of_the_wheel_is_caught(skill):
+    _layout(skill)
+    problems = check_all(skill)
+    assert len(problems) == 1 and "card.rfwtxt is not named in package_data" in problems[0]
+
+
+@pytest.mark.parametrize("patterns", [
+    '["locale/*/*/*", "gui/thalovant/*.rfwtxt"]', '["locale/**/*", "gui/**/*"]', '["gui/*/*"]',
+])
+def test_package_data_that_names_the_layout_is_enough(skill, patterns):
+    _layout(skill)
+    _pyproject(skill, f"[tool.setuptools.package-data]\nthalovant_skill_demo = {patterns}\n")
+    assert check_layouts(skill) == []
+
+
+@pytest.mark.parametrize("patterns", ['["gui/*"]', '["gui/*.rfwtxt"]', '["locale/**/*"]'])
+def test_package_data_that_stops_short_of_the_layout_is_not(skill, patterns):
+    _layout(skill)
+    _pyproject(skill, f"[tool.setuptools.package-data]\nthalovant_skill_demo = {patterns}\n")
+    assert len(check_layouts(skill)) == 1
+
+
+def test_a_layout_may_come_in_through_manifest_in_or_a_computed_setup_py(skill):
+    _layout(skill)
+    _pyproject(skill, "")
+    (skill / "MANIFEST.in").write_text("recursive-include thalovant_skill_demo/gui *\n")
+    assert check_layouts(skill) == []
+    _pyproject(skill, "[tool.setuptools]\ninclude-package-data = false\n")
+    assert len(check_layouts(skill)) == 1
+    (skill / "setup.py").write_text('for res in ("locale", "gui"):\n    pass\n')
+    assert check_layouts(skill) == []
+
+
+@pytest.mark.parametrize("text, name, why", [
+    ("", "card.rfwtxt", "is empty"),
+    ("widget root = Title(text: data.caption;\n", "card.rfwtxt", "brackets"),
+    ('widget root = Title(text: "never);\n', "card.rfwtxt", "never ends"),
+    ("import vendor.widgets;\nwidget root = Title();\n", "card.rfwtxt", "does not have"),
+    ("widget main = Title();\n", "card.rfwtxt", "no `widget root`"),
+    ("x" * (64 * 1024 + 1), "card.rfwtxt", "over 65536"),
+    (LAYOUT, "My Card.rfwtxt", "plain layout name"),
+])
+def test_a_layout_no_screen_would_draw_is_named(skill, text, name, why):
+    _layout(skill, text, name)
+    _pyproject(skill, '[tool.setuptools.package-data]\nthalovant_skill_demo = ["gui/**/*"]\n')
+    problems = check_layouts(skill)
+    assert len(problems) == 1 and why in problems[0], problems
+
+
+def test_a_layout_is_measured_as_it_is_sent(skill):
+    _layout(skill, "// x\r\n" * 11000 + LAYOUT.replace("\n", "\r\n"))
+    _pyproject(skill, '[tool.setuptools.package-data]\nthalovant_skill_demo = ["gui/**/*"]\n')
+    assert check_layouts(skill) == []
+
+
+def test_package_data_may_use_brackets(skill):
+    _layout(skill)
+    _pyproject(skill, "[tool.setuptools.package-data]\n"
+                      'thalovant_skill_demo = ["gui/thalovant/[a-z]*.rfwtxt"]\n')
+    assert check_layouts(skill) == []
+
+
+def test_an_excluded_layout_is_not_in_the_wheel(skill):
+    _layout(skill)
+    _pyproject(skill, '[tool.setuptools.package-data]\nthalovant_skill_demo = ["gui/**/*"]\n'
+                      '[tool.setuptools.exclude-package-data]\n'
+                      'thalovant_skill_demo = ["gui/thalovant/*"]\n')
+    assert len(check_layouts(skill)) == 1
+
+
+@pytest.mark.parametrize("pattern", ["*.rfwtxt", "gui/*"])
+def test_an_exclusion_reaches_into_directories_as_setuptools_applies_it(skill, pattern):
+    _layout(skill)
+    _pyproject(skill, '[tool.setuptools.package-data]\nthalovant_skill_demo = ["gui/**/*"]\n'
+                      f'[tool.setuptools.exclude-package-data]\n"*" = ["{pattern}"]\n')
+    assert len(check_layouts(skill)) == 1
+
+
+_CHILD = "thalovant_skill_demo.gui.thalovant"
+
+
+@pytest.mark.parametrize("include, exclude, problems", [
+    # Each package's files are collected, then excluded, on their own (checked on real wheels).
+    ('thalovant_skill_demo = ["gui/**/*"]', '"thalovant_skill_demo.gui" = ["thalovant/*"]', 0),
+    (f'"{_CHILD}" = ["*.rfwtxt"]', 'thalovant_skill_demo = ["gui/*"]', 0),
+    (f'"{_CHILD}" = ["*.rfwtxt"]', f'"{_CHILD}" = ["*.rfwtxt"]', 1),
+    (f'"{_CHILD}" = ["*.rfwtxt"]', '"*" = ["*.rfwtxt"]', 1),
+], ids=["child-excludes", "child-includes", "child-both", "star-excludes-child"])
+def test_an_exclusion_belongs_to_its_own_package(skill, include, exclude, problems):
+    _layout(skill)
+    _pyproject(skill, f"[tool.setuptools.package-data]\n{include}\n"
+                      f"[tool.setuptools.exclude-package-data]\n{exclude}\n")
+    assert len(check_layouts(skill)) == problems
+
+
+_PARENT = "thalovant_skill_demo"
+_LISTED = f'[tool.setuptools]\npackages = ["{_PARENT}", "{_PARENT}.gui", "{_CHILD}"]\n'
+
+
+@pytest.mark.parametrize("packaging, manifest, problems", [
+    # Each of these was checked against a wheel setuptools built.
+    (f'[tool.setuptools]\npackages = ["{_PARENT}", "{_PARENT}.gui"]\n'
+     f'[tool.setuptools.exclude-package-data]\n"{_PARENT}.gui" = ["thalovant/*"]\n',
+     f"recursive-include {_PARENT} *.rfwtxt\n", 1),
+    (f'[tool.setuptools]\npackages = ["{_PARENT}"]\n'
+     f'[tool.setuptools.package-data]\n"{_PARENT}.gui" = ["thalovant/*"]\n'
+     f'[tool.setuptools.exclude-package-data]\n{_PARENT} = ["gui/thalovant/*"]\n', "", 1),
+    (_LISTED + '[tool.setuptools.package-data]\n"*" = ["*.rfwtxt"]\n', "", 0),
+    (_LISTED + f'[tool.setuptools.exclude-package-data]\n{_PARENT} = ["gui/*"]\n',
+     f"recursive-include {_PARENT} *.rfwtxt\n", 0),
+], ids=["manifest-child-excluded", "unbuilt-child", "star-in-a-child", "manifest-in-a-child"])
+def test_the_packaging_check_follows_the_packages_that_are_built(skill, packaging, manifest,
+                                                                 problems):
+    _layout(skill)
+    _pyproject(skill, packaging)
+    (skill / "MANIFEST.in").write_text(manifest, encoding="utf-8")
+    assert len(check_layouts(skill)) == problems
+
+
+@pytest.mark.parametrize("listed, problems", [
+    ('[tool.setuptools]\npackages = ["thalovant_skill_demo"]\n', 1),
+    ("", 0),  # the folder is then a package of its own, which that exclusion does not reach
+], ids=["listed", "found"])
+def test_an_exclusion_holds_in_a_wheel_built_with_setuptools_scm(skill, listed, problems):
+    _layout(skill)
+    _pyproject(skill, '[build-system]\nrequires = ["setuptools", "setuptools-scm"]\n'
+                      f'build-backend = "setuptools.build_meta"\n{listed}'
+                      '[tool.setuptools.exclude-package-data]\n'
+                      'thalovant_skill_demo = ["gui/thalovant/*"]\n')
+    assert len(check_layouts(skill)) == problems
+
+
+@pytest.mark.parametrize("excluded, regular, problems", [
+    # With `namespaces = false` only a folder with an __init__.py is a package (real wheels).
+    (f'{_PARENT} = ["gui/thalovant/*"]', False, 1),
+    (f'"{_CHILD}" = ["*"]', False, 0),
+    (f'{_PARENT} = ["gui/thalovant/*"]', True, 0),
+], ids=["root-excludes", "no-such-package", "regular-packages"])
+def test_the_packaging_check_knows_when_a_folder_is_no_package(skill, excluded, regular,
+                                                               problems):
+    _layout(skill)
+    if regular:
+        for folder in ("gui", "gui/thalovant"):
+            (skill / _PARENT / folder / "__init__.py").touch()
+    _pyproject(skill, "[tool.setuptools.packages.find]\nnamespaces = false\n"
+                      f"[tool.setuptools.exclude-package-data]\n{excluded}\n")
+    (skill / "MANIFEST.in").write_text(f"recursive-include {_PARENT} *.rfwtxt\n")
+    assert len(check_layouts(skill)) == problems

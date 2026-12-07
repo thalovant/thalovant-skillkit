@@ -11,7 +11,9 @@ scratch servers); otherwise they are skipped.
 from __future__ import annotations
 
 import copy
+import json
 import logging
+import math
 import os
 import sqlite3
 import threading
@@ -47,6 +49,38 @@ SCOPE, KEY = "alarm", "alarms"
 
 def rec(owner, rid, **more):
     return {"id": rid, "owner": owner, **more}
+
+
+class StrictBackend(MemoryBackend):
+    """A database that holds strict JSON only, as PostgreSQL's jsonb does."""
+
+    strict = True
+
+    def apply(self, puts, deletes):
+        for row in [*puts, *deletes]:
+            for part in row:
+                if "\x00" in part:
+                    raise ValueError("a NUL cannot be stored")
+                part.encode("utf-8")
+        self._jsonb(puts)
+        return super().apply(puts, deletes)
+
+    def put_if_absent(self, items):
+        self._jsonb(items)
+        return super().put_if_absent(items)
+
+    def _jsonb(self, rows):
+        def check(value):
+            if isinstance(value, str) and "\x00" in value:
+                raise ValueError("a NUL cannot be stored")
+            if isinstance(value, float) and not math.isfinite(value):
+                raise ValueError("NaN cannot be stored")
+            for part in (value.values() if isinstance(value, dict)
+                         else value if isinstance(value, list) else ()):
+                check(part)
+
+        for row in rows:
+            check(json.loads(row[2]))
 
 
 def by_id(records):
@@ -404,12 +438,119 @@ def test_a_record_that_is_not_json_is_refused_before_anything_is_written():
     with pytest.raises(RecordStoreError, match="not JSON"):
         store.save_changes([], [rec("anna", "1"), rec("anna", "2", bad=object())])
     assert backend.calls == 0 and backend.data == {}
-    with pytest.raises(RecordStoreError, match="over"):
-        store.save_changes([], [rec("anna", "1", text="x" * (MAX_BODY_BYTES + 1))])
     with pytest.raises(RecordStoreError, match="not a dict"):
         store.save_changes([], ["a string"])
-    with pytest.raises(RecordStoreError, match="not valid text"):
-        store.save_changes([], [rec("\ud800", "1")])
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["x" * (MAX_BODY_BYTES + 1), "\ud800", "a\x00b", float("nan")],
+    ids=["too-large", "surrogate", "nul", "nan"],
+)
+def test_one_record_no_database_can_hold_does_not_stop_the_others(bad):
+    store = make(StrictBackend())
+    kept = [rec("anna", "1", text="milk"), rec("mal", "9", text="fine")]
+    store.save_changes([], kept)
+    after = [kept[0], rec("mal", "9", text=bad), rec("bob", "2", text="pills")]
+    result = store.save_changes(kept, after)
+    assert (result.puts, result.deletes, result.rejected) == (1, 0, 1)
+    assert by_id(store.load_all()) == by_id([*kept, after[2]]), "mal's stored record stays"
+    result = store.save_changes(after, after[:1])  # both go: the refused one's slot too
+    assert result.deletes == 2 and store.load_all() == kept[:1]
+    assert store.add_missing([rec("cleo", "3"), rec("mal", "4", text=bad)]).rejected == 1
+
+
+@pytest.mark.parametrize("odd", ["a\x00b", float("nan")], ids=["nul", "nan"])
+def test_what_only_a_strict_database_refuses_is_still_written_to_the_others(odd):
+    store = make(MemoryBackend())
+    first = [rec("anna", "1", score=odd, state="ringing")]
+    assert store.save_changes([], first).puts == 1
+    done = [rec("anna", "1", score=odd, state="done")]
+    assert store.save_changes(first, done).puts == 1
+    assert store.load_all()[0]["state"] == "done"
+
+
+@pytest.mark.parametrize("bad", ["a\x00", "a\ud800"], ids=["nul", "surrogate"])
+def test_an_id_no_database_can_hold_does_not_stop_later_saves(bad):
+    store = make(StrictBackend())
+    first = [rec("anna", bad)]
+    assert store.save_changes([], first).rejected == 1
+    assert store.save_changes(first, [rec("bob", "2")]).puts == 1
+    assert store.load_all() == [rec("bob", "2")]
+
+
+def test_a_record_without_an_id_that_cannot_be_written_is_refused_as_before():
+    # Its stored version has no known slot: going on would bring it back after a restart.
+    store = make(StrictBackend())
+    first = [{"owner": "anna", "note": "short"}]
+    store.save_changes([], first)
+    grown = [{"owner": "anna", "note": "x" * (MAX_BODY_BYTES + 1)}]
+    with pytest.raises(RecordStoreError, match="over"):
+        store.save_changes(first, grown)
+    assert store.load_all() == first
+    # The caller kept its snapshot, so cancelling it later removes what was stored.
+    assert store.save_changes(first, []).deletes == 1 and store.load_all() == []
+
+
+def test_an_id_only_a_strict_database_refuses_is_still_deleted_from_the_others():
+    loose, strict = MemoryBackend(), StrictBackend()
+    held = [rec("anna", "a\x00")]
+    make(loose).save_changes([], held)  # written while Redis was alone, or by 0.42.1
+    store = RecordStore("alarm", {}, env_prefix="THALOVANT_ALARM", default_key=KEY,
+                        backends=[loose, strict])
+    store.save_changes(held, [rec("bob", "2")])
+    assert [r["id"] for r in make(loose, scope="alarm").load_all()] == ["2"]
+
+
+@pytest.mark.parametrize("odd", ["a\x00b", float("nan")], ids=["nul", "nan"])
+def test_an_id_less_record_already_stored_does_not_block_a_strict_store(odd):
+    loose = MemoryBackend()
+    held = [{"owner": "anna", "score": odd}]
+    make(loose).save_changes([], held)  # as 0.42.1 could leave it
+    store = make(StrictBackend())
+    assert store.save_changes(held, [*held, rec("bob", "2")]).puts == 1
+    assert store.save_changes([*held, rec("bob", "2")], held).deletes == 1
+
+
+@pytest.mark.parametrize("odd", ["a\x00b", float("nan")], ids=["nul", "nan"])
+@pytest.mark.parametrize("write", ["save", "add", "migrate"])
+def test_beside_redis_a_strict_database_alone_goes_without_what_it_cannot_hold(odd, write):
+    loose, strict = MemoryBackend(), StrictBackend()
+    store = RecordStore(SCOPE, {}, env_prefix="X", default_key=KEY, backends=[loose, strict])
+    records = [rec("anna", "a", score=odd), rec("bob", "b")]
+    if write == "save":
+        assert store.save_changes([], records).rejected == 1
+    elif write == "add":
+        assert store.add_missing(records).rejected == 1
+    else:
+        assert store.migrate_legacy(LegacyDocument(records)) == 2
+        assert strict.migration_state() == "done"
+
+    def held(backend):
+        return sorted(r["id"] for r in make(backend).load_all())
+
+    assert held(loose) == ["a", "b"] and held(strict) == ["b"]
+
+
+@pytest.mark.parametrize("others", [[], [rec("bob", "b")]], ids=["alone", "with-another"])
+def test_add_missing_raises_when_a_record_reached_no_database(others):
+    loose, strict = MemoryBackend(), StrictBackend()
+    loose.fail = ConnectionError("down")
+    store = RecordStore(SCOPE, {}, env_prefix="X", default_key=KEY, backends=[loose, strict])
+    with pytest.raises(RecordStoreError):
+        store.add_missing([rec("anna", "a", score=float("nan")), *others])
+
+
+def test_add_missing_goes_on_when_the_database_left_holds_every_record():
+    loose, strict = MemoryBackend(), StrictBackend()
+    strict.fail = ConnectionError("down")
+    store = RecordStore(SCOPE, {}, env_prefix="X", default_key=KEY, backends=[loose, strict])
+    assert store.add_missing([rec("anna", "a", score=float("nan"))]).puts == 1
+
+
+def test_the_text_backslash_u0000_is_not_a_nul():
+    store = make(StrictBackend())
+    assert store.save_changes([], [rec("anna", "1", text="\\u0000")]).puts == 1
 
 
 # ---- when a database is down ----------------------------------------------------------------
@@ -1390,3 +1531,13 @@ def test_add_missing_puts_only_what_is_not_there(pods):
 
     assert changes.puts == 1 and changes.skipped == 0
     assert by_id(store.load_owner("anna")) == [rec("anna", "1", due=1), rec("anna", "2", due=2)]
+
+
+def test_a_migration_says_what_it_could_not_import(tmp_path, caplog):
+    class Document:
+        def load(self, redis=True):
+            return [rec("anna", "1"), rec("anna", "2", text="a\x00b")]
+
+    store = make(StrictBackend())
+    assert store.migrate_legacy(Document()) == 1
+    assert "1 record(s) of the whole document were not imported" in caplog.text

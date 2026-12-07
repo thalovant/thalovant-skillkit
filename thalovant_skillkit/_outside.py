@@ -471,14 +471,32 @@ def _without_negations(text: str, seen: str, source: Sequence[int]) -> str:
     return "".join(chars)
 
 
+#: A line break or tab written out, as a reply escaped twice leaves it: "\\n", "\\\\r".
+# Looked for from the start of a run of backslashes only, so a long run is read once.
+_WRITTEN_BREAK = re.compile(r"(?<!\\)\\++[nrt]")
+
+
+def _breaks_as_spaces(seen: str) -> str:
+    """`seen` with each written break as the space a later reader may make of it, the same
+    length. Only for looking: the text keeps what it has."""
+    if "\\" not in seen:
+        return seen
+    return _WRITTEN_BREAK.sub(lambda match: " " * len(match.group()), seen)
+
+
 def _strip_tags_once(text: str) -> str:
     seen, source = view(text)
     seen = _without_negations(text, seen, source)
+    broken = _breaks_as_spaces(seen)
+    two_readings = broken != seen  # asked once: asked for every tag, it was quadratic
     comments = _Comments(seen)
     edits = []
     start = seen.find("<")
     while start >= 0:
         end = _tag_end(text, seen, source, start, comments)
+        if two_readings:
+            # `<a\\nhref=...>` is the tag it is with a real line break; the longer reading holds.
+            end = max(end, _tag_end(text, broken, source, start, comments))
         if end > start:
             edits.append((source[start], source[end - 1] + 1, " "))
             start = seen.find("<", end)
@@ -1308,7 +1326,11 @@ _NETWORK_PATH = re.compile(
 # or the end of a line of code.
 _INSIDE_A_PATH = re.compile(r"[A-Za-z0-9_:./]")
 _BEFORE_A_W = re.compile(r"[A-Za-z0-9](?=[Ww])")
-_PORT_AND_PATH = re.compile(r"(?::[0-9]{1,5})?(?:[/?#][!-~]*)?")
+# A path ends where a written break begins: what follows is the next line's words.
+# A run of backslashes is taken whole or not at all, so it is read once.
+_PORT_AND_PATH = re.compile(
+    r"(?::[0-9]{1,5})?(?:[/?#](?:[!-\[\]-~]++|\\++(?![nrt]))*+)?"
+)
 _SCHEME_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789+.-")
 _AFTER_AN_ADDRESS = ".,;:!?)]}'\""
 
@@ -1482,13 +1504,52 @@ def _network_paths(text: str) -> list[tuple[int, int, str]]:
     return [(source[match.start()], source[match.end() - 1] + 1, " ")
             for match in _NETWORK_PATH.finditer(seen)
             if not _INSIDE_A_PATH.match(text, max(0, source[match.start()] - 1),
-                                        source[match.start()])]
+                                        source[match.start()])
+            or _ENDS_IN_A_WRITTEN_BREAK.search(text, max(0, source[match.start()] - 2),
+                                               source[match.start()])]
+
+
+# "//host.tld", which a browser opens with the page's own scheme. After a colon it is a scheme's,
+# also one with a mark in between, and is dealt with as that.
+_SLASHED_HOST = re.compile(
+    r"(?<![:/])//++(?=(?:(?:[A-Za-z0-9_\-]|[^\x00-\x7f\W])++\.)+[A-Za-z]{2}"
+    r"|(?:[0-9]{1,3}\.){3}[0-9])"
+)
+_ENDS_IN_A_WRITTEN_BREAK = re.compile(r"\\[nrt]\Z")
+# A "www." address with an ideographic full stop for a dot, which IDNA reads as one. Only the
+# stop right after "www" or after one label is looked at: after a whole address it ends a sentence.
+_IDEOGRAPHIC_STOP = re.compile(
+    r"(?:(?<![A-Za-z0-9_@\-])|(?<=\\[nrt]))[Ww]{3}[0-9]{0,3}(?:\.[A-Za-z0-9_\-]++)?"
+    r"(\u3002)(?=[A-Za-z0-9])"
+)
+
+
+def _other_addresses(text: str) -> list[tuple[int, int, str]]:
+    """The edits that stop "//host.tld" and "www\u3002host" from being addresses. Only the
+    slashes or the stop go: every word stays."""
+    seen, source = _views(text)[-1]
+    edits = []
+    if "//" in seen:
+        for match in _SLASHED_HOST.finditer(seen):
+            at = source[match.start()]
+            if _INSIDE_A_PATH.match(text, max(0, at - 1), at) \
+                    and not _ENDS_IN_A_WRITTEN_BREAK.search(text, max(0, at - 2), at):
+                continue
+            edits.append((at, source[match.end() - 1] + 1, " "))
+    if "\u3002" in seen:
+        edits += [(source[match.start(1)], source[match.start(1)] + 1, " ")
+                  for match in _IDEOGRAPHIC_STOP.finditer(seen)]
+    return edits
 
 
 def _break_schemes(text: str) -> str:
     """Every `://` becomes a space, and so do a web or file scheme's colon with backslashes
-    after it and the backslashes that begin a network path to a host name. A `://` hidden behind
-    marks or invisible characters takes every colon and slash of the text with it."""
+    after it, the backslashes that begin a network path to a host name, the slashes of
+    "//host.tld" and the ideographic stop of a "www" address. A `://` hidden behind marks or
+    invisible characters takes every colon and slash of the text with it."""
+    others = _other_addresses(text)
+    if others:
+        text = _apply(text, others)
     seen, source = _views(text)[-1]
     if "\\" in seen:
         edits = [(source[match.start(1)], source[match.end(1) - 1] + 1, " ")
@@ -1662,7 +1723,8 @@ def _marked_up(text: str) -> bool:
 def _unsafe(text: str) -> bool:
     seen = _views(text)[-1][0]
     return _marked_up(text) or "://" in seen or bool(
-        _BACKSLASHED_SCHEME.search(seen)) or bool(_network_paths(text))
+        _BACKSLASHED_SCHEME.search(seen)) or bool(_network_paths(text)) \
+        or bool(_other_addresses(text))
 
 
 def _addressed(text: str) -> bool:

@@ -54,7 +54,22 @@ KEPT_MARKS = frozenset(
     if unicodedata.category(chr(point)).startswith("M")
     and not unicodedata.name(chr(point), "").endswith("SIGN NUKTA")
 )
-_KEPT_MARK_CLASS = "".join(sorted(KEPT_MARKS))
+
+
+def _as_ranges(chars: frozenset[str]) -> str:
+    """The inside of a character class for exactly `chars`, runs written as ranges."""
+    runs: list[list[int]] = []
+    for point in sorted(map(ord, chars)):
+        if runs and point == runs[-1][1] + 1:
+            runs[-1][1] = point
+        else:
+            runs.append([point, point])
+    return "".join(chr(low) if low == high else f"{chr(low)}-{chr(high)}" for low, high in runs)
+
+
+# Written as ranges because every pattern that holds `WORD_CHAR` is parsed one
+# character at a time, and skills compile many of them.
+_KEPT_MARK_CLASS = _as_ranges(KEPT_MARKS)
 #: One character of a word: what `\w` matches, plus a mark that is part of a
 #: letter. Use it where a pattern would say `\w` about folded text.
 WORD_CHAR = rf"[\w{_KEPT_MARK_CLASS}]"
@@ -73,7 +88,12 @@ def strip_accents(text: str) -> str:
     Only accents: a mark that spells a letter, as in Hindi or Thai, stays.
     """
     decomposed = unicodedata.normalize("NFKD", text or "")
-    return "".join(c for c in decomposed if c in KEPT_MARKS or not unicodedata.combining(c))
+    # Every vocabulary match folds the utterance, so no Python-level loop over
+    # its characters: most text is ASCII, which holds no mark at all.
+    if not decomposed.isascii():
+        for mark in set(filter(unicodedata.combining, decomposed)) - KEPT_MARKS:
+            decomposed = decomposed.replace(mark, "")
+    return str.__str__(decomposed)  # a plain str, whatever came in
 
 
 def fold(text: str) -> str:

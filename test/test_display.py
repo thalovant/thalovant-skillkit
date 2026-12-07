@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
+import re
 import sys
 from pathlib import Path
 
 import pytest
 
-from thalovant_skillkit import display
+from thalovant_skillkit import display, moments, speech, visuals
 from thalovant_skillkit.testing_ovos import skill_harness
 
 FIXTURE = Path(__file__).parent / "fixtures" / "thalovant-skill-punchline"
@@ -18,6 +20,7 @@ SPEECH = ("ovos.utterance.speak", "speak")
 ALICE = {"session_id": "alice", "lang": "en-US"}
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(24)
 LAYOUT = "import thalovant.widgets;\nwidget root = Title(text: data.place);\n"
+SHA = hashlib.sha256(LAYOUT.encode("utf-8")).hexdigest()
 
 
 @pytest.fixture(scope="module")
@@ -184,23 +187,23 @@ def test_a_clear_takes_the_cards_down():
     (lambda: display.media(PNG, "image/gif"), "not one of"),
     (lambda: display.media(b"", "image/png"), "is bytes"),
     (lambda: display.media(bytes(display.MAX_IMAGE_BYTES + 1), "image/png"), "at most"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA),
                             data={"big": "x" * display.MAX_DATA_BYTES}), "at most"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64), data={"f": object()}),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), data={"f": object()}),
      "must be JSON"),
     # Review follow-ups on #47: what the satellite's strict JSON reader and its
     # image check would refuse is refused here, with a reason, not a traceback.
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64), data={"t": float("nan")}),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), data={"t": float("nan")}),
      "finite numbers"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64), data={"t": float("inf")}),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), data={"t": float("inf")}),
      "finite numbers"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64), image=("a path", "image/png")),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), image=("a path", "image/png")),
      "is bytes"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64), image=(b"", "image/png")),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), image=(b"", "image/png")),
      "is bytes"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64), image=(PNG, "image/gif")),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), image=(PNG, "image/gif")),
      "not one of"),
-    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64), image=PNG), "(bytes, mime)"),
+    (lambda: display.layout(display.Layout("w", LAYOUT, SHA), image=PNG), "(bytes, mime)"),
     (lambda: display.weather("Toronto", temperature=10 ** 400), "a screen can print"),
     (lambda: display.item("x", 10 ** 400), "a screen can print"),
 ])
@@ -301,3 +304,471 @@ def test_a_fullscreen_layout_says_so_and_an_ordinary_one_does_not(tmp_path):
     file = display.layout_file(None, "scene", root=tmp_path)
     assert display.layout(file, fullscreen=True).as_dict()["fullscreen"] is True
     assert "fullscreen" not in display.layout(file).as_dict()
+
+
+# -- numbers are printed as they are --------------------------------------------------------
+
+
+@pytest.mark.parametrize("given, shown", [
+    (2.99, "2.99"), (1.25, "1.25"), (0.05, "0.05"), (0.004, "0.004"), (-0.04, "-0.04"),
+    (99.95, "99.95"), (1.3574, "1.3574"), (12.5, "12.5"), (-3.0, "-3"), (11, "11"),
+    (-0.0, "0"), (11.333333333333334, "11.33"), (0.1 + 0.2, "0.3"), (3.14159265, "3.14"),
+    (29.999999999999996, "30"), (0.000123456, "0.000123"), (0.00001, "0.00001"),
+    (-1e-17, "0"), (-0.123456, "-0.123"), (1234567.891011, "1234567.89"),
+    (1e16, "10000000000000000"),
+])
+def test_a_figure_says_what_the_skill_sent(given, shown):
+    assert display.weather("x", temperature=given).figures["temperature"] == shown
+    assert display.item("x", given).value == shown
+
+
+def test_a_figure_the_satellite_would_cut_is_built_and_not_sent():
+    """The satellite cuts a figure after 24 characters, which changes a number:
+    the builder takes it, as before, and the card is not sent."""
+    for number in (10 ** 30, 1e300, -(10 ** 24)):
+        card = display.weather("x", temperature=number)
+        with pytest.raises(display.CardError, match="would be cut"):
+            card.check()
+        assert display.attach(None, card) is None
+    assert display.item("x", 10 ** 30).value == "1" + "0" * 30  # a row holds 160
+
+
+# -- the builders refuse nothing new ----------------------------------------------------------
+#
+# Skill code builds a card before it speaks: a builder that raised where 0.42.1 did not
+# would cost the words, not only the card.
+
+GOOD = display.Layout("w", LAYOUT, SHA)
+
+
+@pytest.mark.parametrize("build, why", [
+    (lambda: display.text("x", actions=[display.action("a", "")]), "action label is empty"),
+    (lambda: display.text("x", actions=[display.action("a", "  \n")]), "action label is empty"),
+    (lambda: display.list_card([""]), "needs items"),
+    (lambda: display.list_card([display.Item(" ")]), "needs items"),
+    (lambda: display.weather("x", condition="   "), "needs figures"),
+    (lambda: display.weather("x", days=[display.item("")]), "needs figures"),
+    (lambda: display.media(b"GIF89a" + bytes(20), "image/png"), "not image/png"),
+    (lambda: display.media(PNG, "image/jpeg"), "not image/jpeg"),
+    (lambda: display.media(b"RIFF1234WAVE" + bytes(8), "image/webp"), "not image/webp"),
+    (lambda: display.layout(GOOD, image=(PNG, "image/webp")), "not image/webp"),
+    (lambda: display.layout(display.Layout("Bad Name", LAYOUT, SHA)), "plain name"),
+    (lambda: display.layout(display.Layout("w", LAYOUT, "f" * 64)), "sha256"),
+    (lambda: display.layout(display.Layout("w", " ", SHA)), "is empty"),
+    (lambda: display.layout("w"), "cannot be written out"),
+    # ... and what used to raise only inside `speak`, which lost the words
+    (lambda: display.weather("x", days=["Mon"]), "cannot be written out"),
+    (lambda: display.list_card([{"label": "a"}]), "cannot be written out"),
+    (lambda: display.list_card([("a", "b")]), "cannot be written out"),
+    (lambda: display.text("x", actions=[display.Action("bad id", "x")]), "plain id"),
+    (lambda: display.text("\udc80"), "cannot carry"),
+    (lambda: display.list_card([display.item("a", "\udc80")]), "cannot carry"),
+    (lambda: display.text("x", lang=object()), "cannot carry"),
+])
+def test_a_card_that_must_not_be_sent_is_built_and_left_off(build, why, caplog):
+    card = build()
+    with pytest.raises(display.CardError, match=why):
+        card.check()
+    assert display.attach({"a": 1}, card) == {"a": 1}
+    assert "left off" in caplog.text
+
+
+@pytest.mark.parametrize("card", [display.text("   "), display.text(" ", title=" ")],
+                         ids=["body", "both"])
+def test_a_text_card_with_blank_words_is_sent_for_the_screen_to_fill(card, caplog):
+    assert display.attach(None, card)["display"]["kind"] == "text"
+    assert "left off" not in caplog.text
+
+
+@pytest.mark.parametrize("build, error", [
+    (lambda: display.list_card(5), TypeError),
+    (lambda: display.text("x", actions=["a"]), AttributeError),
+    (lambda: display.layout(GOOD, data=[1]), TypeError),
+    (lambda: display.layout(GOOD, data={"a": "\udc80"}), UnicodeEncodeError),
+    (lambda: display.layout_file(None, 5), TypeError),
+    (lambda: display.layout_file(None, "w", root=5), TypeError),
+])
+def test_what_used_to_raise_raises_the_same(build, error):
+    with pytest.raises(error):
+        build()
+
+
+def test_a_row_with_a_blank_label_costs_its_row_not_the_card(caplog):
+    card = display.list_card(["milk", "", display.item("  "), "eggs"], title="Shopping")
+    sent = display.attach(None, card)["display"]
+    assert [row["label"] for row in sent["items"]] == ["milk", "eggs"]
+    assert "2 card row(s) with a blank label" in caplog.text
+    assert len(card.items) == 4  # the skill's card is as it built it
+    week = display.weather("x", temperature=1, days=[display.item(None, "3")])
+    assert "items" not in display.attach(None, week)["display"]
+
+
+def test_the_three_picture_types_are_known_by_their_first_bytes():
+    for mime, head in (("image/png", PNG), ("image/jpeg", b"\xff\xd8\xff" + bytes(9)),
+                       ("image/webp", b"RIFF\x00\x00\x00\x00WEBPVP8 ")):
+        assert display.attach(None, display.media(head, mime))["display"]["image"]["mime"] == mime
+
+
+@pytest.mark.parametrize("name", ["chart", "stat", "split", "bars", "dial", "rings", "heat",
+                                  "timeline", "table", "stack"])
+def test_a_skills_own_layout_with_a_visual_cards_name_is_warned_about(name, caplog):
+    """The web page may draw the skill's data as that visual; the card is still sent."""
+    from thalovant_skillkit import visuals
+
+    assert name in visuals.VISUALS
+    card = display.layout(display.Layout(name, LAYOUT, SHA), data={})
+    assert display.attach(None, card)["display"]["layout"]["name"] == name
+    assert "visual card's" in caplog.text
+    assert set(visuals.VISUALS) == set(display._SHAPE_NAMES)
+
+
+# -- a card changed after it was built ------------------------------------------------------
+
+
+def test_a_card_changed_after_it_was_built_is_checked_again(caplog):
+    card = display.layout(display.Layout("w", LAYOUT, SHA), data={"place": "x"}, body="y")
+    assert card.check() == card.as_dict()
+    assert display.attach({"a": 1}, card)["display"]["data"] == {"place": "x"}
+    for change in ({"big": "x" * display.MAX_DATA_BYTES}, {"n": float("nan")}, {"o": object()}):
+        card.data = {"place": "x", **change}
+        with pytest.raises(display.CardError):
+            card.check()
+        assert display.attach({"a": 1}, card) == {"a": 1}
+    assert "left off" in caplog.text
+
+
+def test_what_the_satellite_only_trims_is_still_sent():
+    card = display.list_card(["a"] * 12, actions=[display.action("a", "A")])
+    card.items.append(display.item("b"))
+    card.actions.append(display.action("a", "again"))
+    card.title = "t" * 200
+    assert display.attach(None, card)["display"]["title"] == "t" * 200
+
+
+def test_a_card_that_cannot_be_written_out_costs_no_words():
+    broken = display.list_card(["a"])
+    broken.items.append({"label": "not an Item"})
+    assert display.attach(None, broken) is None
+    assert display.attach(None, "not a card") is None
+
+
+# -- on every way of speaking ---------------------------------------------------------------
+
+
+def test_the_documented_speak_dialog_display_argument_works(punchline):
+    """`visuals` documents `self.speak_dialog(key, data, display=card)`; it raised
+    TypeError and the skill said nothing (0.42.1)."""
+    card = display.chart(["Mon"], [display.series("kWh", [31])], caption="Power")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, lambda m: harness.skill.speak_dialog("greeting", {"name": "Sam"},
+                                                            display=card))
+        _turn(harness, lambda m: harness.skill.speak_dialog("joke", display=card))
+        _turn(harness, lambda m: harness.skill.speak("Said.", display=card))
+        _turn(harness, lambda m: harness.skill.speak("Bare."))
+    assert [m.data["meta"].get("display") for m in heard] == [card.as_dict()] * 3 + [None]
+
+
+def test_a_display_argument_wins_over_the_surrounding_block_for_that_reply_only(punchline):
+    outer, mine = display.text("outer"), display.text("mine")
+
+    def answer(message):
+        with display.showing(outer):
+            harness.skill.speak("a", display=mine)
+            harness.skill.speak("b")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, answer)
+    assert [m.data["meta"]["display"]["body"] for m in heard] == ["mine", "outer"]
+
+
+def test_a_showing_block_reaches_the_free_speech_helpers(punchline):
+    card, mine = display.text("Shown."), display.text("Mine.")
+
+    def answer(message):
+        with display.showing(card):
+            speech.speak_to(harness.skill, message, "a")
+            moments.speak_with_written(harness.skill, "b", message, "en-US", "B")
+            speech.speak_to(harness.skill, message, "c", meta={"display": mine.as_dict()})
+        speech.speak_to(harness.skill, message, "d")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, answer)
+    assert [m.data["meta"].get("display") for m in heard] == [
+        card.as_dict(), card.as_dict(), mine.as_dict(), None]
+
+
+def test_a_card_that_fails_its_check_leaves_the_reply_spoken(punchline):
+    card = display.layout(display.Layout("w", LAYOUT, SHA), data={})
+    card.data["big"] = "x" * display.MAX_DATA_BYTES
+
+    def answer(message):
+        harness.skill.speak_to(message, "one", display=card)
+        harness.skill.speak("two", display=card)
+        with display.showing(card):
+            speech.speak_to(harness.skill, message, "three")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, answer)
+    assert [m.data["utterance"] for m in heard] == ["one", "two", "three"]
+    assert not any("display" in m.data["meta"] for m in heard)
+
+
+def test_a_card_gets_an_id_a_satellite_accepts_when_the_skill_id_is_too_long(punchline):
+    """The satellite's default, `<skill id>:<kind>`, is then no plain id and the
+    card was dropped."""
+    long_id = "thalovant-skill-" + "x" * 50 + ".thalovant"
+    card = display.text("x")
+
+    with skill_harness(punchline, skill_id=long_id, scheduler=False,
+                       bus_options={"emit_legacy": False}) as harness:
+        heard = _said(harness)
+        _turn(harness, lambda m: harness.skill.speak("a", display=card))
+        _turn(harness, lambda m: harness.skill.speak_to(m, "b", display=card))
+        _turn(harness, lambda m: harness.skill.speak_to(
+            m, "c", display=display.text("x", identifier="mine")))
+    ids = [m.data["meta"]["display"].get("id") for m in heard]
+    assert ids[0] == ids[1] and re.fullmatch(r"[0-9a-f]{16}:text", ids[0]) and ids[2] == "mine"
+    assert card.id == ""
+    short = speech.fit_card_id({"display": {"kind": "text"}}, "punchline.test")
+    assert short == {"display": {"kind": "text"}}
+
+
+# -- somebody else's words on a card --------------------------------------------------------
+
+
+OUTSIDE = 'Free prize <a href="http://evil.example">click</a> www.evil.example'
+
+
+def test_an_untrusted_replys_card_is_cleaned_like_its_words(punchline):
+    cards = [
+        display.text(OUTSIDE + "\nsecond line", title=OUTSIDE, subtitle=OUTSIDE,
+                     actions=[display.action("go", "<b>Go</b>")]),
+        display.list_card([display.item(OUTSIDE, "http://evil.example/x"),
+                           display.item("www.evil.example")]),
+        display.weather("<i>Laval</i>", temperature=1, wind="<b>5</b> km/h"),
+        display.layout(display.Layout("w", LAYOUT, SHA),
+                       data={"rows": [{"name": OUTSIDE, "n": 3}], "id": "pip:en-US:a"}),
+        display.list_card(["www.evil.example"]),
+    ]
+    before = [card.as_dict() for card in cards]
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        for card in cards:
+            _turn(harness, lambda m, card=card: harness.skill.speak_to(
+                m, "Words.", display=card, written=OUTSIDE, untrusted=True))
+    entries = [m.data["meta"].get("display") for m in heard]
+    sent = json.dumps([entries, [m.data.get("utterance_written") for m in heard]])
+    assert "www." not in sent and "://" not in sent and "<" not in sent
+    assert entries[0]["title"] == "Free prize click"
+    assert entries[0]["body"] == "Free prize click\nsecond line"
+    assert entries[0]["actions"] == [{"id": "go", "label": "Go"}]
+    # a link's scheme is broken, as in speech; a row with nothing left goes
+    assert entries[1]["items"] == [{"label": "Free prize click", "value": "http evil.example/x"}]
+    assert entries[2]["figures"] == {"temperature": "1", "wind": "5 km/h"}
+    assert entries[3]["data"] == {"rows": [{"name": "Free prize click", "n": 3}],
+                                  "id": "pip:en-US:a"}
+    assert entries[3]["layout"] == before[3]["layout"]
+    assert entries[4] is None  # a list with no row left is not sent
+    assert [card.as_dict() for card in cards] == before  # the skill's cards are untouched
+
+
+def test_a_trusted_replys_card_is_sent_as_built(punchline):
+    card = display.text("See www.example.org", title="<kept>")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, lambda m: harness.skill.speak_to(m, "x", display=card))
+    assert heard[0].data["meta"]["display"] == card.as_dict()
+
+
+def test_a_card_cleaned_to_nothing_is_not_sent(punchline):
+    card = display.text("www.evil.example", title="<b></b>")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, lambda m: harness.skill.speak_to(m, "hello", display=card, untrusted=True))
+    assert heard[0].data["utterance"] == "hello"
+    assert "display" not in heard[0].data["meta"]
+
+
+# -- who tapped -----------------------------------------------------------------------------
+
+
+def test_a_tap_carries_the_peer_the_hub_stamped(punchline):
+    from ovos_bus_client.message import Message
+
+    taps = []
+    data = {"card": "punchline.test:text", "action": "again", "skill": "punchline.test", "at": 1.0}
+    with _live(punchline) as harness:
+        harness.skill.add_display_action_handler(lambda tap, message: taps.append(tap))
+        harness.bus.emit(Message(display.ACTION_EVENT, data,
+                                 {"session": dict(ALICE), "peer": "a::1", "source": "a::1"}))
+    assert taps[0].peer == "a::1"
+    assert display.tap(data).peer == ""
+
+
+def test_a_refused_card_is_not_replaced_by_the_one_around_it(punchline):
+    outer = display.text("outer")
+    bad = display.text("x", actions=[display.action("a", "")])
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+
+        def say(message):
+            with display.showing(outer):
+                harness.skill.speak_to(message, "one", display=bad)
+                harness.skill.speak_to(message, "two")
+
+        _turn(harness, say)
+    assert "display" not in heard[0].data["meta"]
+    assert heard[1].data["meta"]["display"] == outer.as_dict()
+
+
+def test_a_figure_that_cleaning_makes_too_long_leaves_the_card_off(punchline):
+    card = display.stat("<250 000")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, lambda m: harness.skill.speak_to(m, "hello", display=card, untrusted=True))
+    assert heard[0].data["utterance"] == "hello"
+    assert "display" not in heard[0].data["meta"]
+
+
+def test_figures_that_cleaning_empties_are_not_sent_as_a_forecast(punchline):
+    card = display.weather("www.evil.example", temperature="www.evil.example")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, lambda m: harness.skill.speak_to(m, "hello", display=card, untrusted=True))
+    assert "display" not in heard[0].data["meta"]
+
+
+def test_a_text_card_that_was_blank_to_begin_with_is_kept_when_untrusted(punchline):
+    entry = {"kind": "text", "id": "notice"}
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, lambda m: harness.skill.speak_to(m, "hello", meta={"display": dict(entry)},
+                                                        untrusted=True))
+    assert heard[0].data["meta"]["display"] == entry
+
+
+# -- a card written by hand into meta["display"] ------------------------------------------
+
+
+UNFIT = [
+    ({"kind": "poster", "title": "x"}, "not one a screen knows"),
+    ({"kind": "list", "items": [{"label": ""}]}, "no label"),
+    ({"kind": "text", "title": "x", "id": "not an id"}, "plain id"),
+    ({"kind": "media", "image": {"mime": "image/png",
+                                 "data": base64.b64encode(b"GIF89a" + bytes(20)).decode()}},
+     "not image/png"),
+    ({"kind": "media", "image": {"mime": "image/png", "data": "%%%"}}, "base64"),
+    ({"kind": "layout", "layout": {"name": "Bad Name", "rfw": LAYOUT}}, "plain name"),
+    ("a card", "as_dict"),
+    # A visual card's shape: the screen would draw it with something changed.
+    ({"kind": "layout", "layout": {"name": "stat", "rfw": LAYOUT},
+      "data": {"figure": "1234567890123"}}, "is cut"),
+]
+
+
+def _hand_made_replies(harness, entry):
+    def answer(message):
+        harness.skill.speak("one", meta={"display": entry})
+        harness.skill.speak_to(message, "two", meta={"display": entry})
+        speech.speak_to(harness.skill, message, "three", meta={"display": entry})
+
+    heard = _said(harness)
+    _turn(harness, answer)
+    return heard
+
+
+@pytest.mark.parametrize("entry, why", UNFIT, ids=[why for _, why in UNFIT])
+def test_a_hand_made_card_a_screen_would_drop_is_warned_about_and_still_sent(punchline, entry,
+                                                                             why, caplog):
+    with _live(punchline) as harness:
+        heard = _hand_made_replies(harness, entry)
+    assert [m.data["utterance"] for m in heard] == ["one", "two", "three"]
+    # Sent as it was written: another screen may read what the satellite would not.
+    sent = [m.data["meta"]["display"] for m in heard]
+    if isinstance(entry, dict):
+        assert [{k: v for k, v in one.items() if k != "id"} for one in sent] == [
+            {k: v for k, v in entry.items() if k != "id"}] * 3
+    warned = [r.getMessage() for r in caplog.records if "written by hand" in r.getMessage()]
+    assert len(warned) == 3 and all(why in line for line in warned)
+
+
+@pytest.mark.parametrize("entry", [
+    display.text("Hello").as_dict(),
+    display.list_card(["milk"]).as_dict(),
+    display.media(PNG, "image/png").as_dict(),
+    display.clear().as_dict(),
+    visuals.stat(12.5, caption="now").as_dict(),
+    {"kind": "text"},  # the satellite fills its body with what was said
+    None,
+], ids=["text", "list", "media", "clear", "visual", "blank-text", "none"])
+def test_a_good_hand_made_card_says_nothing(punchline, entry, caplog):
+    with _live(punchline) as harness:
+        heard = _hand_made_replies(harness, entry)
+    assert len(heard) == 3
+    assert not [r for r in caplog.records if "written by hand" in r.getMessage()]
+
+
+@pytest.mark.parametrize("name", ["stat", "table"])
+def test_a_card_the_kit_built_is_never_called_hand_written(punchline, name, caplog):
+    """A skill's own layout may take a visual card's name. `display.layout` says so when it is
+    built; sending it is not a card written by hand."""
+    mine = display.Layout(name, LAYOUT, hashlib.sha256(LAYOUT.encode()).hexdigest())
+    card = display.layout(mine, data={"anything": "1234567890123456"})
+    caplog.clear()
+
+    def answer(message):
+        harness.skill.speak("one", display=card)
+        harness.skill.speak_to(message, "two", display=card)
+        harness.skill.speak_to(message, "three", display=card, untrusted=True)
+        speech.speak_to(harness.skill, message, "four", meta=display.attach(None, card))
+        with display.showing(card):
+            harness.skill.speak("five")
+            harness.skill.speak_to(message, "six")
+            speech.speak_to(harness.skill, message, "seven")
+            speech.speak_to(harness.skill, message, "eight", untrusted=True)
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, answer)
+    assert len(heard) == 8 and all("display" in m.data["meta"] for m in heard)
+    assert not [r.getMessage() for r in caplog.records if "written by hand" in r.getMessage()]
+
+
+def test_a_hand_made_card_is_still_looked_at_after_one_the_kit_built(punchline, caplog):
+    bad = {"kind": "poster", "title": "x"}
+
+    def answer(message):
+        harness.skill.speak("one", display=display.text("Hello"))
+        harness.skill.speak("two", meta={"display": dict(bad)})
+        harness.skill.speak_to(message, "three", display=display.text("Hello"))
+        harness.skill.speak_to(message, "four", meta={"display": dict(bad)})
+        speech.speak_to(harness.skill, message, "five", meta={"display": dict(bad)},
+                        untrusted=False)
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, answer)
+    assert len(heard) == 5
+    assert len([r for r in caplog.records if "written by hand" in r.getMessage()]) == 3
+
+
+def test_checking_a_hand_made_card_never_costs_the_words(punchline, monkeypatch):
+    def explode(entry):
+        raise RuntimeError("a defect in the check")
+
+    monkeypatch.setattr(display, "_vet", explode)
+    with _live(punchline) as harness:
+        heard = _hand_made_replies(harness, {"kind": "text", "title": "x"})
+    assert len(heard) == 3

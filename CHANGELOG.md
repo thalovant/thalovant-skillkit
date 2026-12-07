@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased
+
+Fixes from a review of 0.42.1 for security, speed and accuracy. The Python floor is unchanged.
+
+### Screens
+
+- **Fix: a reply to a tap on a card never reached the screen.** `speak`, `speak_dialog` and `speak_to` from a tap handler are now addressed to the screen the hub named, and only to it. Handlers still receive the message as it arrived. `Tap.peer` is new. Not yet tried on a live hub.
+- **Fix: numbers on a card were cut to one decimal** (2.99 was shown as 3.0). Up to four decimals print as given; a longer tail is rounded to two, or to three significant digits below 1.
+- **Fix: a visual card showed no figures on a screen that does not know its shape.** It now lists the caption, the body and every figure.
+- **Changed: a card a screen would drop, or show with a number or a row changed, is left off the reply with a warning, and the words are sent** (a value beyond 1e9, a stat or dial figure over 12 characters, an unnamed row, a blank button label, picture bytes that are not their type, a card changed after it was built, and the like: `docs/reference.md`, "What the screen shows"). The builders accept and refuse what they did.
+- **Fix: a list row or weather day with a blank label is left out** instead of the satellite dropping the whole card.
+- **New: `speak(..., display=card)` and `speak_dialog(..., display=card)`.**
+- **Fix: `display.showing()` reaches `speech.speak_to` and `moments.speak_with_written`**, and a long skill id no longer loses the card.
+- **Fix (security): `speak_to(untrusted=True)` cleans the card's words and `written`**, not only the speech.
+- **Fix: `new` packages `gui/thalovant/*.rfwtxt`**, and `check` reports a layout the wheel would leave out or a screen would not take.
+- **Fix: a backslash-n inside a value passed to `dialog()` is no longer turned into a line break.**
+- `display.layout` warns when a skill's own layout takes a visual card's name.
+- **A card written by hand into `meta["display"]` is looked at.** It is still sent as written; the speak path logs a warning when a screen would likely drop it, cut a figure or change a visual card's numbers. It does not warn about everything a screen trims: a title, subtitle, body or label that is too long, rows past the twelfth, buttons past the fourth, a `ttl` over a day.
+
+### Security and robustness
+
+- **Fix (security): a written `\n` inside a tag kept it from being read as a tag**, so `<a\nhref="...">` came out with its attributes. The cleaner (`speakable`, `strip_tags`, `strip_markup`) now reads a written `\n`, `\r` or `\t` there as the break a later reader may make of it. The text itself is not rewritten.
+- **`speakable` also stops `//host.tld` and `www。host` from being addresses**, by taking only the slashes or the ideographic stop, and a removed `www.` address no longer takes the words after a written `\n` in its path with it. `//host.tld` needs an ending in ASCII letters, or an IPv4 address, and `www。` an ASCII name after the stop: `//example.рф` and `www。пример.рф` are left as written.
+- **Fix: one record no database can hold stopped everyone's saves.** A skill keeps every owner's records in one list, and a record over `MAX_BODY_BYTES` or with a lone surrogate (on PostgreSQL also one with a NUL or a NaN) raised for the whole `save_changes`, so other people's new records were not written and their cancelled ones came back after a restart. Now that record alone is left out, logged, and counted in the new `Changes.rejected` (use `getattr`; a hub may hold an older `records`). NaN and NUL are kept by Redis, as before; PostgreSQL and the records API go without that record, also when Redis takes it. A record that holds itself is left out in the same way. A value that is not a dict, or one that holds something JSON has no form for (a set, an object), still raises, and so does a record left out this way when it has no id. The one-time import of the old document (`migrate_legacy`) leaves such a record out the same way, logs it and is then done: it is not tried again, and the old document still holds it.
+- **Fix: a client's `lang` was cached without bound.** `message_lang` ignores a value that is not a string or is longer than 64 characters (a number or a list raised `TypeError`), and each `SkillResources` remembers at most 256 requested languages.
+- **Fix: a hub `QUERY`, which carries a `query_id` and no label, was read as the local owner.** `owner_of` now answers None for it.
+- **Fix: `RequestBudget.read` did not see its deadline while a server sent a byte at a time**, and `JsonServiceClient.post` raised on some failures, accepted `file:` and `data:` URLs. A cut-off body is refused, `post` returns None, and only `http` and `https` are opened.
+- **Fix: knowledge replies were unbounded.** `ask_service` refuses more than 2 MiB (`ValueError`), the body of a redirect `requests` follows for it included, and a streamed lookup (inside a `lookup_notice`) ends after 60 seconds, or the caller's `timeout` if that is a longer number, up to an hour (`requests.Timeout`). Its reader is then woken and closes the reply, also while a server sends the body a byte at a time. It is not woken while the reply's headers are still arriving, or through an HTTPS proxy (TLS inside TLS). A lookup without a notice has no total deadline. The plain request is now made with `stream=True`: a hand-written test double of `requests.post` must accept it. A double that stands in for the reply (a `Mock`) is read as before.
+- **Fix: a lookup with no `timeout` could be held for good by a service that stopped sending.** `ask_service` (so `knowledge_reply` and `knowledge_answer`) gives `requests` 60 seconds where the caller gave None, also for one half of a pair.
+- **Changed: `post_json` refuses a reply over 2 MiB** (it had no limit) and answers None without asking again; `max_bytes=` asks for more. The body of a redirect, which `requests` reads whole before following, is held to the same limit, through a response hook beside the session's own. A caller's own client is called as before. `max_bytes=None` is the usual limit. With `requests` and a `requests.Session` the reply is bounded only while nothing else reads the body first: a response hook of the session's own that reads `content`, or a session class whose `request` reads it or passes `stream=False`, gets a longer reply through. A session class that replaces `request` also reads a redirect's body as it always did.
+- **Fix: `url_problem` and `normalize_base_url` could read a different host from the one a client would dial** (a backslash in the host part, a percent-encoded host). Both refuse such a URL. `address_problem` judges 6to4 and `64:ff9b::/96` NAT64 addresses by the IPv4 address they carry, refuses an address of the local-use NAT64 block that could carry to a metadata or link-local one, and refuses one more cloud metadata address. These were checked by parsing only, with no connection made.
+- **Fix: `tidy_sentence` could join `www..evil.example` into an address.** A doubled full stop is mended only where a sentence ends.
+- `check --fleet-only`'s help names the intent-template check it also runs.
+- Documentation: layout files and the wheel, hand-written cards, what the URL guard cannot see, keyword-only arguments.
+- `check-artifacts` stops reading an archive member once it is longer than its source, and a directory in a checkout that has the fleet model's name no longer stands in for the model.
+- **Dependencies:** `requests>=2.32.4`. The `filelock` override is gone, and the lock file has `filelock` 4.3.3.
+- **Releases:** the built package is uploaded before the installed-package check runs, and the check is a separate job that publishing waits for.
+
+### Speed
+
+- **Vocabulary matching is much faster and answers the same.** `contains_term` no longer compiles a pattern per term, regional vocabularies are no longer searched twice, `fold` skips its per-character loop, and `WORD_CHAR` is written as ranges (the same characters). `voc_match`, `voc_term` and `voc_match_lang` now read a vocabulary in every candidate locale on first use and keep it until `clear_cache()`.
+
 ## 0.42.1
 
 Documentation only: no code change, and no new name or signature.

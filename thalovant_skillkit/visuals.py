@@ -13,18 +13,25 @@ Each is a `layout` card (`display.layout`) named for the shape: `chart`, `stat`,
 `split`, `bars`, `dial`, `rings`, `heat`, `timeline`, `table` or `stack`. The
 Thalovant web page draws those names itself from `data` (its
 `docs/cards.md`, `src/board/shapes.js`), reading the data again and bounding it.
-A screen that does not know the name shows the card's `body`, which is the
-caption when the skill gives no words, and the minimal layout that rides along
-only prints that caption: a skill that wants its own look on a satellite passes
-`layout=display.layout_file(self, "chart")`.
+A satellite's screen draws the layout that rides along, which writes the same
+figures out as lines of text (`data["lines"]`, with a stat's or a dial's figure
+large above them): the caption, the words and every value. A skill that wants its
+own drawing there passes `layout=display.layout_file(self, "chart")`; in the
+data that layout reads, a gap in a series is "" rather than null, which the
+screen would remove, moving the later values one place.
 
-The sizes are the web page's own, enforced here first so the author sees the
-error rather than a chart with points missing.
+The counts and lengths are the web page's own, enforced here first so the author
+sees the error rather than a chart with points missing. What the page would show
+changed or leave out without saying (a value over a billion, which it draws as a
+billion; a stat figure over 12 characters, which it cuts; `flaw`) does not raise
+here: such a card is left off the reply, with a warning, as it is attached.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
+import logging
 import math
 from collections.abc import Iterable, Sequence
 from typing import Any
@@ -46,12 +53,43 @@ STYLES = ("line", "area", "bars")
 LEVELS = ("good", "warn")
 DIRECTIONS = ("up", "down", "flat")
 
-#: What a screen that knows the name but ships no layout of its own prints: the caption.
-_FALLBACK = "import thalovant.widgets;\nwidget root = Title(text: data.caption);\n"
+#: The web page draws a larger value as this one.
+MAX_VALUE = 1_000_000_000
+#: The web page cuts a stat or a dial figure after this many characters, which changes a
+#: number; it cuts a caption after the other, which only trims words.
+MAX_HEADLINE = 12
+MAX_CAPTION = 120
+
+LOG = logging.getLogger(__name__)
+
+#: What a screen draws when the skill ships no layout of its own: the figures as lines.
+#: Only widgets every screen has had since its first release.
+_LINES = """import core.widgets;
+import thalovant.widgets;
+widget root = ListView(children: [
+  ...for line in data.lines: Txt(text: line, size: 18.0, maxLines: 3),
+]);
+"""
+_HEADLINE = """import core.widgets;
+import thalovant.widgets;
+widget root = ListView(children: [
+  Txt(text: data.headline, size: 48.0, weight: 600, maxLines: 1),
+  ...for line in data.lines: Txt(text: line, size: 18.0, maxLines: 3),
+]);
+"""
+_HEADLINED = ("stat", "dial")
+
+
+#: When the figures do not fit beside the data: the caption alone.
+_CAPTION = "import thalovant.widgets;\nwidget root = Title(text: data.caption);\n"
+
+
+def _layout_of(name: str, text: str) -> Layout:
+    return Layout(name, text, hashlib.sha256(text.encode("utf-8")).hexdigest())
 
 
 def _fallback(name: str) -> Layout:
-    return Layout(name, _FALLBACK, hashlib.sha256(_FALLBACK.encode("utf-8")).hexdigest())
+    return _layout_of(name, _HEADLINE if name in _HEADLINED else _LINES)
 
 
 def _words(value: Any, limit: int, what: str) -> str:
@@ -64,10 +102,26 @@ def _words(value: Any, limit: int, what: str) -> str:
     return value
 
 
+def _cell(value: Any, limit: int, what: str) -> str:
+    """`_words`, with a number written as the other cards write it."""
+    text = _words(value, limit, what)
+    number_text = getattr(display, "_number_text", None)  # an older `display` still loaded
+    if number_text is None or isinstance(value, bool) or not isinstance(value, int | float):
+        return text
+    try:
+        shown = number_text(value)
+    except CardError:  # not finite: written as before
+        return text
+    if shown == "0" and value != 0:  # too small to round: written as before
+        return text
+    return shown if len(shown) <= limit else text
+
+
 def _number(value: Any, what: str) -> float | int:
     if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
         raise CardError(f"{what} must be a finite number")
-    return value
+    # -0.0 is printed "-0.0": it is 0.0.
+    return 0.0 if isinstance(value, float) and value == 0 else value
 
 
 def _count(items: Sequence[Any], most: int, what: str) -> list[Any]:
@@ -75,6 +129,202 @@ def _count(items: Sequence[Any], most: int, what: str) -> list[Any]:
     if len(items) > most:
         raise CardError(f"{what} holds at most {most}, not {len(items)}")
     return items
+
+
+# -- the same figures as lines of text ------------------------------------------------
+
+
+def _shown(value: Any) -> str:
+    return "\u2013" if value is None or value == "" else display._figure(value)
+
+
+def _with(unit: str, text: str) -> str:
+    return f"{text} {unit}" if unit else text
+
+
+def _named_line(label: str, text: str) -> str:
+    return f"{label}: {text}" if label else text
+
+
+def _top(data: dict[str, Any]) -> str:
+    """A stat's or a dial's figure with its unit."""
+    return _with(data.get("unit", ""), data.get("figure", ""))
+
+
+def _rows_of(shape: str, data: dict[str, Any]) -> list[str]:
+    """One shape's figures, a line each, in the order the card was given."""
+    unit = data.get("unit", "")
+    lines: list[str] = []
+    if shape in ("chart", "split", "rings") and data.get("figure"):
+        lines.append(data["figure"])
+    if shape == "chart":
+        series_list = data.get("series", [])
+        for index, label in enumerate(data.get("labels", [])):
+            values = [
+                (f"{one['name']} " if len(series_list) > 1 and one["name"] else "")
+                + _with("" if one["values"][index] in (None, "") else unit,
+                        _shown(one["values"][index]))
+                for one in series_list
+            ]
+            lines.append(_named_line(label, " \u00b7 ".join(values)))
+    elif shape == "stat":
+        change = " ".join(part for part in (data.get("delta"), data.get("vs")) if part)
+        if change:
+            lines.append(change)
+        if data.get("trend"):
+            lines.append(" \u00b7 ".join(_shown(v) for v in data["trend"]))
+    elif shape == "split":
+        lines += [_named_line(p["label"], _with(unit, _shown(p["value"])))
+                  for p in data.get("parts", [])]
+    elif shape == "bars":
+        for row in data.get("rows", []):
+            text = _shown(row["value"])
+            if "max" in row:
+                text += f" / {_shown(row['max'])}"
+            lines.append(_named_line(row["label"], _with(unit, text)))
+    elif shape == "dial":
+        ends = [end for end in (data.get("low"), data.get("high")) if end]
+        if ends:
+            lines.append(" \u2013 ".join(ends))
+    elif shape == "rings":
+        lines += [_named_line(r["label"], _with(r["unit"], f"{_shown(r['value'])} / "
+                                                           f"{_shown(r['goal'])}"))
+                  for r in data.get("rings", [])]
+    elif shape == "heat":
+        values, labels = data.get("values", []), data.get("labels", [])
+        if any(labels):
+            lines += [_named_line(labels[i] if i < len(labels) else "", _with(unit, _shown(v)))
+                      for i, v in enumerate(values)]
+        else:  # unnamed days, a week to a line
+            for first in range(0, len(values), 7):
+                week = values[first:first + 7]
+                lines.append(_named_line(f"{first + 1}\u2013{first + len(week)}",
+                                         _with(unit, " \u00b7 ".join(_shown(v) for v in week))))
+    elif shape == "timeline":
+        for row in data.get("rows", []):
+            text = "  ".join(part for part in (row["time"], row["label"]) if part)
+            if row["detail"]:
+                text += f" \u2014 {row['detail']}"
+            lines.append(f"\u2022 {text}" if row["now"] else text)
+    elif shape == "table":
+        for row in [data.get("columns", []), *data.get("rows", [])]:
+            if any(row):
+                lines.append(" \u00b7 ".join(cell or "\u2013" for cell in row))
+    elif shape == "stack":
+        for part in data.get("parts", []):
+            if part["kind"] in _HEADLINED:
+                lines.append(_top(part))
+            lines += _rows_of(part["kind"], part)
+    return lines
+
+
+def _readable(shape: str, data: dict[str, Any], title: str, body: str) -> dict[str, Any]:
+    """What the fallback layout prints: the words not already in the title, then the figures.
+    Shortened from the end when the data would pass the satellite's size; empty when not
+    even that fits."""
+    words: list[str] = []
+    for text in (data.get("caption"), body):
+        if text and text != title and str(text) not in words:
+            words.append(str(text))
+    every = words + _rows_of(shape, data)
+    extra: dict[str, Any] = {"headline": _top(data)} if shape in _HEADLINED else {}
+    keep = len(every)
+    while True:
+        extra["lines"] = every if keep == len(every) else [*every[:keep], "\u2026"]
+        size = len(json.dumps({**data, **extra}, ensure_ascii=False).encode("utf-8"))
+        if size <= display.MAX_DATA_BYTES:
+            return extra
+        if not keep:
+            return {}
+        keep = keep * 3 // 4
+
+
+def _for_screens(card: Card, shape: str, own: bool, caption: Any, title: str, body: Any) -> None:
+    """Fit a built card's data to the screens that read it. Never raises: the card has been
+    accepted, and the words must not depend on this."""
+    try:
+        data = card.data
+        if own:  # a layout of the skill's own binds what it was given
+            if shape == "chart":  # the screen removes a null from a list, and the rest move up
+                for one in data.get("series", []):
+                    one["values"] = ["" if v is None else v for v in one["values"]]
+            return
+        # Words too long to be a caption stay the body's: the page would cut them and show both.
+        if not caption and isinstance(body, str) and len(body) > MAX_CAPTION:
+            shorter = json.dumps({**data, "caption": title}, ensure_ascii=False)
+            if len(shorter.encode("utf-8")) <= display.MAX_DATA_BYTES:
+                data["caption"] = title
+        extra = _readable(shape, data, title, str(body or ""))
+        if extra:
+            data.update(extra)
+        else:
+            card.layout = _layout_of(shape, _CAPTION)
+    except Exception as error:  # noqa: BLE001 - a card never costs the words
+        LOG.warning("a %s card's figures could not be written out: %s", shape, error)
+        card.layout = _layout_of(shape, _CAPTION)
+
+
+def _each(data: dict[str, Any], key: str) -> list[Any]:
+    found = data.get(key)
+    return found if isinstance(found, list) else []
+
+
+def flaw(shape: str, data: Any) -> str:
+    """Why a screen would show a visual card with something changed or left out, or "".
+
+    `Card.check` asks this as the card is attached; the builders take what they always took.
+    """
+    if not isinstance(data, dict):
+        return ""
+    # A long caption is not a flaw: the page trims words and still draws the figures.
+    if shape == "stack":
+        for part in _each(data, "parts"):
+            if isinstance(part, dict) and part.get("kind") != "stack":
+                why = flaw(str(part.get("kind")), part)
+                if why:
+                    return why
+        return ""
+    rows = [row for row in _each(data, {"chart": "series", "split": "parts", "bars": "rows",
+                                        "rings": "rings", "timeline": "rows"}.get(shape, ""))
+            if isinstance(row, dict)]
+    values: list[Any] = []
+    if shape == "chart":
+        values = [v for row in rows for v in _each(row, "values")]
+    elif shape in ("split", "bars"):
+        values = [row.get(key) for row in rows for key in ("value", "max")]
+    elif shape == "rings":
+        values = [row.get(key) for row in rows for key in ("value", "goal")]
+    elif shape == "heat":
+        values = _each(data, "values")
+    elif shape == "stat":
+        values = _each(data, "trend")
+    numbers = [v for v in values if isinstance(v, int | float) and not isinstance(v, bool)]
+    if any(abs(v) > MAX_VALUE for v in numbers):
+        return f"a value over {MAX_VALUE} is drawn as {MAX_VALUE}: scale it and say so in the unit"
+    if shape in ("stat", "dial"):
+        figure = " ".join(str(data.get("figure") or "").split())
+        if not figure:
+            return f"a {shape} with no figure is not drawn"
+        if len(figure) > MAX_HEADLINE:
+            return f"a stat or dial figure over {MAX_HEADLINE} characters is cut"
+    if shape in ("split", "bars", "rings", "timeline"):
+        if any(not str(row.get("label") or "").strip() for row in rows):
+            return f"a {shape} row with no label is not drawn"
+    if shape in ("split", "heat") and any(v < 0 for v in numbers):
+        return f"a {shape} value below zero is not drawn as it is"
+    if shape == "bars":
+        if not rows:
+            return "bars need a row"
+        if any(isinstance(row.get("max"), int | float) and row["max"] <= 0 for row in rows):
+            return "a maximum of zero or less cannot be drawn"
+    if shape == "table":
+        columns = _each(data, "columns")
+        cells = [row for row in _each(data, "rows") if isinstance(row, list)]
+        if columns and any(len(row) > len(columns) for row in cells):
+            return "a row with more cells than columns loses them"
+        if not any(str(cell).strip() for row in cells for cell in row):
+            return "a table with no words in it is not drawn"
+    return ""
 
 
 def _make(
@@ -95,7 +345,14 @@ def _make(
     # A skill's own layout keeps its text and hash but carries the shape's name: the name is
     # how the Board and `stack` know which shape the data is.
     chosen = _fallback(name) if layout is None else Layout(name, layout.text, layout.sha256)
-    return display.layout(chosen, data=data, title=title, body=body or caption or title, **common)
+    # `display.layout` warns a skill off the shape names, so the card is made under another
+    # name and takes its own afterwards.
+    card = display.layout(Layout("visual", chosen.text, chosen.sha256), data=data, title=title,
+                          body=body or caption or title, **common)
+    card.layout = chosen
+    card.visual = name
+    _for_screens(card, name, layout is not None, caption, card.title, body)
+    return card
 
 
 def series(name: str, values: Iterable[float | None]) -> dict[str, Any]:
@@ -372,9 +629,9 @@ def timeline(
     for index, row in enumerate(_count(list(rows), MAX_ROWS, "rows")):
         time, label, *detail = row
         entry = {
-            "time": _words(time, 12, "a time"),
-            "label": _words(label, 50, "a label"),
-            "detail": _words(detail[0] if detail else "", 60, "a detail"),
+            "time": _cell(time, 12, "a time"),
+            "label": _cell(label, 50, "a label"),
+            "detail": _cell(detail[0] if detail else "", 60, "a detail"),
             "now": index == now,
         }
         found.append(entry)
@@ -404,7 +661,7 @@ def table(
     """Rows and columns; the first column is the name, the rest are figures."""
     heads = [_words(c, 16, "a column") for c in _count(columns, MAX_COLUMNS, "columns")]
     found = [
-        [_words(cell, 28, "a cell") for cell in _count(list(row), MAX_COLUMNS, "a row")]
+        [_cell(cell, 28, "a cell") for cell in _count(list(row), MAX_COLUMNS, "a row")]
         for row in _count(list(rows), MAX_ROWS, "rows")
     ]
     if not found:
@@ -434,7 +691,8 @@ def stack(
         name = card.layout.name if card.layout else ""
         if name not in VISUALS or name == "stack":
             raise CardError("a stack holds the visual cards, but not another stack")
-        parts.append({"kind": name, **{k: v for k, v in card.data.items() if k != "caption"}})
+        parts.append({"kind": name, **{k: v for k, v in card.data.items()
+                                       if k not in ("caption", "lines", "headline")}})
     if not parts:
         raise CardError("a stack needs a card")
     return _make(

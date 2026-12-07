@@ -17,6 +17,7 @@ import contextvars
 import json
 import logging
 import queue
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -342,6 +343,88 @@ def run_noticing(work: Callable[[], T], *, lang: str | None = None, mode: str = 
     return work()
 
 
+#: One reply of the knowledge service, at most, and how long a streamed one may take in all.
+MAX_REPLY_BYTES = 2 * 1024 * 1024
+MAX_LOOKUP_SECONDS = 60.0
+#: Held here: a test may patch `requests`.
+_RESPONSE = requests.Response
+_SESSION_REQUEST = requests.Session.request
+#: What `requests` itself passes over in the body of a redirect.
+_UNREADABLE = (requests.exceptions.ContentDecodingError,
+               requests.exceptions.ChunkedEncodingError)
+
+
+def _from_requests(response) -> bool:
+    """Whether `requests` made this reply from a connection. A skill's test double is read as
+    it always was: a `Mock` has every method, `iter_content` among them, and a `Response`
+    built by hand has no connection to read."""
+    return issubclass(type(response), _RESPONSE) and getattr(response, "raw", None) is not None
+
+
+def _chunks(response, size: int, stop: threading.Event | None = None) -> Iterator[bytes]:
+    total = 0
+    for chunk in response.iter_content(chunk_size=size):
+        if stop is not None and stop.is_set():  # nobody is waiting any more
+            return
+        total += len(chunk)
+        if total > MAX_REPLY_BYTES:
+            raise ValueError("the knowledge service's reply is too large")
+        yield chunk
+
+
+def _reply_json(response, stop: threading.Event | None = None) -> object:
+    if not _from_requests(response):
+        return response.json()
+    return json.loads(b"".join(_chunks(response, 64 * 1024, stop)))
+
+
+def _reply_lines(response, stop: threading.Event | None = None) -> Iterator[str]:
+    """`iter_lines`, with the whole reply bounded: a line without an end grew without one."""
+    if not _from_requests(response):
+        yield from response.iter_lines(decode_unicode=True)
+        return
+    pending = b""
+    for chunk in _chunks(response, 512, stop):
+        *lines, pending = (pending + chunk).split(b"\n")
+        for line in lines:
+            yield line.rstrip(b"\r").decode("utf-8")
+    if pending:
+        yield pending.decode("utf-8")
+
+
+def _longest(timeout: object) -> float:
+    """How long a streamed lookup may take: MAX_LOOKUP_SECONDS, or a longer number the caller
+    gave, up to an hour. `requests` also takes None, a pair or text as a timeout."""
+    if isinstance(timeout, int | float) and timeout > MAX_LOOKUP_SECONDS:
+        return min(timeout, 3600.0)
+    return MAX_LOOKUP_SECONDS
+
+
+def _transport_timeout(timeout: object) -> object:
+    """The caller's `timeout` with no part of it left unbounded, for `requests` itself.
+
+    With None, a service that stopped sending held the socket, and with a notice open the thread
+    reading it, for as long as it liked: only the socket's own timeout ends a blocked read. A
+    missing part is MAX_LOOKUP_SECONDS, the longest a lookup with a notice takes; anything else
+    is passed on as it was given.
+    """
+    if timeout is None:
+        return MAX_LOOKUP_SECONDS
+    if isinstance(timeout, tuple) and None in timeout:
+        return tuple(MAX_LOOKUP_SECONDS if part is None else part for part in timeout)
+    return timeout
+
+
+def _keep_error_body(response) -> None:
+    """Read a refusal's body, bounded, before the reply is closed: a caller may read it."""
+    if _from_requests(response) and (response.status_code or 0) >= 400:
+        try:
+            body = b"".join(_chunks(response, 64 * 1024))
+        except (ValueError, OSError, requests.RequestException):
+            body = b""
+        response._content = body
+
+
 def ask_service(*, service_url: str, request_payload: dict, headers: dict[str, str],
                 timeout: float, lang: str | None = None) -> dict:
     """Post one question to the knowledge service and return its response document.
@@ -373,21 +456,57 @@ def ask_service(*, service_url: str, request_payload: dict, headers: dict[str, s
     headers = with_service_token(url, headers)
     notice = _CURRENT.get()
     if notice is None:
-        response = _post(url, request_payload, headers, timeout)
-        response.raise_for_status()
-        return _document(response.json())
+        response = _post(url, request_payload, headers, timeout, stream=True)
+        try:
+            _keep_error_body(response)
+            response.raise_for_status()
+            return _document(_reply_json(response))
+        finally:
+            if _from_requests(response):
+                response.close()
     events: queue.Queue = queue.Queue()
+    stop = threading.Event()
+    held: list = []  # the replies being read, for waking a read that nobody waits for
     worker = threading.Thread(
         target=contextvars.copy_context().run,
         args=(_read_into, events, url, request_payload,
-              {**headers, "Accept": f"{NDJSON}, application/json"}, timeout),
+              {**headers, "Accept": f"{NDJSON}, application/json"}, timeout, stop, held),
         name="knowledge-stream", daemon=True)
     worker.start()
-    return _wait_and_tell(events, notice, lang)
+    answered = False
+    try:
+        answer = _wait_and_tell(events, notice, lang, _longest(timeout))
+        answered = True
+        return answer
+    finally:
+        stop.set()
+        if not answered and worker.is_alive():
+            for response in list(held):
+                _interrupt(response)
+
+
+def _interrupt(response) -> None:
+    """Wake a read that is blocked on `response`'s connection, from another thread.
+
+    A server sending a byte at a time never lets one read finish and never lets the socket's
+    own timeout run out. Shutting the reading side down ends the read; the thread that was
+    reading then closes the reply, as it does for any other end. A reply that has given its
+    connection back is left alone: urllib3 2.3 and 2.4 would shut it down under its next user.
+    """
+    if not _from_requests(response) or getattr(response.raw, "connection", None) is None:
+        return
+    try:
+        shutdown = getattr(response.raw, "shutdown", None)  # urllib3 2.3 and later
+        if callable(shutdown):
+            shutdown()
+        else:  # the same call, on the socket `http.client` reads from
+            response.raw._fp.fp.raw._sock.shutdown(socket.SHUT_RD)
+    except Exception:  # noqa: BLE001 - already finished, or nothing that reads a socket
+        _LOG.debug("a knowledge reply could not be interrupted", exc_info=True)
 
 
 def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: dict[str, str],
-               timeout: float) -> None:
+               timeout: float, stop: threading.Event, held: list) -> None:
     """Read the reply on its own thread: ("source", event), then ("answer", doc) or ("raise", exc).
 
     The caller's thread is the one that speaks, so the post may block for as long as it
@@ -395,13 +514,19 @@ def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: di
     the whole answer.
     """
     try:
-        response = _post(url, request_payload, headers, timeout, stream=True)
+        response = _post(url, request_payload, headers, timeout, stop=stop, held=held,
+                         stream=True)
         with response:
+            held.append(response)
+            if stop.is_set():  # the caller gave up while the headers came
+                return
             response.raise_for_status()
             if not response.headers.get("Content-Type", "").startswith(NDJSON):
-                events.put(("answer", _document(response.json())))
+                events.put(("answer", _document(_reply_json(response, stop))))
                 return
-            for line in response.iter_lines(decode_unicode=True):
+            for line in _reply_lines(response, stop):
+                if stop.is_set():
+                    return
                 if not line:
                     continue
                 event = _event(line)
@@ -420,11 +545,53 @@ def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: di
             "the knowledge service ended its stream without an answer")))
     except BaseException as error:  # noqa: BLE001 - whatever happened is the caller's to raise
         events.put(("raise", error))
+    finally:
+        # Each reply refers to its request, that to the hook, and the hook to this list.
+        # The caller walks a copy of it, so emptying it here cannot disturb that.
+        held.clear()
 
 
-def _post(url: str, request_payload: dict, headers: dict[str, str], timeout: float,
-          **options):
+def _bound_redirect(response, stop: threading.Event | None = None,
+                    held: list | None = None) -> None:
+    """A response hook. `requests` reads a redirect's body whole before it follows, `stream=True`
+    or not; this runs first, reads it no further than a reply, and leaves nothing to read."""
+    if not (_from_requests(response) and response.is_redirect):
+        return
+    if held is not None:
+        held.append(response)
+    if stop is not None and stop.is_set():  # its headers came after the caller gave up
+        response.close()
+        raise requests.Timeout("the knowledge service took too long")
+    body = b""
+    try:
+        body = b"".join(_chunks(response, 64 * 1024, stop))
+    except _UNREADABLE:  # first: a decoding error of `requests` may be a ValueError too
+        response.raw.close()  # `requests` follows such a redirect: leave the rest unread
+    except ValueError:
+        response.close()
+        raise
+    if stop is not None and stop.is_set():  # nobody is waiting: nothing more is sent
+        response.close()
+        raise requests.Timeout("the knowledge service took too long")
+    response._content, response._content_consumed = body, True
+
+
+def _redirect_hooks(stop: threading.Event | None = None, held: list | None = None) -> dict:
+    """The hook for the post about to be made, if that is `requests`' own: a patched
+    `requests.post` or `Session.request` is called with the arguments it always had."""
+    if requests.post is requests.api.post and requests.Session.request is _SESSION_REQUEST:
+        def bound(response, **_: object) -> None:
+            _bound_redirect(response, stop, held)
+
+        return {"hooks": {"response": [bound]}}
+    return {}
+
+
+def _post(url: str, request_payload: dict, headers: dict[str, str], timeout: float, *,
+          stop: threading.Event | None = None, held: list | None = None, **options):
     """One POST, and one more after a 401 if the token file now holds another token."""
+    timeout = _transport_timeout(timeout)
+    options.update(_redirect_hooks(stop, held))
     response = requests.post(url, json=request_payload, headers=headers, timeout=timeout,
                              **options)
     fresh = retry_headers(url, headers, getattr(response, "status_code", None))
@@ -436,7 +603,8 @@ def _post(url: str, request_payload: dict, headers: dict[str, str], timeout: flo
     return requests.post(url, json=request_payload, headers=fresh, timeout=timeout, **options)
 
 
-def _wait_and_tell(events: queue.Queue, notice: LookupNotice, lang: str | None) -> dict:
+def _wait_and_tell(events: queue.Queue, notice: LookupNotice, lang: str | None,
+                   longest: float = MAX_LOOKUP_SECONDS) -> dict:
     started = time.monotonic()
     source: dict | None = None
     source_at = 0.0
@@ -448,9 +616,14 @@ def _wait_and_tell(events: queue.Queue, notice: LookupNotice, lang: str | None) 
                 wait = max(0.0, started + WORKING_DELAY - time.monotonic())
         elif due and not notice.named:
             wait = max(0.0, source_at + NOTICE_DELAY - time.monotonic())
+        left = started + longest - time.monotonic()
+        if left <= 0:
+            raise requests.Timeout("the knowledge service took too long")
         try:
-            kind, value = events.get(timeout=wait)
+            kind, value = events.get(timeout=left if wait is None else min(wait, left))
         except queue.Empty:
+            if wait is None or wait >= left:
+                continue
             if source is None:
                 notice.working = True
                 _say(notice, working_text(lang))

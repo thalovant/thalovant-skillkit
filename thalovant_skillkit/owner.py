@@ -72,7 +72,9 @@ def owner_of(context: dict) -> str | None:
     `LOCAL`; one whose label does not read as the hub's is nobody's.
     """
     if "peer" not in context:
-        return LOCAL
+        # A hub's QUERY arrives with a `query_id` and no label (hivemind-ovos-agent-plugin):
+        # it did cross HiveMind, from somebody the hub did not name here.
+        return None if "query_id" in context else LOCAL
     name = hub_client(context["peer"])
     if name is None or not _PREVIEW_BRIDGE.fullmatch(name):
         return name
@@ -111,8 +113,10 @@ def asked_by(context: dict, message: Any) -> dict:
     apart) are that message's. A bus message with no label, or none at all,
     never crossed HiveMind: the call came from this runtime and is `LOCAL`.
     """
-    trusted = {key: value for key, value in context.items() if key != "peer"}
+    trusted = {key: value for key, value in context.items() if key not in ("peer", "query_id")}
     stamped = message.context if message is not None else {}
+    if "query_id" in stamped:
+        trusted["query_id"] = stamped["query_id"]
     if "peer" not in stamped:
         return trusted
     trusted["peer"] = stamped["peer"]

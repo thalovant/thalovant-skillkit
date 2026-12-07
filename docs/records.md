@@ -51,7 +51,8 @@ not unowned). The label itself is only inside the record.
 | `load_owner(owner)` | One owner's records, or None; for a read at each turn. |
 | `splice_owner(records, owner, fresh)` | A list with that owner's records replaced by `fresh`; no I/O. |
 | `replace_owner(records, owner)` | `load_owner` then `splice_owner`; None if nothing could be read. |
-| `save_changes(before, after)` | Diffs the two lists by (owner, id) and writes only the records added or changed (put) and the records gone (delete). Returns `Changes(puts, deletes)`. Raises `RecordStoreError` if a backend could not take it (the other is still tried). |
+| `save_changes(before, after)` | Diffs the two lists by (owner, id) and writes only the records added or changed (put) and the records gone (delete). Returns `Changes(puts, deletes, skipped, rejected)`. Raises `RecordStoreError` if a backend could not take it (the other is still tried). |
+| `add_missing(records)` | Puts each record only where its owner has none with that id: values a skill kept elsewhere, without overwriting what another pod wrote. |
 | `owners()` | The owner keys that hold records. Never labels. |
 | `migrate_legacy(legacy=None)` / `load_all_with_legacy(legacy=None)` | Bring the old whole document over once (below). `legacy` defaults to the kit's own `JsonStateStore` for the same scope and key. |
 
@@ -269,6 +270,7 @@ no PostgreSQL. Nothing is set up by the skill author or the workspace owner.
 | Import | None: the API is used only where no other database is, so there is no older document to import. `add_missing(records)` brings values a skill kept elsewhere (its settings) in without overwriting. |
 | Which stores | Only Skill Studio's (scope `studio`). Every other store, the alarm, reminder, timer and stopwatch skills' among them, never calls the API. |
 | Refused | 401, 403 or 404 (or a redirect): the store is not offered, `enabled` is False for 300 s and the skill uses its settings; `save_changes` raises rather than doing nothing. |
+| Rejected | A record a database cannot hold (over `MAX_BODY_BYTES` or a lone surrogate; for PostgreSQL and the records API also a NUL character, NaN or infinity, which Redis keeps, so beside Redis only the other database goes without it) is logged as an error and counted in `Changes.rejected`; the rest of the save is written, and what is already stored under that record's id stays. A record with no id cannot be handled this way, since where its earlier version is stored is not known: the save raises, as before. Read it with `getattr(changes, "rejected", 0)`: a hub may still have an older `records` loaded. |
 | Skipped | A change for an owner the runtime does not serve (its own device `default`, a preview visitor) is skipped by the API and counted in `Changes.skipped`: keep it yourself. |
 | Transport | https, or plain http only to a `*.svc.cluster.local` host; no proxy or netrc from the environment (`trust_env` off, which also ignores `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE`: an https URL is checked against certifi's bundle); deletes are sent before puts. |
 

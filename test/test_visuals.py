@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
@@ -27,8 +28,9 @@ def test_a_chart_is_a_layout_named_for_its_shape_with_its_words_as_the_body():
         "series": [{"name": "kWh", "values": [3, None]}],
         "unit": "kWh",
         "caption": "Power",
+        "lines": ["Power", "Mon: 3 kWh", "Tue: \u2013"],
     }
-    assert "data.caption" in entry["layout"]["rfw"], "the fallback layout prints the caption"
+    assert "data.lines" in entry["layout"]["rfw"], "the fallback layout prints the figures"
 
 
 def test_a_skills_own_layout_replaces_the_fallback(tmp_path):
@@ -203,3 +205,194 @@ def test_a_skills_own_layout_keeps_the_shape_name_so_a_stack_still_takes_it(tmp_
     assert card.layout.sha256 == own.sha256
     parts = display.stack(card, display.bars({"a": 1})).as_dict()["data"]["parts"]
     assert [part["kind"] for part in parts] == ["stat", "bars"]
+
+
+# -- what a screen without the shape prints ------------------------------------------
+
+
+@pytest.mark.parametrize("card, expected", [
+    (lambda: display.chart(["Mon", "Tue"], [display.series("kWh", [31, 28])]),
+     ["Mon: 31", "Tue: 28"]),
+    (lambda: display.chart(["Mon"], [display.series("high", [12]), display.series("low", [3])],
+                           unit="°C", figure="12 °C"),
+     ["12 °C", "Mon: high 12 °C · low 3 °C"]),
+    (lambda: display.stat(8420, unit="steps", delta="+12 %", vs="last week", caption="Steps"),
+     ["Steps", "+12 % last week"]),
+    (lambda: display.split({"Food": 188, "Home": 104}, unit="$"),
+     ["Food: 188 $", "Home: 104 $"]),
+    (lambda: display.bars({"Kitchen": 9.8}, maximum=20, unit="kWh"), ["Kitchen: 9.8 / 20 kWh"]),
+    (lambda: display.dial(640, 0.28, unit="ppm", low="400", high="2000"), ["400 – 2000"]),
+    (lambda: display.rings([display.ring("Move", 420, 600, "kcal")]), ["Move: 420 / 600 kcal"]),
+    (lambda: display.heat([0, 3, 5, 1, 0, 2, 4, 7]), ["1–7: 0 · 3 · 5 · 1 · 0 · 2 · 4", "8–8: 7"]),
+    (lambda: display.heat([2, 3], labels=["Dec 1", "Dec 2"]), ["Dec 1: 2", "Dec 2: 3"]),
+    (lambda: display.timeline([("2:30", "Walk", "the dog"), ("4:00", "Pick up")], now=0),
+     ["• 2:30  Walk — the dog", "4:00  Pick up"]),
+    (lambda: display.table(["Team", "W"], [["Lynx", 9]]), ["Team · W", "Lynx · 9"]),
+    (lambda: display.stack(display.stat(34, unit="kWh"), display.bars({"a": 1})),
+     ["34 kWh", "a: 1"]),
+])
+def test_every_visual_writes_its_figures_for_a_screen_that_cannot_draw_it(card, expected):
+    entry = card().as_dict()
+    assert entry["data"]["lines"] == expected
+    assert "...for line in data.lines" in entry["layout"]["rfw"]
+    assert entry["layout"]["sha256"] == hashlib.sha256(
+        entry["layout"]["rfw"].encode("utf-8")).hexdigest()
+
+
+def test_a_stat_and_a_dial_print_their_figure_large():
+    for card in (display.stat(8420, unit="steps"), display.dial(8420, 0.5, unit="steps")):
+        entry = card.as_dict()
+        assert entry["data"]["headline"] == "8420 steps"
+        assert "data.headline" in entry["layout"]["rfw"]
+
+
+def test_the_words_a_title_does_not_say_are_printed_once():
+    entry = display.chart(["Mon"], [display.series("kWh", [1])], title="Power",
+                          caption="Power", body="You used 1 kWh on Monday.").as_dict()
+    assert entry["data"]["lines"] == ["You used 1 kWh on Monday.", "Mon: 1"]
+
+
+def test_long_words_are_not_cut_into_a_caption():
+    body = "word " * 40
+    entry = display.stat(1, title="Power", body=body).as_dict()
+    assert entry["data"]["caption"] == "Power" and entry["body"] == body
+
+
+def test_a_stack_prints_lines_without_carrying_its_parts_lines():
+    entry = display.stack(display.stat(34), display.bars({"a": 1})).as_dict()
+    assert all("lines" not in part and "headline" not in part for part in entry["data"]["parts"])
+
+
+def test_the_printed_lines_never_push_a_card_over_the_size_limit():
+    """Four bytes a character, two calendars of 62 labelled days: the data alone
+    fits, the data and every line would not."""
+    wide = "\U0001f600" * 24
+    one = display.heat([1] * 62, labels=[wide] * 62)
+    entry = display.stack(one, one).as_dict()
+    assert len(json.dumps(entry["data"], ensure_ascii=False).encode()) <= display.MAX_DATA_BYTES
+    assert entry["data"]["lines"][-1] == "…"
+    assert [len(part["values"]) for part in entry["data"]["parts"]] == [62, 62]
+
+
+def test_a_gap_keeps_its_place_in_a_skills_own_layout(tmp_path):
+    """The screen removes a null from a list, so Wednesday's value moved to Tuesday."""
+    folder = tmp_path / "gui" / "thalovant"
+    folder.mkdir(parents=True)
+    (folder / "mine.rfwtxt").write_text(
+        "import thalovant.widgets;\nwidget root = Title(text: data.caption);\n")
+    own = display.layout_file(object(), "mine", root=tmp_path)
+    values = [31, None, 34]
+    card = display.chart(["Mon", "Tue", "Wed"], [display.series("kWh", values)], layout=own)
+    assert card.data["series"][0]["values"] == [31, "", 34]
+    assert "lines" not in card.data
+    plain = display.chart(["Mon", "Tue", "Wed"], [display.series("kWh", values)])
+    assert plain.data["series"][0]["values"] == [31, None, 34]
+
+
+# -- numbers are what the skill sent --------------------------------------------------
+#
+# The builders take what 0.42.1 took: a card a screen would show changed is not sent.
+
+
+@pytest.mark.parametrize("build, why", [
+    (lambda: display.bars({"a": 2e9, "b": 4e9}), "over 1000000000"),
+    (lambda: display.chart(["a"], [display.series("x", [2_000_000_000])]), "over 1000000000"),
+    (lambda: display.split({"a": 1_000_000_001}), "over 1000000000"),
+    (lambda: display.rings([display.ring("a", 1, 2e9)]), "over 1000000000"),
+    (lambda: display.heat([1, 2e9]), "over 1000000000"),
+    (lambda: display.stat(1, trend=[-2e9]), "over 1000000000"),
+    (lambda: display.bars({"a": 1}, maximum=2e9), "over 1000000000"),
+    (lambda: display.stat(1234567890123), "over 12 characters"),
+    (lambda: display.stat("$1,234,567.89"), "over 12 characters"),
+    (lambda: display.dial(1234567890123, 0.5), "over 12 characters"),
+    (lambda: display.stat(""), "no figure"),
+    (lambda: display.heat([-3, -1]), "below zero"),
+    (lambda: display.split({"a": 5, "b": -1}), "below zero"),
+    (lambda: display.split({"": 5}), "no label"),
+    (lambda: display.bars({" ": 5}), "no label"),
+    (lambda: display.bars({}), "need a row"),
+    (lambda: display.bars({"a": 1}, maximum=0), "zero or less"),
+    (lambda: display.rings([display.ring("", 1, 2)]), "no label"),
+    (lambda: display.timeline([("2:30", "")]), "no label"),
+    (lambda: display.table(["a"], [["x", "y"]]), "more cells"),
+    (lambda: display.table(["a"], ["xy"]), "more cells"),
+    (lambda: display.table(["a"], [[""]]), "no words"),
+    (lambda: display.stack(display.stat(1), display.heat([-1, 2])), "below zero"),
+])
+def test_a_card_a_screen_would_show_changed_is_built_and_left_off(build, why, caplog):
+    card = build()
+    with pytest.raises(CardError, match=why):
+        card.check()
+    assert display.attach(None, card) is None
+    assert "left off" in caplog.text
+
+
+@pytest.mark.parametrize("build", [
+    lambda: display.timeline(["ab"]),
+    lambda: display.timeline([("1", "a", "b", "c")]),
+    lambda: display.heat([1, 2], start=True),
+    lambda: display.chart("ab", [display.series("x", [1, 2])]),
+    lambda: display.bars([("a", 1)], maximum=None),
+])
+def test_odd_input_that_was_drawn_before_is_still_sent(build, caplog):
+    assert display.attach(None, build())["display"]["kind"] == "layout"
+    assert "left off" not in caplog.text and "visual card's" not in caplog.text
+
+
+@pytest.mark.parametrize("build, error", [
+    (lambda: display.timeline([("2:30",)]), ValueError),
+    (lambda: display.heat([1, 2], start="1"), TypeError),
+    (lambda: display.heat([1, 2], start=None), TypeError),
+    (lambda: display.heat([1, 10 ** 400]), OverflowError),
+    (lambda: display.series("x", [10 ** 400]), OverflowError),
+    (lambda: display.stack("x"), AttributeError),
+    (lambda: display.split([("a",)]), ValueError),
+    (lambda: display.bars(5), TypeError),
+    (lambda: display.chart(["a"], [display.series("x", [1])], layout="chart"), AttributeError),
+    (lambda: display.chart(["\udc80"], [display.series("x", [1])]), UnicodeEncodeError),
+])
+def test_what_used_to_raise_raises_the_same(build, error):
+    with pytest.raises(error):
+        build()
+
+
+def test_minus_zero_is_zero_and_numbers_in_a_table_are_printed_as_figures():
+    entry = display.chart(["a"], [display.series("x", [-0.0])]).as_dict()["data"]
+    assert json.dumps(entry["series"][0]["values"]) == "[0.0]"
+    rows = display.table(["a", "b"], [["x", 11.333333333333334], ["y", 0.1 + 0.2]]).data["rows"]
+    assert rows == [["x", "11.33"], ["y", "0.3"]]
+
+
+def test_a_long_caption_does_not_cost_the_card(caplog):
+    entry = display.attach(None, display.stat(1, caption="c" * 121))["display"]
+    assert entry["data"]["caption"] == "c" * 121 and "left off" not in caplog.text
+
+
+def test_a_dials_arc_position_is_not_printed_as_a_figure():
+    card = display.dial("22", 0.4667, unit="°C", low="15", high="30")
+    assert card.data["lines"] == ["15 – 30"]
+
+
+def test_a_layout_of_ones_own_keeps_the_caption_it_binds():
+    own = display.Layout("x", "widget root = Title(text: data.caption);\n", "")
+    card = display.chart(["a"], [display.series("k", [1])], title="Power", body="w" * 200,
+                         layout=own)
+    assert card.data["caption"] == "w" * 200
+
+
+def test_a_shorter_caption_never_costs_the_card_its_size():
+    # Data that fits with a 121 character body as its caption, but not with this title there.
+    face = "\U0001f600"
+    labels = [face * 19 if index < 9 else face * 20 for index in range(62)]
+    heats = [display.heat([1] * 62, labels=labels) for _ in range(3)]
+    card = display.stack(*heats, title=face * 120, body="w" * 121)
+    swapped = json.dumps({**card.data, "caption": face * 120}, ensure_ascii=False)
+    assert len(swapped.encode()) > display.MAX_DATA_BYTES, "the case no longer sits on the limit"
+    assert card.data["caption"] == "w" * 121
+    assert display.attach(None, card) is not None and "display" in display.attach(None, card)
+
+
+@pytest.mark.parametrize("value", [1e-10, -1e-10])
+def test_a_small_number_in_a_table_is_not_printed_as_zero(value):
+    assert display.table(["a", "b"], [["x", value]]).data["rows"] == [["x", str(value)]]
+    assert display.table(["a"], [[0.0]]).data["rows"] == [["0"]]

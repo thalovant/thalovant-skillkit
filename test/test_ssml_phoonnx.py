@@ -31,6 +31,16 @@ def words(pieces) -> str:
     return " ".join(piece.text for piece in pieces if piece.text)
 
 
+# The French year is spelled by `ovos-date-parser`, whose releases differ: "deux-mille-vingt-six"
+# (0.41, the 1990 spelling) and "deux mille vingt-six" (9.0 on). Both are said alike, and the kit
+# does not pin the parser, so only the hyphens around "mille" are read as spaces, on both sides.
+_MILLE_HYPHEN = re.compile(r"-(?=mille\b)|(?<=\bmille)-")
+
+
+def either_spelling(said: str) -> str:
+    return _MILLE_HYPHEN.sub(" ", said)
+
+
 def test_every_tag_phoonnx_reads_is_one_the_kit_accepts_or_refuses_on_purpose():
     unknown = set(phoonnx_ssml.SUPPORTED_TAGS) - set(ssml.SUPPORTED_TAGS) - REFUSED_ON_PURPOSE
     assert unknown == set(), f"phoonnx reads {sorted(unknown)} and the kit does not accept them"
@@ -48,7 +58,7 @@ def test_every_interpretation_phoonnx_says_is_one_the_kit_accepts():
 @pytest.mark.parametrize("row, lang", CASES, ids=CASE_IDS)
 def test_phoonnx_reads_the_helpers_markup_as_documented(row, lang):
     pieces = parse_ssml(row.build().document, lang)
-    assert words(pieces) == row.spoken[lang]
+    assert either_spelling(words(pieces)) == either_spelling(row.spoken[lang])
     if row.pieces is not None:
         assert row.pieces(pieces), pieces
 
@@ -122,7 +132,8 @@ def test_a_derived_line_is_read_in_the_words_of_its_language(lang, template, val
     line = render_line(template, twin, values)
     assert validate(line.ssml) == [], line.ssml
     pieces = parse_ssml(line.document, lang)
-    assert [piece.text for piece in pieces] == expected
+    assert [either_spelling(piece.text) for piece in pieces] == [
+        either_spelling(text) for text in expected]
     assert [piece.pause_ms for piece in pieces[1:]] == pauses
     # And a voice without SSML says the plain line, tags nowhere.
     assert "<" not in str(line)

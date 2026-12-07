@@ -17,6 +17,7 @@ that every skill was reimplementing.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from langcodes import Language
@@ -24,9 +25,20 @@ from ovos_spec_tools.language import lang_distance, lang_matches
 
 from .message import standardize
 from .text import fold, fold_words
-from .vocab import contains_term, first_match
+from .vocab import contains_term
 
 DEFAULT_LANG = "en-US"
+
+
+#: Requested languages remembered per tree, at most: the tag comes from the client.
+_MOST_LANGS = 256
+
+
+def _remember(cache: dict, key, value):
+    if len(cache) >= _MOST_LANGS:
+        cache.clear()
+    cache[key] = value
+    return value  # not cache[key]: another thread may have cleared it
 
 
 class SkillResources:
@@ -50,6 +62,8 @@ class SkillResources:
         # match. A skill asks `mentions()` on the utterance path, so this runs
         # for every word someone says.
         self._folded_cache: dict[tuple[str, str], tuple[str, ...]] = {}
+        self._terms_cache: dict[tuple[tuple[str, ...], str],
+                                tuple[tuple[str, tuple[str, ...]], ...]] = {}
         self._literal_intent_cache: dict[tuple[tuple[str, ...], str], frozenset[str]] = {}
         self._combined_cache: dict[tuple, tuple[str, ...]] = {}
         self._twin_cache: dict[str, bool] = {}
@@ -62,8 +76,8 @@ class SkillResources:
         """
         for cache in (self._lang_cache, self._matching_langs_cache,
                       self._candidate_langs_cache, self._lines_cache,
-                      self._folded_cache, self._literal_intent_cache, self._combined_cache,
-                      self._twin_cache):
+                      self._folded_cache, self._terms_cache, self._literal_intent_cache,
+                      self._combined_cache, self._twin_cache):
             cache.clear()
 
     # -- which language this skill can actually serve -------------------------
@@ -87,13 +101,13 @@ class SkillResources:
         regions; no table of country aliases or copied locale trees is needed.
         Directory names are returned unchanged, including legacy casing.
         """
-        if lang not in self._matching_langs_cache:
+        cached = self._matching_langs_cache.get(lang)
+        if cached is None:
             normalized = standardize(lang or self.default_lang)
             try:
                 parsed = Language.get(normalized)
             except ValueError:
-                self._matching_langs_cache[lang] = ()
-                return ()
+                return _remember(self._matching_langs_cache, lang, ())
             reference = Language.make(language=parsed.language, script=parsed.script).to_tag()
 
             def rank(candidate: str) -> tuple:
@@ -105,16 +119,17 @@ class SkillResources:
                         tag != standardize(self.default_lang), lang_distance(reference, tag),
                         lang_distance(normalized, tag), tag, candidate)
 
-            self._matching_langs_cache[lang] = tuple(sorted(
+            return _remember(self._matching_langs_cache, lang, tuple(sorted(
                 (candidate for candidate in self.available_langs()
                  if lang_matches(normalized, standardize(candidate))), key=rank,
-            ))
-        return self._matching_langs_cache[lang]
+            )))
+        return cached
 
     def lang(self, lang: str | None) -> str:
-        if lang not in self._lang_cache:
-            self._lang_cache[lang] = self._resolve_lang(lang)
-        return self._lang_cache[lang]
+        cached = self._lang_cache.get(lang)
+        if cached is None:
+            return _remember(self._lang_cache, lang, self._resolve_lang(lang))
+        return cached
 
     def candidate_langs(self, lang: str | None) -> tuple[str, ...]:
         """Regional overrides, compatible language resources, then the default.
@@ -124,13 +139,14 @@ class SkillResources:
         available same-language translation. This does not change session/TTS
         language or claim that a fallback text is a regional translation.
         """
-        if lang not in self._candidate_langs_cache:
+        cached = self._candidate_langs_cache.get(lang)
+        if cached is None:
             defaults = self.matching_langs(self.default_lang)
             default = defaults[0] if defaults else self.default_lang
-            self._candidate_langs_cache[lang] = tuple(dict.fromkeys(
+            return _remember(self._candidate_langs_cache, lang, tuple(dict.fromkeys(
                 (*self.matching_langs(lang), default),
-            ))
-        return self._candidate_langs_cache[lang]
+            )))
+        return cached
 
     # -- what it says ---------------------------------------------------------
 
@@ -214,6 +230,40 @@ class SkillResources:
             )
             self._folded_cache[key] = cached
         return cached
+
+    def _new_terms(self, candidates: tuple[str, ...],
+                   voc_name: str) -> Iterator[tuple[str, tuple[str, ...]]]:
+        """(candidate, its terms) in candidate order, longest first.
+
+        A term an earlier candidate has is left out: regional vocabularies repeat
+        each other, and a term that did not match there will not match here.
+        """
+        seen: set[str] = set()
+        for candidate in candidates:
+            new = [term for term in dict.fromkeys(self._folded_vocab(candidate, voc_name))
+                   if term not in seen]
+            if new:
+                seen.update(new)
+                yield candidate, tuple(sorted(new, key=len, reverse=True))
+
+    def _term_groups(self, voc_name: str,
+                     lang: str | None) -> Iterable[tuple[str, tuple[str, ...]]]:
+        """`_new_terms` for this request, worked out once and kept."""
+        key = (self.candidate_langs(lang), voc_name)
+        groups = self._terms_cache.get(key)
+        if groups is None:
+            try:
+                groups = tuple(self._new_terms(*key))
+            except (OSError, UnicodeError):
+                # A later candidate's file cannot be read. Read as matching goes,
+                # so a match before that file still answers.
+                return self._new_terms(*key)
+            if len(self._terms_cache) >= 1024:
+                # Cleared, not evicted: iterating while another handler's thread
+                # inserts would raise.
+                self._terms_cache.clear()
+            self._terms_cache[key] = groups
+        return groups
 
     def dialog_lines(self, name: str, lang: str | None) -> tuple[str, ...]:
         """Read dialog through compatible regional locales, then the default."""
@@ -309,9 +359,9 @@ class SkillResources:
         if not text:
             return False
         resolved = self.lang(lang)
-        for candidate in self.candidate_langs(lang):
-            if any(contains_term(text, term, resolved)
-                   for term in self._folded_vocab(candidate, voc_name)):
+        for _, terms in self._term_groups(voc_name, lang):
+            # A term that is not in the text at all cannot match it.
+            if any(term in text and contains_term(text, term, resolved) for term in terms):
                 return True
         return False
 
@@ -321,10 +371,10 @@ class SkillResources:
         if not text:
             return ""
         resolved = self.lang(lang)
-        for candidate in self.candidate_langs(lang):
-            found = first_match(text, self._folded_vocab(candidate, voc_name), resolved)
-            if found:
-                return found
+        for _, terms in self._term_groups(voc_name, lang):
+            for term in terms:  # longest first
+                if term in text and contains_term(text, term, resolved):
+                    return term
         return ""
 
     def voc_match_lang(self, voc_name: str, utterance: str, lang: str | None = None) -> str:
@@ -334,8 +384,7 @@ class SkillResources:
         if not text:
             return ""
         resolved = self.lang(lang)
-        for candidate in self.candidate_langs(lang):
-            if any(contains_term(text, term, resolved)
-                   for term in self._folded_vocab(candidate, voc_name)):
+        for candidate, terms in self._term_groups(voc_name, lang):
+            if any(term in text and contains_term(text, term, resolved) for term in terms):
                 return candidate
         return ""

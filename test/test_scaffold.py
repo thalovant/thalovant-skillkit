@@ -8,6 +8,7 @@ import sys
 import pytest
 
 from thalovant_skillkit import cli
+from thalovant_skillkit.checks import check_all
 
 
 @pytest.mark.skipif(sys.version_info < (3, 11), reason="Generated projects require Python 3.11+")
@@ -27,3 +28,16 @@ def test_new_skill_passes_its_own_tests(tmp_path, name):
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_a_new_skills_screen_layout_is_packaged(tmp_path):
+    """The template named only the locale tree, so an installed skill had no layout
+    and `check` said nothing (0.42.1)."""
+    project = tmp_path / "thalovant-skill-scoreboard"
+    assert cli.main(["new", "scoreboard", "--directory", str(project)]) == 0
+    folder = project / "thalovant_skill_scoreboard" / "gui" / "thalovant"
+    folder.mkdir(parents=True)
+    (folder / "score.rfwtxt").write_text(
+        "import thalovant.widgets;\nwidget root = Title(text: data.score);\n", encoding="utf-8")
+    assert check_all(project) == []
+    assert '"gui/thalovant/*.rfwtxt"' in (project / "pyproject.toml").read_text(encoding="utf-8")
