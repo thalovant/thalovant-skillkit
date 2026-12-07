@@ -9,14 +9,13 @@ from types import SimpleNamespace
 import pytest
 import requests
 
-from thalovant_skillkit import display, fleet, knowledge, owner
+from thalovant_skillkit import fleet, knowledge, owner
 from thalovant_skillkit.artifacts import _digest
 from thalovant_skillkit.locale import SkillResources
 from thalovant_skillkit.message import message_lang
 from thalovant_skillkit.moments import tidy_sentence
 from thalovant_skillkit.network import JsonServiceClient, RequestBudget
 from thalovant_skillkit.safety import address_problem, normalize_base_url, speakable, url_problem
-from thalovant_skillkit.speech import speak_to
 
 
 def test_a_query_without_a_label_is_nobody_not_the_local_device():
