@@ -33,6 +33,7 @@ which is why it is not imported by the package root.
 """
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import inspect
 import random
@@ -87,11 +88,18 @@ _MUSTACHE = re.compile(r"\{\{+\s*(.*?)\s*\}\}+")
 _ALTERNATIVES = re.compile(r"\([^()]*\|[^()]*\)|\[[^\[\]]*\]")
 
 # A hub may still hold a `speech` from before tap replies were addressed (0.42.1 and older) when
-# it reads this module: the name below is then missing and speech is sent as it was.
+# it reads this module: the two names below are then missing and speech is sent as it was.
 _tap_peer = getattr(speech_module, "tap_peer", None) or (lambda message: None)
+_fit_card_id = getattr(speech_module, "fit_card_id", None) or (lambda meta, skill_id: meta)
 
 #: The tap whose handlers are running on this thread, if any.
 _tapping = threading.local()
+
+
+def _shown_with(card: Any):
+    """`display.showing(card)` for a card that was given, nothing for None, so
+    that a surrounding `showing` block keeps its own."""
+    return contextlib.nullcontext() if card is None else display_module.showing(card)
 
 
 def _tap_answered() -> Any:
@@ -184,7 +192,8 @@ class _SkillPlumbing:
         The bus event is followed once, the first time a handler is added; a
         tap on another skill's card is never delivered here. Answer it as a
         turn would -- `self.speak_to`, `self.speak_dialog` or `self.speak`,
-        and the reply goes to the screen that was tapped, and only to it.
+        with `display=` for a new card -- and the reply goes to the screen
+        that was tapped, and only to it.
 
         `message` is the tap as it arrived: `context["peer"]` is the client,
         stamped by the hub, and `tap.peer` is the same. The card and action
@@ -430,12 +439,13 @@ class _SkillPlumbing:
 
     # -- speaking, with markup beside the words ---------------------------------
     #
-    # These two keep OVOSSkill's names and signatures on purpose: every skill
-    # already calls them, so a skill gets SSML by adding a `.ssml` twin and
-    # changes no code. Without markup they hand the call to OVOS unchanged.
+    # These two keep OVOSSkill's names and positional signatures on purpose:
+    # every skill already calls them, so a skill gets SSML by adding a `.ssml`
+    # twin and changes no code. Without markup they hand the call to OVOS.
 
     def speak(self, utterance: str, expect_response: bool = False,
-              wait: bool | int = False, meta: dict | None = None):
+              wait: bool | int = False, meta: dict | None = None, *,
+              display: Any = None):
         """OVOS's `speak`, which also sends the markup of an `ssml.Speech`.
 
         Plain text goes to OVOS exactly as before. A Speech with markup is
@@ -446,9 +456,9 @@ class _SkillPlumbing:
         reaches a client that shows or says `utterance` as written.
 
         A card for a satellite with a screen (`display.py`) rides in
-        `meta["display"]`: inside a `display.showing(card)` block every
-        reply carries it, and `speak_to(..., display=card)` one reply. In a
-        tap handler the words go to the screen that was tapped.
+        `meta["display"]`: `display=card` puts it on this reply, and inside a
+        `display.showing(card)` block every reply carries it. In a tap handler
+        the words go to the screen that was tapped.
 
         Words that are somebody else's (what a server or a link answered, a
         title, a name) do not go through here as they came: clean a value
@@ -456,7 +466,9 @@ class _SkillPlumbing:
         whole answer with `speak_to(message, text, untrusted=True)`, which
         never turns it into markup.
         """
-        meta = display_module.attach(meta, display_module.pending())
+        with _shown_with(display):
+            meta = display_module.attach(meta, display_module.pending())
+        meta = _fit_card_id(meta, getattr(self, "skill_id", "") or "")
         spoken_in = {"lang": self._own_lang()} if _PARTS_TAKE_LANG else {}
         text, ssml = speech_parts(utterance, getattr(self, "skill_id", None), **spoken_in)
         tapped = _tap_answered()
@@ -468,7 +480,7 @@ class _SkillPlumbing:
 
     def speak_dialog(self, key: str, data: dict | None = None,
                      expect_response: bool = False, wait: bool | int = False,
-                     render_callback=None):
+                     render_callback=None, *, display: Any = None):
         """OVOS's `speak_dialog`, which also sends the dialog's `.ssml` twin.
 
         With a twin, or a value in `data` that is an `ssml.Speech` with
@@ -478,21 +490,22 @@ class _SkillPlumbing:
         own, such as an operator's override -- OVOS renders and speaks the
         dialog exactly as before. A `render_callback` that changes the line
         drops the markup, since it no longer says the same words. A card
-        for a screen rides along inside a `display.showing(card)` block, as
-        for `speak`.
+        for a screen rides along with `display=card`, or inside a
+        `display.showing(card)` block, as for `speak`.
         """
-        speech = _twin_speech(
-            self, key, data, lambda: self._framework_dialog_lines(key),
-            self._draw_dialog_line,
-        )
-        if speech is None:
-            return super().speak_dialog(key, data, expect_response, wait, render_callback)
-        if render_callback is not None:
-            rendered = render_callback(str(speech), self.lang)
-            if rendered != str(speech):
-                speech = rendered
-        return self.speak(speech, expect_response, wait,
-                          meta={"dialog": key, "data": data or {}})
+        with _shown_with(display):
+            speech = _twin_speech(
+                self, key, data, lambda: self._framework_dialog_lines(key),
+                self._draw_dialog_line,
+            )
+            if speech is None:
+                return super().speak_dialog(key, data, expect_response, wait, render_callback)
+            if render_callback is not None:
+                rendered = render_callback(str(speech), self.lang)
+                if rendered != str(speech):
+                    speech = rendered
+            return self.speak(speech, expect_response, wait,
+                              meta={"dialog": key, "data": data or {}})
 
     def _framework_dialog_lines(self, key: str):
         """The lines OVOS's renderer holds for `key`, or None if it cannot say."""
@@ -528,7 +541,9 @@ class _SkillPlumbing:
         NEVER promoted to `utterance_ssml`, whatever they hold; the only
         markup sent with them is the pacing this skill's `SPEECH_STYLE`
         derives from the cleaned words. A value placed in a dialog is cleaned
-        with `safety.speakable` instead, before it goes into the data.
+        with `safety.speakable` instead, before it goes into the data. The card
+        that goes with an untrusted reply, and `written`, are cleaned the same
+        way.
 
         Called with a tap's message, the reply goes to the screen that was
         tapped.

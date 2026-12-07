@@ -255,7 +255,8 @@ SPEECH_OVERRIDES = {"speak", "speak_dialog"}
 def test_the_speech_overrides_keep_the_framework_signatures():
     """Every skill already calls `speak` and `speak_dialog`, positionally and
     by keyword. The overrides take exactly OVOS's parameters, in its order,
-    with its defaults, so no existing call changes meaning."""
+    with its defaults, so no existing call changes meaning. The one addition
+    is `display=`, keyword-only and absent by default."""
     import inspect
 
     from ovos_workshop.skills import OVOSSkill
@@ -263,7 +264,9 @@ def test_the_speech_overrides_keep_the_framework_signatures():
     from thalovant_skillkit import skill as module
 
     for name in SPEECH_OVERRIDES:
-        ours = inspect.signature(getattr(module._SkillPlumbing, name)).parameters
+        ours = dict(inspect.signature(getattr(module._SkillPlumbing, name)).parameters)
+        card = ours.pop("display")
+        assert card.kind is inspect.Parameter.KEYWORD_ONLY and card.default is None, name
         theirs = inspect.signature(getattr(OVOSSkill, name)).parameters
         assert list(ours) == list(theirs), name
         assert [p.default for p in ours.values()] == [p.default for p in theirs.values()], name

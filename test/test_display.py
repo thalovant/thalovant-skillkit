@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
+import re
 import sys
 from pathlib import Path
 
 import pytest
 
-from thalovant_skillkit import display
+from thalovant_skillkit import display, moments, speech
 from thalovant_skillkit.testing_ovos import skill_harness
 
 FIXTURE = Path(__file__).parent / "fixtures" / "thalovant-skill-punchline"
@@ -407,6 +409,141 @@ def test_a_card_that_cannot_be_written_out_costs_no_words():
     broken.items.append({"label": "not an Item"})
     assert display.attach(None, broken) is None
     assert display.attach(None, "not a card") is None
+
+
+# -- on every way of speaking ---------------------------------------------------------------
+
+
+def test_the_documented_speak_dialog_display_argument_works(punchline):
+    """`visuals` documents `self.speak_dialog(key, data, display=card)`; it raised
+    TypeError and the skill said nothing (0.42.1)."""
+    card = display.chart(["Mon"], [display.series("kWh", [31])], caption="Power")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, lambda m: harness.skill.speak_dialog("greeting", {"name": "Sam"},
+                                                            display=card))
+        _turn(harness, lambda m: harness.skill.speak_dialog("joke", display=card))
+        _turn(harness, lambda m: harness.skill.speak("Said.", display=card))
+        _turn(harness, lambda m: harness.skill.speak("Bare."))
+    assert [m.data["meta"].get("display") for m in heard] == [card.as_dict()] * 3 + [None]
+
+
+def test_a_display_argument_wins_over_the_surrounding_block_for_that_reply_only(punchline):
+    outer, mine = display.text("outer"), display.text("mine")
+
+    def answer(message):
+        with display.showing(outer):
+            harness.skill.speak("a", display=mine)
+            harness.skill.speak("b")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, answer)
+    assert [m.data["meta"]["display"]["body"] for m in heard] == ["mine", "outer"]
+
+
+def test_a_showing_block_reaches_the_free_speech_helpers(punchline):
+    card, mine = display.text("Shown."), display.text("Mine.")
+
+    def answer(message):
+        with display.showing(card):
+            speech.speak_to(harness.skill, message, "a")
+            moments.speak_with_written(harness.skill, "b", message, "en-US", "B")
+            speech.speak_to(harness.skill, message, "c", meta={"display": mine.as_dict()})
+        speech.speak_to(harness.skill, message, "d")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, answer)
+    assert [m.data["meta"].get("display") for m in heard] == [
+        card.as_dict(), card.as_dict(), mine.as_dict(), None]
+
+
+def test_a_card_that_fails_its_check_leaves_the_reply_spoken(punchline):
+    card = display.layout(display.Layout("w", LAYOUT, SHA), data={})
+    card.data["big"] = "x" * display.MAX_DATA_BYTES
+
+    def answer(message):
+        harness.skill.speak_to(message, "one", display=card)
+        harness.skill.speak("two", display=card)
+        with display.showing(card):
+            speech.speak_to(harness.skill, message, "three")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, answer)
+    assert [m.data["utterance"] for m in heard] == ["one", "two", "three"]
+    assert not any("display" in m.data["meta"] for m in heard)
+
+
+def test_a_card_gets_an_id_a_satellite_accepts_when_the_skill_id_is_too_long(punchline):
+    """The satellite's default, `<skill id>:<kind>`, is then no plain id and the
+    card was dropped."""
+    long_id = "thalovant-skill-" + "x" * 50 + ".thalovant"
+    card = display.text("x")
+
+    with skill_harness(punchline, skill_id=long_id, scheduler=False,
+                       bus_options={"emit_legacy": False}) as harness:
+        heard = _said(harness)
+        _turn(harness, lambda m: harness.skill.speak("a", display=card))
+        _turn(harness, lambda m: harness.skill.speak_to(m, "b", display=card))
+        _turn(harness, lambda m: harness.skill.speak_to(
+            m, "c", display=display.text("x", identifier="mine")))
+    ids = [m.data["meta"]["display"].get("id") for m in heard]
+    assert ids[0] == ids[1] and re.fullmatch(r"[0-9a-f]{16}:text", ids[0]) and ids[2] == "mine"
+    assert card.id == ""
+    short = speech.fit_card_id({"display": {"kind": "text"}}, "punchline.test")
+    assert short == {"display": {"kind": "text"}}
+
+
+# -- somebody else's words on a card --------------------------------------------------------
+
+
+OUTSIDE = 'Free prize <a href="http://evil.example">click</a> www.evil.example'
+
+
+def test_an_untrusted_replys_card_is_cleaned_like_its_words(punchline):
+    cards = [
+        display.text(OUTSIDE + "\nsecond line", title=OUTSIDE, subtitle=OUTSIDE,
+                     actions=[display.action("go", "<b>Go</b>")]),
+        display.list_card([display.item(OUTSIDE, "http://evil.example/x"),
+                           display.item("www.evil.example")]),
+        display.weather("<i>Laval</i>", temperature=1, wind="<b>5</b> km/h"),
+        display.layout(display.Layout("w", LAYOUT, SHA),
+                       data={"rows": [{"name": OUTSIDE, "n": 3}], "id": "pip:en-US:a"}),
+        display.list_card(["www.evil.example"]),
+    ]
+    before = [card.as_dict() for card in cards]
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        for card in cards:
+            _turn(harness, lambda m, card=card: harness.skill.speak_to(
+                m, "Words.", display=card, written=OUTSIDE, untrusted=True))
+    entries = [m.data["meta"].get("display") for m in heard]
+    sent = json.dumps([entries, [m.data.get("utterance_written") for m in heard]])
+    assert "www." not in sent and "://" not in sent and "<" not in sent
+    assert entries[0]["title"] == "Free prize click"
+    assert entries[0]["body"] == "Free prize click\nsecond line"
+    assert entries[0]["actions"] == [{"id": "go", "label": "Go"}]
+    # a link's scheme is broken, as in speech; a row with nothing left goes
+    assert entries[1]["items"] == [{"label": "Free prize click", "value": "http evil.example/x"}]
+    assert entries[2]["figures"] == {"temperature": "1", "wind": "5 km/h"}
+    assert entries[3]["data"] == {"rows": [{"name": "Free prize click", "n": 3}],
+                                  "id": "pip:en-US:a"}
+    assert entries[3]["layout"] == before[3]["layout"]
+    assert entries[4] is None  # a list with no row left is not sent
+    assert [card.as_dict() for card in cards] == before  # the skill's cards are untouched
+
+
+def test_a_trusted_replys_card_is_sent_as_built(punchline):
+    card = display.text("See www.example.org", title="<kept>")
+
+    with _live(punchline) as harness:
+        heard = _said(harness)
+        _turn(harness, lambda m: harness.skill.speak_to(m, "x", display=card))
+    assert heard[0].data["meta"]["display"] == card.as_dict()
 
 
 # -- who tapped -----------------------------------------------------------------------------

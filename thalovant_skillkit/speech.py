@@ -22,7 +22,9 @@ the screen that was tapped; see `tap_peer`.
 """
 from __future__ import annotations
 
+import hashlib
 import inspect
+import re
 from functools import lru_cache
 from types import SimpleNamespace
 from typing import Any
@@ -34,6 +36,8 @@ from .ssml import SSML_KEY, speech_parts
 #: The bus message a satellite reports a tap on a card in (`display.ACTION_EVENT`). Written out
 #: here: a hub that upgraded in place may hold a `display` older than this file.
 _TAP_EVENT = "thalovant.display.action"
+#: What the satellite accepts as a card id (`display._ID`).
+_CARD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
 
 # A hub may still hold an `ssml` from before 0.38 when it reads this module: its `speech_parts`
 # takes neither `untrusted` nor `lang`.
@@ -139,6 +143,23 @@ def tap_peer(message: Any) -> str | None:
     return peer
 
 
+def fit_card_id(meta: dict | None, skill_id: str) -> dict | None:
+    """`meta`, with an id on a card that has none the satellite would accept.
+
+    A satellite names a card without an id `<skill id>:<kind>` and drops the
+    card when that is not a plain id of at most 64 characters, which a long
+    skill id is enough to cause.
+    """
+    entry = (meta or {}).get("display")
+    if not isinstance(entry, dict) or entry.get("id") or entry.get("kind") == "clear":
+        return meta
+    kind = entry.get("kind")
+    if _CARD_ID.fullmatch(f"{skill_id or 'card'}:{kind}"):
+        return meta
+    digest = hashlib.sha256(str(skill_id).encode("utf-8", "replace")).hexdigest()[:16]
+    return {**meta, "display": {**entry, "id": f"{digest}:{kind}"}}
+
+
 def emit_speech(
     skill: Any,
     message: Any,
@@ -166,7 +187,7 @@ def emit_speech(
     if bus is None:
         raise RuntimeError("this skill is not bound to a bus, so it cannot speak")
     skill_id = getattr(skill, "skill_id", "") or ""
-    meta = {**(meta or {}), "skill": skill_id}
+    meta = {**(fit_card_id(meta, skill_id) or {}), "skill": skill_id}
     data: dict[str, Any] = {
         "utterance": text,
         "expect_response": bool(expect_response),
@@ -216,6 +237,75 @@ def emit_speech(
 UNTRUSTED_META_KEY = "thalovant_untrusted"
 
 
+def _outside_text(value: str, lang: str | None) -> str:
+    """Somebody else's words as a screen may show them: cleaned as speech is
+    (no markup, no address), each line by itself so the line breaks stay."""
+    lines = (_outside.speakable(line, _outside.READ_AT_MOST, _outside.READ_AT_MOST, lang)
+             for line in value.split("\n"))
+    return "\n".join(lines).strip("\n")
+
+
+def _outside_values(value: Any, lang: str | None) -> Any:
+    """A layout's data with every string in it cleaned; keys and numbers are the skill's."""
+    if isinstance(value, str):
+        return _outside_text(value, lang)
+    if isinstance(value, dict):
+        return {key: _outside_values(one, lang) for key, one in value.items()}
+    if isinstance(value, list | tuple):
+        return [_outside_values(one, lang) for one in value]
+    return value
+
+
+def _outside_card(entry: dict, lang: str | None) -> dict | None:
+    """A copy of a `meta["display"]` entry with its words cleaned, or None when
+    what is left is a card the satellite would drop.
+
+    Cleaned: title, subtitle, body, row labels and values, button labels,
+    weather figures and every string in a layout's data. Not touched: ids,
+    kind, icons, the language, the layout file and the picture's bytes -- a
+    picture of somebody else's words is the skill's to leave out.
+    """
+    card = dict(entry)
+    for key in ("title", "subtitle", "body"):
+        if isinstance(card.get(key), str):
+            card[key] = _outside_text(card[key], lang)
+            if not card[key]:
+                del card[key]
+    for key, fields in (("items", ("label", "value")), ("actions", ("label",))):
+        if not isinstance(card.get(key), list):
+            continue
+        kept = []
+        for row in card[key]:
+            if not isinstance(row, dict):
+                continue
+            row = dict(row)
+            for name in fields:
+                if isinstance(row.get(name), str):
+                    row[name] = _outside_text(row[name], lang)
+            if row.get("label"):  # a row or a button with nothing left to say goes
+                kept.append(row)
+        if kept:
+            card[key] = kept
+        else:
+            del card[key]
+    for key in ("figures", "data"):
+        if isinstance(card.get(key), dict):
+            card[key] = _outside_values(card[key], lang)
+    if card.get("kind") == "list" and "items" not in card:
+        return None
+    return card
+
+
+def _with_pending_card(meta: dict | None) -> dict | None:
+    """`meta` with the card of the surrounding `display.showing` block, if any."""
+    try:
+        from . import display
+    except ImportError:  # pragma: no cover - a kit without screens
+        return meta
+    pending = getattr(display, "pending", None)
+    return display.attach(meta, pending()) if pending is not None else meta
+
+
 def speak_to(
     skill: Any,
     message: Any,
@@ -248,7 +338,13 @@ def speak_to(
     words under the skill's own `SPEECH_STYLE` (`ssml.outside_parts`). The
     message's `meta` also carries `thalovant_untrusted: true`
     (`UNTRUSTED_META_KEY`), so a consumer that feeds speech to a language
-    model can fence it as data.
+    model can fence it as data. A card that goes with the reply and the
+    `written` form are cleaned the same way before they are sent (a picture's
+    bytes and the layout file are not read).
+
+    Inside a `display.showing(card)` block the card rides on this reply too,
+    unless `meta` already carries one. A tap is answered to the screen that was
+    tapped (`tap_peer`).
 
     Empty text emits nothing and returns None. A skill with no bus cannot
     speak; that raises rather than losing the reply quietly, because the only
@@ -275,8 +371,19 @@ def speak_to(
     # cost a message, and the reason should be the first thing reported.
     if bus_of(skill) is None:
         raise RuntimeError("speak_to needs a bus: this skill is not bound to one")
+    if "display" not in (meta or {}):
+        meta = _with_pending_card(meta)
     if untrusted:
         meta = {**(meta or {}), UNTRUSTED_META_KEY: True}
+        entry = meta.get("display")
+        if isinstance(entry, dict) and entry.get("kind") != "clear":
+            cleaned = _outside_card(entry, lang)
+            if cleaned is None:
+                del meta["display"]
+            else:
+                meta["display"] = cleaned
+        if isinstance(written, str):
+            written = _outside_text(written, lang) or None
     return emit_speech(skill, message, text, lang=lang,
                        expect_response=expect_response, written=written, meta=meta,
                        wait=wait, ssml=ssml)
