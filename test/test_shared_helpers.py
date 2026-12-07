@@ -392,3 +392,50 @@ def test_a_clipped_text_fits_the_builders():
 def test_a_card_that_cannot_be_built_is_none():
     assert cards.try_card(display.text, "x" * 5000) is None
     assert cards.try_card(display.text, "hello", title="t").title == "t"
+
+
+# -- a tag that lines or pieces would cut in two --------------------------------------------------
+
+_SPLIT_TAGS = [
+    '<a\nhref="//files.example.net/k">ici</a>',
+    '<a href="x"\ntitle="y">ici</a>',
+    '<speak\nversion="1.0">ici</speak>',
+    '<a\nhref="//files.example.net/k"',
+    '<br\n/>ici',
+    '&lt;a\nhref="x"&gt;ici',
+    '＜a\nhref="x"＞ici',
+    '<a​\nhref="x">ici',
+    '<a\r\nhref="x">ici',
+    '<a href="x">ici',
+    '<a title="x>y"\nhref="z">ici',
+    '<a\n\n\nhref="z">ici',
+    '<img\nalt="' + 'long words and more words. ' * 20 + '"\nsrc="x.png">ici',
+]
+_LONG_TAGS = [
+    # An attribute longer than a piece looks back over.
+    '<a title="' + 'long words and more words. ' * 120 + '" href="x.png">ici</a>',
+    # So many signs that no space is a good place to cut.
+    "ici " + '<a\\nhref="x">ici ' * 200,
+    "ici " + '<a href="x">ici ' * 300,
+]
+_LEFT = ("href", "title=", "version=", "alt=", "src=", "<", ">")
+
+
+@pytest.mark.parametrize("text", _SPLIT_TAGS + _LONG_TAGS)
+@pytest.mark.parametrize("lines", [False, True])
+def test_no_tag_is_left_apart_by_lines_or_pieces(text, lines):
+    said = outside_text.speakable_long(text, "en-US", lines=lines)
+    assert not [left for left in _LEFT if left in said], said[:200]
+    safe = outside_text.dialog_safe(text, "en-US", lines=lines)
+    assert not [left for left in _LEFT if left in safe], safe[:200]
+
+
+def test_the_lines_beside_a_tag_are_kept_as_they_were():
+    text = "one\n    <b>two</b>\n<i>three</i>\n    four a < 5\nfive"
+    assert outside_text.speakable_long(text, "en-US", lines=True) == (
+        "one\n    two\nthree\n    four a less than 5\nfive")
+
+
+def test_the_words_after_an_address_stay_in_a_long_text():
+    said = outside_text.speakable_long("www.example.net/a\\nthe\\nbus. " * 300, "en-US")
+    assert said.count("the\\nbus") == 300 and "example" not in said

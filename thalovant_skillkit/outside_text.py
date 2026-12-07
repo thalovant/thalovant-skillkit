@@ -176,6 +176,50 @@ def _without_comments(text: str) -> str:
         at = end + 3
 
 
+#: What `str.splitlines` ends a line at.
+_LINE_END = re.compile("[\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
+
+
+def _without_tags(text: str, *, over_lines: bool = False) -> str:
+    """`text` without its tags, taken out before it is cut into lines or pieces: a tag with its
+    halves apart is not seen as one, and its attributes would be read out. With `over_lines`,
+    only the tags that hold a line break; the cleaner takes the others from their own line.
+
+    What a tag is, is the cleaner's to say (the private names are those of 0.41.0 on, so an
+    older core still loaded is used as it is).
+    """
+    if "&" in text:  # "&lt;a ...": the cleaner reads entities first, so they are read first here
+        text = _outside.unescape(text)
+    breaks_as_spaces = getattr(_outside, "_breaks_as_spaces", None)
+    for _ in range(_outside.MAX_TAG_PASSES):
+        look = _outside._NOT_XML.sub(" ", text)  # one character for one: positions hold
+        seen, source = _outside.view(look)
+        if "<" not in seen:
+            break
+        seen = _outside._without_negations(look, seen, source)
+        broken = breaks_as_spaces(seen) if breaks_as_spaces else seen
+        comments = _outside._Comments(seen)
+        kept: list[str] = []
+        done = 0
+        start = seen.find("<")
+        while start >= 0:
+            end = _outside._tag_end(look, seen, source, start, comments)
+            if broken != seen:
+                end = max(end, _outside._tag_end(look, broken, source, start, comments))
+            if end <= start:
+                start = seen.find("<", start + 1)
+                continue
+            first, last = source[start], source[end - 1] + 1
+            if not over_lines or _LINE_END.search(text, first, last):
+                kept += [text[done:first], " "]
+                done = last
+            start = seen.find("<", end)
+        if not done:
+            break
+        text = "".join(kept) + text[done:]
+    return text
+
+
 def _hides_an_address(text: str) -> bool:
     """Whether a written "\\n" is all that keeps a "www." address in `text` from being one: the
     cleaner reads "nwww." as no address, and a renderer makes a line break of the two."""
@@ -187,6 +231,7 @@ def _one_line(value: str, lang: str | None) -> str:
         # Short enough to be read whole, which sees more than pieces do.
         if _grown(text) <= _ROOM - 100:
             return _words(text, lang)
+        text = _without_tags(text)
         said = _pieces(text, lang, _PIECE)
         # Two pieces side by side must not spell what neither of them held.
         return _DOUBLED.sub(r"\1 ", said.replace("://", " "))
@@ -225,6 +270,7 @@ def speakable_long(value: object, lang: str | None = None, *, limit: int | None 
         value = value[:space if space > 0 else ceiling]
     value = _without_comments(value)
     if lines:
+        value = _without_tags(value, over_lines=True)
         kept: list[str] = []
         for raw in value.splitlines():
             said = _one_line(raw, lang)

@@ -662,7 +662,7 @@ Things several skills had each written, in modules of their own: import them fro
 
 `safety.speakable` cleans one line of at most 2400 characters. These use it for the rest.
 
-- `speakable_long(value, lang=None, *, limit=None, lines=False)`: the whole of a longer text, cleaned in pieces. `limit` bounds what was written, and a cut ends with an ellipsis; without one, nothing past 100,000 characters is read. `lines=True` keeps line breaks and indentation. Closed HTML comments are removed first. A written backslash-n is a break unless a small letter follows it (`C:\new` stays).
+- `speakable_long(value, lang=None, *, limit=None, lines=False)`: the whole of a longer text, cleaned in pieces. `limit` bounds what was written, and a cut ends with an ellipsis; without one, nothing past 100,000 characters is read. `lines=True` keeps line breaks and indentation. Closed HTML comments are removed first, and so is any tag that the lines or pieces would otherwise cut in two. A written backslash-n is a break unless a small letter follows it (`C:\new` stays).
 - `clean_data(value, lang=None, *, words=None, limit=500, lines=False, depth=8)`: every string and key of a JSON-like value. With `words={...}`, only the strings under those keys; the others are left exactly as the server sent them.
 - `matching_view(text)`: invisible characters out, then NFKC, for a skill's own checks. Not for speaking.
 - `dialog_safe(value, lang=None, *, limit=2400, lines=False)`: a cleaned value without `( ) [ ] { } |`, which OVOS's dialog renderer expands. A value that is not exactly a `str` is returned as it is.
