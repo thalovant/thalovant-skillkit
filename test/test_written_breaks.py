@@ -135,3 +135,11 @@ def test_long_input_is_read_in_linear_time(text):
     speakable(text, 400)
     _outside._break_schemes(text)
     assert time.perf_counter() - started < 5
+
+
+def test_many_tags_before_a_written_break_are_read_in_linear_time():
+    """The two readings were compared again for every tag."""
+    text = "<b>" * 600_000 + r"\n"
+    started = time.perf_counter()
+    assert strip_markup(text).strip() == r"\n"
+    assert time.perf_counter() - started < 10

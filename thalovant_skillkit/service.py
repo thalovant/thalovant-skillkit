@@ -26,6 +26,9 @@ MAX_REPLY_BYTES = 2 * 1024 * 1024
 _RESPONSE = requests.Response
 _SESSION_POST = requests.Session.post
 _SESSION_REQUEST = requests.Session.request
+#: What `requests` itself passes over in the body of a redirect.
+_UNREADABLE = (requests.exceptions.ContentDecodingError,
+               requests.exceptions.ChunkedEncodingError)
 
 
 class _TooLarge(ValueError):
@@ -67,13 +70,17 @@ def _redirect_hooks(client: Any, max_bytes: int) -> dict[str, list] | None:
         if not (issubclass(type(response), _RESPONSE) and getattr(response, "raw", None)
                 is not None and response.is_redirect):
             return
-        size = 0
-        for chunk in response.iter_content(chunk_size=64 * 1024):
-            size += len(chunk)
-            if size > max_bytes:
-                response.close()
-                raise _TooLarge(f"the reply is longer than {max_bytes} bytes")
-        response._content, response._content_consumed = b"", True  # nothing reads it
+        body = bytearray()
+        try:
+            for chunk in response.iter_content(chunk_size=64 * 1024):
+                body += chunk
+                if len(body) > max_bytes:
+                    response.close()
+                    raise _TooLarge(f"the reply is longer than {max_bytes} bytes")
+        except _UNREADABLE:
+            response.raw.close()  # `requests` follows such a redirect: leave the rest unread
+        # Left on the response for the hooks that follow, as `requests` would have.
+        response._content, response._content_consumed = bytes(body), True
 
     return {"response": [bound, *([own] if callable(own) else own)]}
 
