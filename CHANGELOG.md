@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### The connection gate and what else the skills repeated
+
+New modules again; no skill uses them yet. `docs/reference.md`, "Helpers the skills share".
+
+- **`schedule`**: the client schedule contract of alarm, reminder and timer.
+- **`principal.resolve_principal`**: the connection gate of four skills, with every allowance an explicit argument. Stricter than two copies on name and id length, and than two on a fallback stamped with another skill. `peer_parts` refuses a stamp whose id the client pushed along ("app::42::7::bob::deadbeef").
+- **`second_chance`**: the matcher five skills copied, with the word lists supplied by the skill. Latin letters only: a sentence with a letter or digit of another script in it matches nothing, so "не open the calendar" is no command. Turkish ı, ø, ł and other letters with no accent to take off read as their base letters; a sentence over 1000 characters is no command.
+- **`request_location.request_location`**, from the City skills: a copy of the request's location holding only the fields the City skills and `place` read.
+- **`direct_http.post_json`**, from the City skills: no proxy, no redirect, a bounded reply, and `max_seconds` (90) for the whole request, the connection shut when it is up. The reply is asked for uncompressed and a compressed one refused. The kit's service token is taken off any URL that is not a platform service, unless named in `send_token_to`.
+- **`service_auth`**: the kit's own token is recognised in more headers, so it is taken off them for other hosts and replaced for a service: any token read from the file (also one renewed after the header was built), `Bearer` followed by a tab or several spaces, and an `Authorization` header name with spaces around it.
+
 ### Helpers the skills had each written
 
 New modules, so a hub upgraded in place gets them whole. Nothing existing changes, nothing is exported from the package itself, and no skill uses them yet: that needs a release and runtime images that carry it. `docs/reference.md`, "Helpers the skills share".
