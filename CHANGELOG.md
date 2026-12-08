@@ -26,7 +26,7 @@ New modules again; no skill uses them yet. `docs/reference.md`, "Helpers the ski
 
 ### Helpers the skills had each written
 
-New modules, so a hub upgraded in place gets them whole. Nothing existing changes, nothing is exported from the package itself, and no skill uses them yet: that needs a release and runtime images that carry it. `docs/reference.md`, "Helpers the skills share".
+New modules, so a hub upgraded in place gets them whole. Nothing existing changes, nothing is exported from the package itself, and no skill uses them yet: that needs runtime images that carry 0.44.0. `docs/reference.md`, "Helpers the skills share".
 
 - **`outside_text`**: `speakable_long` (outside text of any length, in pieces cut where nothing is split, optionally keeping lines), `clean_data`, `matching_view`, `dialog_safe`. As in `safety.speakable`, the second argument is the limit and `lang` is named.
 - **`own_lines`**: reading a sentence back against a skill's own intent lines, for languages written without spaces or with case endings.
