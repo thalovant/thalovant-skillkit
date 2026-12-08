@@ -1,25 +1,16 @@
-## 2026-12-07 — shared state, the connection gate and the rest of the repeats
+## 2026-12-08 — `owned_state` on its own, not ready
 
-On `feat/owned-state-principal`, first on top of `feat/shared-skill-helpers`, then merged with `main` after #89 was squash-merged and 0.43.1 released: new modules `owned_state`, `schedule`, `principal`, `second_chance`, `request_location` and `direct_http`, with tests and reference entries. No existing module changes. No version bump, and no skill adopts them.
+On `feat/owned-state`, split from `feat/owned-state-principal` (#90) after an independent review of #90 said to ship #90 without it: `owned_state` with its tests and reference entry. No existing module changes. No version bump, and no skill adopts it.
 
-Compared with the copies on the same inputs: `second_chance` with the copies' English and French lists matched 100,000 generated sentences identically to the five copies; `schedule` matched 200,000 messages per skill except where a copy raised `OverflowError` on a huge integer; `request_location` matched the five City copies on 100,000 pairs; `principal` was compared on 300,000 messages per copy and differs only where it refuses (a connection name over 256 characters, or a fallback stamped with another skill). Removing or weakening `principal`'s conditions one at a time (36 ways) failed the tests in all but two, which change nothing. The module was written before its attack tests, not after.
+Compared with the copies: alarm and timer never retried a full load that failed, and this does; reminder retried without keeping local changes. **Open, not patched**: a change or deletion not yet sent is lost or undone by a restart during an outage, deleted items can return, and the kept marker and stale settings can write old items back. The reviewer's sequences are `test/test_owned_state_open.py` (S1-S7, S6b, S6c), each a strict expected failure. The alarm skill's own `main` (e403e01, #84) already guards the kinds S2 and S6 show with `records_not_sent`, `_never_stored` and `_held_ids`, as the review notes; that was not checked here. The fix needs unsent changes and deletions persisted, and a way for a pending update not to recreate a record another pod deleted: the owner has to choose between a conditional write (`put_if_exists`) and deletion markers. `docs/owned_state-write-through.diff` is the reviewer's fallback, which writes through and drops the merge.
 
-Corrected: this entry first said that alarm, reminder, timer and stopwatch lose items to the records API. They do not: the API serves only scope `studio`, so they never call it. What holds is narrower: a skill that does use the API, and keeps its list as those four do, would lose the items of an owner the runtime does not serve.
-
-After an independent review (which says this branch needs fixes before it is merged): `direct_http` no longer reads the body of a refused or redirected reply and takes the kit's service token off other hosts; `save()` is False while a database that is set up takes nothing; negations of several words are seen; `principal` refuses a peer field that begins or ends with `:`. **Still open in `owned_state`, and not patched**: a change or deletion not yet sent is lost or undone by a restart during an outage, deleted items can return, and the kept marker and stale settings can write old items back. It needs unsent changes and deletions to be persisted; do not adopt it before that.
-
-A check after the merge with `main`, along the lines of #89's reviews: `direct_http` had no bound on the whole request (`timeout` bounds each wait, so a server sending a byte at a time held the skill for as long as it liked) and now gives up after `max_seconds`; `second_chance` dropped Turkish ı and other letters with no accent to take off, so "çalış" and "calis" read differently, and stripped openers from a sentence of any length in quadratic time: both fixed. Untrusted text: `principal` and `request_location` pass on no text of the message beyond the fields asked for, and `direct_http` reads no refused body. A sentence in Chinese or Japanese matches nothing in `second_chance`, as documented. Each fix has a test that fails without it, and a mutation pass over the six modules left three mutants alive that change no result: `match` without its word cap (`add` already refuses longer phrases), `else` for `elif entries` in `schedule` (the only way there), and a pin of `True` let through to the comparison (it never equals a connection id, which is digits).
-
-The City service was not added to `service_auth.SERVICES`: nothing read says it accepts the runtime's service token (service-auth does not list it, and its deployment example is not applied).
-
-Not verified: no skill has run with these, and no live hub, device or service was used. `principal` and `owned_state`'s merge need a review by someone who did not write them.
+Not verified: no skill has run with it, and no live hub, device or service was used.
 
 ### Transparency Report
 
-- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
-- **Actions Taken**: wrote the modules and tests on the branch and opened a pull request. Nothing was merged or released.
-- **Oversight**: the owner asked for the work; no person has reviewed the code yet.
-- **Merge with main**: Claude Opus 5.5 (`claude-opus-5-5`) merged `main` into the branch: every file the branch did not add is taken as `main` has it. It also made the check above and its fixes.
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`) wrote the module and tests on #90; Claude Opus 5.5 (`claude-opus-5-5`) split it out and added the reviewer's sequences as tests.
+- **Actions Taken**: a branch and a draft pull request. Nothing was merged or released.
+- **Oversight**: an independent review read it on #90; the owner has to make the design decision above.
 
 ## 2026-12-08 — 0.43.1, fixes to the question helpers
 

@@ -2,17 +2,11 @@
 
 ## Unreleased
 
-### Shared state, the connection gate and what else the skills repeated
+### A person's list (not ready)
 
-New modules again; nothing existing changes and no skill uses them yet. `docs/reference.md`, "Helpers the skills share".
+New module `owned_state`; nothing existing changes and no skill uses it. **Do not adopt it**: it has open data-loss defects (`docs/reference.md`, "A person's list").
 
 - **`owned_state.OwnedState`**: the list alarm, reminder, timer and stopwatch kept in memory, settings and the record store. Stored records are unchanged and owner keys do not move. A database that was down at start is read and merged when it answers; owners the records API does not keep stay in the settings.
-- **`schedule`**: the client schedule contract of alarm, reminder and timer.
-- **`principal.resolve_principal`**: the connection gate of four skills, with every allowance an explicit argument. Stricter than two copies on name and id length, and than two on a fallback stamped with another skill.
-- **`second_chance`**: the matcher five skills copied, with the word lists supplied by the skill.
-- **`request_location.request_location`** and **`direct_http.post_json`**, from the City skills. `post_json` takes the kit's service token off any URL that is not a platform service, unless named in `send_token_to`.
-- Before merging into `main`: `post_json` gives up when the whole request takes longer than `max_seconds` (90 by default), and `second_chance` reads Turkish ı, ø, ł and other letters with no accent to take off as their base letters and takes a sentence over 1000 characters for no command.
-- `owned_state` is not ready to be adopted: see `docs/reference.md`.
 
 ### Helpers the skills had each written
 

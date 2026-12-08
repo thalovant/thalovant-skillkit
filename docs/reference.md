@@ -714,7 +714,7 @@ Pass `message.data` in yourself where a client sends it there.
 
 ### A person's list: `owned_state`
 
-**Do not adopt it yet.** A change or deletion the database has not taken is only held in memory as one: after a restart during an outage a cancelled or paused item can come back as it was, deleted items can return, and settings that are behind can be written back over the database. Fixing that needs unsent changes and deletions to be persisted.
+**Do not adopt it yet.** A change or deletion the database has not taken is only held in memory as one: after a restart during an outage a cancelled or paused item can come back as it was, deleted items can return, and settings that are behind can be written back over the database. Fixing that needs unsent changes and deletions to be persisted. `test/test_owned_state_open.py` holds the sequences that show it, and `docs/owned_state-write-through.diff` a reviewer's fallback that writes through instead of merging.
 
 `OwnedState(skill, key, records, legacy=None, *, migrate=owner.migrate)` is the list alarm, reminder, timer and stopwatch each kept: in memory, in `settings[key]` and in a `records.RecordStore`. It writes records as it is given them; what an item means stays in the skill.
 
@@ -723,23 +723,6 @@ Pass `message.data` in yourself where a client sends it there.
 - A database that was down at start is read, for everyone, at the first `refresh` that works, and merged: what was changed or added meanwhile stays, what was removed stays removed. An item that is only in the settings is kept, so one deleted by another pod during the outage can come back.
 - The records API skips owners its runtime does not serve (`default`, a preview visitor). Their items stay in the settings, marked under `<key>_kept_here`. Items such an owner had only in the settings before a skill took this up are not marked, and are replaced by the first read, as the skills do today.
 - Hold `state.lock` around a read, a change and its `save`. `seen(context)` and `share(owner, meta, kind=...)` tell the owner's other screens (`sync`).
-
-### The schedule a client keeps: `schedule`
-
-The contract alarm, reminder and timer share with the apps: the state names, `parse_update(data, now, kind)` for `thalovant.schedule.update`, and `Collector(kind)`, which carries the entries a reply makes to its `meta`. Make one `Collector` per skill, at import. `parse_update` reads the message only: whose item it is, and whether the sender may change it, is the skill's check. What an entry holds and how an item repeats stay in each skill.
-
-### Who may ask: `principal`
-
-`principal.resolve_principal(message, pins, ...)` gives the admitted HiveMind connection a message is from, or None. **It is a security gate and every allowance is an argument.** With only `pins` (`{connection name: database id}`) it accepts only what the pinned connection sent itself; `{}` and `None` refuse everyone, and admitting every connection takes `pins=None, allow_unpinned=True`. The shapes ovos-core derives (`intents`, `converse`, `fallback`, `fallback_unstamped`, `extra_topics`) each need `native_skill_id` and their own argument. `allow_broadcast_ping` and `probe_topics` are for questions that change and reveal nothing. It reads the listener's stamp, so it means something only behind the HiveMind listener. The module's docstring says the rest.
-
-### Phrases the engine missed: `second_chance`
-
-`Phrases({"en": Lexicon.from_mapping(data), "fr": ...}, default="en")` matches a sentence to an authored phrase with the same content words. The word lists are the skill's, from its locale files; all four (`function_words`, `polite`, `openers`, `negations`) are required. A negated sentence (a negation may be several words), a phrase with a slot, and a form two commands share match nothing. Latin alphabet only: accents are taken off and letters with none to take off read as their base letters (Turkish ı and İ as i, ø as o, ł as l, æ as ae), and a sentence in another script, Chinese or Japanese for one, matches nothing. A sentence longer than `MAX_CHARS` (1000) characters matches nothing. Without `default`, a language with no list matches nothing.
-
-### Location and a direct request
-
-- `request_location.request_location(context, data=None)`: the first location a request carries under `location`, `client_location`, `browser_location` or `client.location`, or `{}`. The client's own word, and possibly an address: send on only what a service needs.
-- `direct_http.post_json(url, payload, *, headers=None, timeout=(3, 70), max_bytes=524288, accept=(200,), send_token_to=None, max_seconds=90.0)`: one POST with no proxy from the environment, no redirect followed and a bounded reply, given up with `requests.Timeout` when the whole request takes longer than `max_seconds` (`timeout` bounds each wait, so a server that sends a byte at a time would otherwise hold it; a value that is not a positive number is the usual 90); the body of a refused reply is not read. It raises `ValueError` or `requests.RequestException` and adds no credential. The kit's service token is taken off for any URL that is not one of the platform's services, unless the URL is exactly `send_token_to`. The City service is not in `service_auth.SERVICES`, so a skill that sends it the token has to name it there.
 
 ## Non-repeating choices
 

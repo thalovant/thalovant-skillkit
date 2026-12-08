@@ -1,0 +1,53 @@
+diff --git a/thalovant_skillkit/owned_state.py b/thalovant_skillkit/owned_state.py
+index 966dba1e..69ba9a29 100644
+--- a/thalovant_skillkit/owned_state.py
++++ b/thalovant_skillkit/owned_state.py
+@@ -115,7 +115,7 @@ class OwnedState:
+         if external is not None:
+             items = self._of_slots(external, self._kept, among=False) \
+                 + self._of_slots(items, self._kept)
+-        self._read_all = external is not None or not self.records.enabled
++        self._read_all = external is not None or not self.records._backend_list()
+         # Taken before the migration, so what it changes is written. After a read that
+         # failed this is what the settings held: only what changes from here is sent.
+         self._persisted = copy.deepcopy(items)
+@@ -161,6 +161,8 @@ class OwnedState:
+                     taken = False
+             elif getattr(self.records, "_backend_list", list)():
+                 taken = False  # set up, but refused for now: nothing was sent
++            if not taken:
++                self._items[:] = copy.deepcopy(self._persisted)
+             self._write_settings()
+             return taken
+ 
+@@ -173,6 +175,8 @@ class OwnedState:
+         puts, deletes = self.records.changes(self._persisted, items)
+         slots = {row[0] for row in (*puts, *deletes)}
+         skipped = getattr(self.records.save_changes(self._persisted, items), "skipped", 0)
++        if skipped:
++            raise RuntimeError("the store did not keep an owner of this change")
+         for slot in slots:
+             mine = self._of_slots(items, {slot})
+             refused = bool(skipped)
+@@ -265,20 +269,7 @@ class OwnedState:
+         if self._migrate is not None:
+             self._migrate(remote)
+             self._migrate(base)
+-        known = {self._identity(item): item for item in base if isinstance(item, dict)}
+-        here = {self._identity(item): item for item in self._items if isinstance(item, dict)}
+-        merged: list[dict] = []
+-        seen = set()
+-        for item in remote:
+-            identity = self._identity(item)
+-            seen.add(identity)
+-            mine = here.get(identity)
+-            if mine is None:
+-                if identity not in known:
+-                    merged.append(item)
+-            else:
+-                merged.append(mine if mine != known.get(identity) else item)
+-        merged += [item for identity, item in here.items() if identity not in seen]
++        merged = remote
+         before = list(self._items)
+         self._items[:] = merged
+         self._persisted = external
