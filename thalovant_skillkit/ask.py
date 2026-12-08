@@ -42,6 +42,7 @@ from time import monotonic
 from typing import Any
 
 from . import _outside
+from . import display as display_module
 from .locale import SkillResources
 from .message import context_of, message_lang
 from .speech import bus_of, speak_to
@@ -212,13 +213,16 @@ class Question:
 
 class _State:
     def __init__(self, question: Question, message: Any, meta: dict | None,
-                 untrusted: bool, patience: Patience | None, expires: float):
+                 untrusted: bool, patience: Patience | None, expires: float,
+                 display: Any = None):
         self.question = question
         self.message = message
         self.meta = meta
         self.untrusted = untrusted
         self.patience = patience
         self.expires = expires
+        #: The question's card: a reminder keeps it on screen.
+        self.display = display
         #: Something was heard: no reminder, though the question is remembered.
         self.heard = False
         #: The one reminder this question gets was said, before a re-ask or not.
@@ -353,7 +357,8 @@ class Asker:
         return self._ask(
             message, text, answers=state.question.answers if answers is None else answers,
             lang=lang or state.question.lang, written=written, meta=meta, untrusted=untrusted,
-            display=display, patience=state.patience if patience is None else patience,
+            display=state.display if display is None else display,
+            patience=state.patience if patience is None else patience,
             reasked=True, previous=state)
 
     def _ask(self, message: Any, text: str, *, answers: Iterable[str], lang: str | None,
@@ -365,7 +370,8 @@ class Asker:
         meta = expect_meta(kept, lang, meta)
         key = self.session_key(message)
         state = _State(Question(str(getattr(text, "plain", text)), lang, kept, reasked),
-                       _keep(message), meta, untrusted, patience, self._clock() + self.ttl)
+                       _keep(message), meta, untrusted, patience, self._clock() + self.ttl,
+                       display)
         with self._lock:
             if previous is not None:
                 if self._states.get(key) is not previous:
@@ -403,11 +409,14 @@ class Asker:
         # Only what was asked for is passed on: an older kit's `speak_to` takes no more.
         options = {name: value for name, value in options.items()
                    if value not in (None, False) or name == "expect_response"}
-        if display is not None:
-            options["display"] = display
         own = getattr(self.skill, "speak_to", None)
         if callable(own):
+            if display is not None:
+                options["display"] = display
             return own(message, text, **options)
+        if display is not None:
+            # The module's `speak_to` takes no card: it rides in the meta.
+            options["meta"] = display_module.attach(options.get("meta"), display)
         return speak_to(self.skill, message, text, **options)
 
     # -- what was asked, and what ends it ----------------------------------
@@ -569,7 +578,8 @@ class Asker:
             meta = {**(words.meta or {}), EXPECT_KEY: {**(expect or {}), "idle": True}}
             self._send(state.message, words.text, lang=state.question.lang,
                        expect_response=reminding, written=words.written, meta=meta,
-                       untrusted=words.untrusted)
+                       untrusted=words.untrusted,
+                       display=state.display if reminding else None)
             if reminding and state.patience.lapse is not None and self._states.get(key) is state:
                 self._arm(key, state, words.text, "lapse")
 

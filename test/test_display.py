@@ -772,3 +772,22 @@ def test_checking_a_hand_made_card_never_costs_the_words(punchline, monkeypatch)
     with _live(punchline) as harness:
         heard = _hand_made_replies(harness, {"kind": "text", "title": "x"})
     assert len(heard) == 3
+
+
+def test_a_question_card_is_a_list_a_screen_can_draw_as_answers():
+    entry = display.choices("Which one?", [("a", "Rome"), ("yes", "yes")],
+                            subtitle="3 / 10").as_dict()
+    assert entry["kind"] == "list" and entry["id"] == "question"
+    assert entry["title"] == "Which one?" and entry["subtitle"] == "3 / 10"
+    assert entry["items"][0] == {"label": "Rome", "value": "A", "id": "choice.a"}
+    assert entry["items"][1] == {"label": "yes", "id": "choice.yes"}
+    assert "body" not in entry
+    display.choices("Which one?", [("a", "Rome")]).check()
+
+
+def test_a_long_question_is_cut_in_the_title_and_whole_in_the_body():
+    question = "Which of these films " + "really " * 20 + "won?"
+    card = display.choices(question, [("a", "Rome")])
+    entry = card.check()
+    assert len(entry["title"]) <= display.TITLE_LIMIT and entry["title"].endswith("…")
+    assert entry["body"] == question

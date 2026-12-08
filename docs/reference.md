@@ -774,6 +774,22 @@ An answer or control has to be the whole utterance, give or take hesitations, "I
 
 The words are copied, not translated, by `scripts/import-answer-words.py` from the reviewed vocabulary of Pop Quiz (commit `70726fa`: controls, letters, ordinals, answer prefixes and suffixes) and Twenty Questions (commit `14355c6`: yes, no, hesitations, request words), into `answer_words/<locale>/words.json`. A language neither has gets none. `stop` carries Pop Quiz's wording, so it includes lines such as "stop the quiz".
 
+### A question card
+
+`display.choices(question, answers, subtitle=, identifier=, ttl=, lang=)` shows a question with the answers to pick from. `answers` are `(key, label)` pairs.
+
+| Part | Holds |
+|---|---|
+| `kind` | `list`, so every screen can draw it |
+| `title` | the question, cut with `…` past 120 characters |
+| `body` | the whole question, only when the title was cut |
+| `subtitle` | what the skill gives, such as `3 / 10` |
+| `items[].id` | `choice.<key>`: this is what marks a row as an answer |
+| `items[].label` | what a player says; a screen that takes a tap sends it |
+| `items[].value` | the key in capitals when it is one letter |
+
+Pass it as `display=` to `Asker.ask`; the reminder and a re-ask keep it, the closing line does not.
+
 ## Volatile session state
 
 Import `SessionStateStore` explicitly from

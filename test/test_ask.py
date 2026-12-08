@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from thalovant_skillkit import ask
+from thalovant_skillkit import ask, display
 from thalovant_skillkit.safety import speakable
 from thalovant_skillkit.speech import UNTRUSTED_META_KEY, speak_to
 from thalovant_skillkit.ssml import Speech
@@ -561,3 +561,21 @@ def test_another_sessions_playback_changes_nothing():
     asker.heard(turn())
     asker.played(turn())
     assert first.cancelled and not timers.live()
+
+
+def test_a_reminder_keeps_the_questions_card_and_the_closing_line_does_not(setup):
+    skill, timers, asker = setup
+    card = display.choices("Which one?", [("a", "Rome"), ("b", "Paris")])
+    asker.ask(turn(), "Which one?", patience=PATIENT, display=card)
+    timers.fire()
+    assert skill.said()[-1].data["meta"]["display"]["items"][0]["id"] == "choice.a"
+    timers.fire()
+    assert "display" not in skill.said()[-1].data["meta"]
+
+
+def test_a_question_asked_again_keeps_its_card(setup):
+    skill, _timers, asker = setup
+    card = display.choices("Which one?", [("a", "Rome")])
+    asker.ask(turn(), "Which one?", display=card)
+    asker.reask(turn(), "Again: which one?")
+    assert skill.said()[-1].data["meta"]["display"]["title"] == "Which one?"

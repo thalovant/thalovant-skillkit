@@ -1,3 +1,11 @@
+## 2026-12-07 — 0.43.0, question cards
+
+Added `display.choices` so a quiz question shows as a question and its answers. Fixed `Asker._send`: for a skill without its own `speak_to`, `display=` raised `TypeError`.
+
+Verification: 3977 passed, 54 skipped; ruff clean. Not seen on a device screen.
+
+AI use: Claude wrote it. No human review.
+
 ## 2026-12-07 — 0.43.0, second review and playback timing
 
 Near misses: where the utterance and a choice share a first word of up to three letters, only the rest is compared ("the heating" was read as "The Wire"). Reminders are now timed from the device's `recognizer_loop:audio_output_end`, with the estimate as fallback (`Asker.played`).
