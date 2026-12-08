@@ -336,25 +336,21 @@ def _tag_end(text: str, seen: str, source: Sequence[int], start: int,
                 and found.start() - 1 > at:
             return found.end()
         return -1
-    # A comment, a declaration or an instruction left unclosed hides the rest of the text from
-    # whatever reads it as markup: it is taken off to the end, never left as words.
+    # A comment, a declaration or an instruction ends at its own end (`-->`, `>`), as a browser
+    # reads it: a `<` inside it starts nothing. Left unclosed, it hides the rest of the text from
+    # whatever reads it as markup, so it is taken off to the end, never left as words.
     if first == "!":
         if seen.startswith("<!--", start):
             end = comments.end(start + 4)
             return length if end < 0 else end
         if _DECLARATION.match(seen, at + 1):
-            found = _BRACKET.search(seen, at + 1)
-            if found is None:
-                return length
-            return found.end() if found.group() == ">" else -1
+            end = seen.find(">", at + 1)
+            return length if end < 0 else end + 1
         return -1
     if first == "?":
-        found = _BRACKET.search(seen, at + 1)
-        named = at + 1 < length and seen[at + 1].isalpha()
-        if found is None and named:
-            return length
-        if found and found.group() == ">" and seen[found.start() - 1] == "?" and named:
-            return found.end()
+        if at + 1 < length and seen[at + 1].isalpha():
+            end = seen.find(">", at + 1)
+            return length if end < 0 else end + 1
         return -1
 
     here = _SPACE.match(seen, at).end()

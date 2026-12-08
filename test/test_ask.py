@@ -797,7 +797,9 @@ def test_untrusted_words_are_timed_as_they_are_said(setup):
 
 
 @pytest.mark.parametrize("opened", ["<!-- secret", "<![CDATA[ secret", "<?xml secret",
-                                    "<!DOCTYPE secret"], ids=ascii)
+                                    "<!DOCTYPE secret", "<!DOCTYPE secret <",
+                                    "<?xml secret <", "<![CDATA[ secret <",
+                                    "<?xml secret < 5 ok"], ids=ascii)
 def test_an_unclosed_comment_in_a_question_its_reminder_or_its_card_is_not_said(setup, opened):
     """0.43.0 said "Which one !-- secret" for "Which one <!-- secret"."""
     skill, timers, asker = setup
