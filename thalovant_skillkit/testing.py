@@ -143,6 +143,41 @@ class FakeBus:
         ]
 
 
+def unflagged_questions(messages: Any, allow: tuple = ()) -> list[str]:
+    """Spoken lines that end in a question mark but were not sent as questions.
+
+    `messages` is a bus that records (`FakeBus`) or the messages it recorded.
+    Such a line is a question the device does not listen after: either send it
+    with `expect_response=True`, or, when it is rhetorical, name it in `allow`
+    (the whole line, or a compiled pattern searched in it).
+    """
+    from thalovant_skillkit.speech import ends_in_question
+
+    if isinstance(allow, str):
+        raise TypeError("allow is a list of lines or patterns, not one string")
+    found: list[str] = []
+    for sent in getattr(messages, "emitted", messages):
+        if getattr(sent, "msg_type", None) not in FakeBus.SPEAK_TYPES:
+            continue
+        data = getattr(sent, "data", None) or {}
+        said = str(data.get("utterance") or "")
+        if data.get("expect_response") or not ends_in_question(said, data.get("lang")):
+            continue
+        if any(said == one if isinstance(one, str) else one.search(said) for one in allow):
+            continue
+        if said not in found:
+            found.append(said)
+    return found
+
+
+def assert_questions_flagged(messages: Any, allow: tuple = ()) -> None:
+    """Fail when a spoken question was sent without `expect_response`."""
+    found = unflagged_questions(messages, allow)
+    assert not found, (
+        "spoken without expect_response, so the device does not listen for an answer "
+        f"(allow a rhetorical line explicitly): {found!r}")
+
+
 class FakeRecordStore:
     """A `RecordStore` over an in-memory backend, for a skill's unit tests.
 

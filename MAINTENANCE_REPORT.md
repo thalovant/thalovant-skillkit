@@ -1,6 +1,6 @@
 ## 2026-12-07 — shared state, the connection gate and the rest of the repeats
 
-On `feat/owned-state-principal`, on top of `feat/shared-skill-helpers`: new modules `owned_state`, `schedule`, `principal`, `second_chance`, `request_location` and `direct_http`, with tests and reference entries. No existing module changes. No version bump, and no skill adopts them.
+On `feat/owned-state-principal`, first on top of `feat/shared-skill-helpers`, then merged with `main` after #89 was squash-merged and 0.43.1 released: new modules `owned_state`, `schedule`, `principal`, `second_chance`, `request_location` and `direct_http`, with tests and reference entries. No existing module changes. No version bump, and no skill adopts them.
 
 Compared with the copies on the same inputs: `second_chance` with the copies' English and French lists matched 100,000 generated sentences identically to the five copies; `schedule` matched 200,000 messages per skill except where a copy raised `OverflowError` on a huge integer; `request_location` matched the five City copies on 100,000 pairs; `principal` was compared on 300,000 messages per copy and differs only where it refuses (a connection name over 256 characters, or a fallback stamped with another skill). Removing or weakening `principal`'s conditions one at a time (36 ways) failed the tests in all but two, which change nothing. The module was written before its attack tests, not after.
 
@@ -17,10 +17,21 @@ Not verified: no skill has run with these, and no live hub, device or service wa
 - **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
 - **Actions Taken**: wrote the modules and tests on the branch and opened a pull request. Nothing was merged or released.
 - **Oversight**: the owner asked for the work; no person has reviewed the code yet.
+- **Merge with main**: Claude Opus 5.5 (`claude-opus-5-5`) merged `main` into the branch: every file the branch did not add is taken as `main` has it.
+
+## 2026-12-08 — 0.43.1, fixes to the question helpers
+
+An independent review of 0.43.0 and CodeRabbit's twelve open threads on #91 found that `answers` read numbers among the choices as ordinals ("four" among 2, 4, 6, 8 was the 8), took requests and refusals around a choice as that choice ("play Titanic", "not Titanic"), read French "oui non" as yes, and that `ask` resent an untrusted question card raw with its reminder and re-ask, could say a reminder twice, and could send two questions for one session out of order. Each was reproduced on 0.43.0 with the reviewer's probes, fixed in [answers.py](thalovant_skillkit/answers.py) and [ask.py](thalovant_skillkit/ask.py), and has a test that fails on 0.43.0. The word lists were not edited: the reader keeps a "no" from being taken off a yes, and the words of refusal are read from each language's "no" lines.
+
+A second independent review of the first fixes, and CodeRabbit on #92, found that they had gone too far and missed one leak. The cleaner let the words after an unclosed `<!--`, `<![CDATA[`, `<?xml` or `<!DOCTYPE` through (also in 0.43.0), and a later review found the last three still leaked when a `<` followed: each now runs to its own end (`-->` or `>`) or hides the rest of the text, on every path that cleans somebody else's words ([_outside.py](thalovant_skillkit/_outside.py)). Ordinary answers that 0.43.0 read ("the Titanic", "how about Titanic", "in 1999", "nineteen ninety nine") had become no answer: a short hand-written list of words around a choice is added for seven languages, and a year said in halves is read again. The refusal words had taken a bare "t", substrings in Chinese and Japanese, and words of the choice's own title ("no body" for Nobody, Spanish "frio"). The question was sent under the asker's lock, which could deadlock a skill that holds its own lock while it asks; it is now sent outside it. `speech_seconds` timed a `<sub alias>` and a malformed `<break>` differently from 0.43.0; it times them as 0.43.0 did. Number words are read from the answer lists where the hub's `ovos-number-parser` 0.31.8a1 reads nothing. The connector spec's speech vectors, copied into the tests by the first fix, were taken out again: the spec is private and this repository is public. The vector tests run where the spec is installed, as before. One CodeRabbit thread on #91 was not taken: `heard` silencing a question for the utterance that led to it ([AUDIT.md](AUDIT.md)).
+
+Verification: the whole suite, `-n 4`, gives 4147 passed, 82 skipped on Python 3.11 and on 3.14 with the lock file's dependencies, and 4148 passed, 81 skipped on Python 3.12 with the hub runtimes' pins (`ovos-number-parser` 0.31.8a1, `ovos-date-parser` 0.41.6a4, `ovos-workshop` 9.10.1a1). 0.43.0 gave 3949 passed, 82 skipped. With the spec installed, its 143 vector tests pass. ruff is clean. Pop Quiz be44806 (1847 passed, 25 skipped) and Twenty Questions da260cd (2031 passed, 94 skipped) give the same result for every test with 0.43.0 and this branch under the hub pins. The record tests that need Redis and PostgreSQL were skipped locally, as on 0.43.0. Not run on a hub, a device or a recogniser.
+
+AI use: Claude wrote it. A second independent review read the first fixes; the follow-up fixes had a third independent review, which found nothing to fix, before the release.
 
 ## 2026-12-07 — helpers the skills had each written
 
-On `feat/shared-skill-helpers`, on top of the review branch: new modules `outside_text`, `own_lines`, `place`, `turn`, `joining`, `cadence`, `settings_store`, `spoken` and `cards`, with tests and reference entries. No existing module changes. No version bump, and no skill adopts them: that needs a release and runtime images that carry it.
+On `feat/shared-skill-helpers`, first on top of the review branch, then merged with `main` after 0.43.0 (the review branch had been squash-merged as #88): new modules `outside_text`, `own_lines`, `place`, `turn`, `joining`, `cadence`, `settings_store`, `spoken` and `cards`, with tests and reference entries. No existing module changes. No version bump, and no skill adopts them: that needs a release and runtime images that carry it.
 
 Compared with the copies on the same inputs: `own_lines` reads 53,484 sentences exactly as the five current copies do; `matching_view`, `dialog_safe` and `spoken_int` gave the same answers as theirs; `speakable_long` matched the splitter copies except where a copy rewrites a written backslash-n, an arrow or a placeholder, or removes invisible characters for its redaction. Where `place`, `cadence`, `joining` and `clip` differ from a copy, the pull request says how.
 
@@ -31,12 +42,49 @@ Not verified: no skill has run with these, and no live hub, device or service wa
 - **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
 - **Actions Taken**: wrote the modules and tests on the branch and opened a pull request. Nothing was merged or released.
 - **Oversight**: the owner asked for the work; no person has reviewed the code yet.
+- **Merge with main**: Claude Opus 5.5 (`claude-opus-5-5`) merged `main` (0.43.0) into the branch: every file the branch did not add was taken as `main` has it, and this entry, the changelog's Unreleased section and the reference section were laid over `main`'s text.
+
+## 2026-12-07 — 0.43.0, question cards
+
+Added `display.choices` so a quiz question shows as a question and its answers. Fixed `Asker._send`: for a skill without its own `speak_to`, `display=` raised `TypeError`.
+
+Verification: 3977 passed, 54 skipped; ruff clean. Not seen on a device screen.
+
+AI use: Claude wrote it. No human review.
+
+## 2026-12-07 — 0.43.0, second review and playback timing
+
+Near misses: where the utterance and a choice share a first word of up to three letters, only the rest is compared ("the heating" was read as "The Wire"). Reminders are now timed from the device's `recognizer_loop:audio_output_end`, with the estimate as fallback (`Asker.played`).
+
+Verification: 3812 passed, 5 skipped, 1 failed (the records test that fails on `main`). Not run on a hub.
+
+AI use: Claude wrote and reviewed it (separate agents). No human review.
+
+## 2026-12-07 — 0.43.0, after review
+
+An independent AI review of the first version led to: reminders only for a client that declares `answer_window_ms`; reminder and closing line marked `meta.expect.idle`; a re-ask no longer reopens a question closed meanwhile, and never earns a second reminder; a whole utterance is read before any trimmed form (Chinese "yes" read as "repeat"); the answer-window near-miss threshold raised from 0.6 to 0.65 ("call mom" was taken as "Call of Duty"), and near misses score the whole utterance too.
+
+Verification: 3798 passed, 5 skipped, 1 failed (`test_records_api::test_redis_or_postgresql_win_over_the_api`, which fails on `main` too). Not run on a hub or device.
+
+AI use: Claude wrote and reviewed it (separate agents). No human has reviewed it.
+
+## 2026-12-07 — 0.43.0 questions, answers and silence
+
+The owner asked for conversation helpers: a voice satellite listens without a wake word after a question, but each skill hand-rolled its answer words, none could say "take your time", and a misheard answer got silence. Added [ask.py](thalovant_skillkit/ask.py) (`Asker`, `Patience`, expected answers, speech-time estimate, kit lines), [answers.py](thalovant_skillkit/answers.py) (strict reading and `near_miss`), `speech.ends_in_question` with a debug log in `speak_to`, `testing.assert_questions_flagged`. An `Asker` wraps its skill's own `default_shutdown` to close itself: a method on the base class was tried first and rejected by the guard in [test_skill_base.py](test/test_skill_base.py) that keeps framework names free. `answer_words/` is generated by [import-answer-words.py](scripts/import-answer-words.py) from Pop Quiz `70726fa` and Twenty Questions `14355c6`; no word in it was written or translated. The six English and French kit lines in `shared_dialog` are new text.
+
+Verification: see the results line below. Not verified: no satellite, hub, recogniser or voice; the wire contract was implemented from its description; the speech-time estimate was not measured against audio.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
+- **Actions Taken**: designed, wrote and tested the modules, data import and documentation in a worktree. Nothing was committed, pushed or released.
+- **Oversight**: the owner asked for the work; no person has reviewed the code or the new English and French lines.
 
 ## 2026-12-07 — what the review of 0.42.1 left open
 
 Done on `fix/review-2026-12-06`: the "SSML read by phoonnx" check accepts both French year spellings (checked with `ovos-date-parser` 0.41.6a4 and 15.0.0a1, `phoonnx` 1.96.2a2; no dependency pinned); a lookup with `timeout=None` gives `requests` 60 seconds; `post_json` refuses a reply over 2 MiB, with `max_bytes=` to ask for more; a hand-written `meta["display"]` is sent as written and warned about when a screen would likely drop it; documentation errors and gaps from the review. After a further CodeRabbit pass: `post_json` bounds the body of a redirect too; the hand-written card warning covers the visual shapes; the packaging check follows `namespaces = false` (compared with built wheels); two sentences in the changelog and README were wrong or too wide. Then, asked for before a release: a written `\\n` inside a tag is read as a break (it had kept the tag from being seen), `//host.tld` and `www。host` are broken, and a removed address leaves the words after a written break. Checked by tests, and by 200,000 generated strings against `13aa5f53` (no word lost, no bracket or scheme let through); nothing was connected to. thalovant-connector-spec carries its own copy of this cleaner and was not looked at. `www..evil.example` still passes `speakable`, but `tidy_sentence` no longer joins it into an address, so it was left.
 
-Left open: the URL guard accepts private cluster and pod addresses. Refusing them needs the platform to tell the kit its pod and Service ranges (and the node's own addresses), or an egress policy on every runtime; the guard was not changed and no address was connected to. A knowledge reply that arrives a byte at a time can still hold the background reader past the caller's deadline.
+Left open: the URL guard accepts private cluster and pod addresses. Refusing them needs the platform to tell the kit its pod and Service ranges (and the node's own addresses), or an egress policy on every runtime; the guard was not changed and no address was connected to. A knowledge lookup's background reader can still be held past the caller's deadline while the reply's headers are still arriving, and through an HTTPS proxy (TLS inside TLS); a lookup without a notice has no total deadline.
 
 Verification: the kit suite with real Redis 7 and PostgreSQL 16; `scripts/card-differential.py`; old and new modules mixed in one process. Not verified: no live hub, satellite or service.
 

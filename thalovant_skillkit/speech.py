@@ -365,6 +365,24 @@ def _warn_about_card(meta: dict | None) -> None:
         warn(meta)
 
 
+#: The marks a question can end in: Latin, fullwidth, Arabic, small, Greek and Ethiopic.
+_QUESTION_MARKS = ("?", "\uff1f", "\u061f", "\ufe56", "\u037e", "\u1367")
+#: What may close a sentence after its question mark: spaces, quotes, brackets.
+_CLOSERS = " \t\r\n\u00a0\u202f\u200e\u200f\"')]}\u00bb\u201d\u2019\u300d\u300f\uff09"
+
+
+def ends_in_question(text: object, lang: str | None = None) -> bool:
+    """Whether a spoken line ends in a question mark.
+
+    A Greek question is often written with ";", which counts when `lang` is Greek.
+    """
+    said = str(getattr(text, "plain", text) or "").rstrip(_CLOSERS)
+    marks = _QUESTION_MARKS
+    if str(lang or "").lower().split("-")[0] == "el":
+        marks = (*marks, ";")
+    return said.endswith(marks)
+
+
 def speak_to(
     skill: Any,
     message: Any,
@@ -430,6 +448,13 @@ def speak_to(
     # cost a message, and the reason should be the first thing reported.
     if bus_of(skill) is None:
         raise RuntimeError("speak_to needs a bus: this skill is not bound to one")
+    if not expect_response and ends_in_question(text, lang):
+        # Said, not changed: only the skill knows whether it wants an answer. The words are
+        # left out of the log: they may be about the person.
+        from ovos_utils.log import LOG
+
+        LOG.debug("%s said a line ending in a question mark without expect_response",
+                  owner or "a skill")
     if "display" not in (meta or {}):
         meta = _with_pending_card(meta)
     ours = _built_here((meta or {}).get("display"))  # asked before cleaning makes a copy

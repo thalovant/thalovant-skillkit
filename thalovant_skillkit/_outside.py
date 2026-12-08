@@ -336,18 +336,21 @@ def _tag_end(text: str, seen: str, source: Sequence[int], start: int,
                 and found.start() - 1 > at:
             return found.end()
         return -1
+    # A comment, a declaration or an instruction ends at its own end (`-->`, `>`), as a browser
+    # reads it: a `<` inside it starts nothing. Left unclosed, it hides the rest of the text from
+    # whatever reads it as markup, so it is taken off to the end, never left as words.
     if first == "!":
         if seen.startswith("<!--", start):
-            return comments.end(start + 4)
+            end = comments.end(start + 4)
+            return length if end < 0 else end
         if _DECLARATION.match(seen, at + 1):
-            found = _BRACKET.search(seen, at + 1)
-            return found.end() if found and found.group() == ">" else -1
+            end = seen.find(">", at + 1)
+            return length if end < 0 else end + 1
         return -1
     if first == "?":
-        found = _BRACKET.search(seen, at + 1)
-        if found and found.group() == ">" and seen[found.start() - 1] == "?" \
-                and at + 1 < length and seen[at + 1].isalpha():
-            return found.end()
+        if at + 1 < length and seen[at + 1].isalpha():
+            end = seen.find(">", at + 1)
+            return length if end < 0 else end + 1
         return -1
 
     here = _SPACE.match(seen, at).end()
@@ -1504,7 +1507,9 @@ def _network_paths(text: str) -> list[tuple[int, int, str]]:
     return [(source[match.start()], source[match.end() - 1] + 1, " ")
             for match in _NETWORK_PATH.finditer(seen)
             if not _INSIDE_A_PATH.match(text, max(0, source[match.start()] - 1),
-                                        source[match.start()])]
+                                        source[match.start()])
+            or _ENDS_IN_A_WRITTEN_BREAK.search(text, max(0, source[match.start()] - 2),
+                                               source[match.start()])]
 
 
 # "//host.tld", which a browser opens with the page's own scheme. After a colon it is a scheme's,

@@ -160,22 +160,36 @@ def _pieces(value: str, lang: str | None, size: int) -> str:
     return said
 
 
+#: Where a comment opens, also as a reference the cleaner reads back ("&lt;!--", "&#60;!--").
+_COMMENT_OPEN = re.compile(r"<!--|&(?:amp;)*(?:lt;?|#0*60;?|#x0*3c;?)!--", re.IGNORECASE)
+_GT = r"(?:>|&(?:amp;)*(?:gt;?|#0*62;?|#x0*3e;?))"
+#: Where a browser ends one: "-->", and also "--!>".
+_COMMENT_CLOSE = re.compile(rf"--!?{_GT}", re.IGNORECASE)
+#: A comment that ends as it opens: "<!-->" and "<!--->".
+_ABRUPT_CLOSE = re.compile(rf"-?{_GT}", re.IGNORECASE)
+
+
 def _without_comments(text: str) -> str:
-    """`text` without its closed HTML comments, taken out before it is cut into lines or pieces,
-    which would otherwise leave the two ends of one apart and its words to be read."""
-    if "<!--" not in text:
+    """`text` without its HTML comments, taken out before it is cut into lines or pieces,
+    which would otherwise leave the two ends of one apart and its words to be read. A
+    comment that is not closed, because it was written so or because the length bound cut
+    its end off, takes the rest of the text with it: a browser shows none of it either."""
+    if "<!--" not in text and "!--" not in text:
         return text
     kept: list[str] = []
     at = 0
     while True:
-        start = text.find("<!--", at)
-        end = text.find("-->", start + 4) if start >= 0 else -1
-        if end < 0:
+        start = _COMMENT_OPEN.search(text, at)
+        if start is None:
             kept.append(text[at:])
             return "".join(kept)
-        kept.append(text[at:start])
+        kept.append(text[at:start.start()])
+        end = (_ABRUPT_CLOSE.match(text, start.end())
+               or _COMMENT_CLOSE.search(text, start.end()))
+        if end is None:
+            return "".join(kept)
         kept.append(" ")
-        at = end + 3
+        at = end.end()
 
 
 #: What `str.splitlines` ends a line at.
@@ -328,6 +342,17 @@ def _shortened(text: str, room: int) -> str:
     return text[:room] if word and letters else text[:best]
 
 
+def _limit(limit: object, default: int | None) -> int | None:
+    """`limit` as a whole number of characters; the function's own default for what is no
+    number (a language tag given in its place, `float("inf")`), as `safety.speakable` does."""
+    if limit is None or isinstance(limit, bool):
+        return default if isinstance(limit, bool) else None
+    try:
+        return max(0, int(limit))  # type: ignore[call-overload]
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def speakable_long(value: object, limit: int | None = None, *, lang: str | None = None,
                    lines: bool = False) -> str:
     """The whole of a longer outside text as words; "" for anything that is not text.
@@ -336,17 +361,17 @@ def speakable_long(value: object, limit: int | None = None, *, lang: str | None 
     not cut a text that fit. A text that had to be cut ends with an ellipsis, and
     is cut between words: a number or a code too long for the limit is left out,
     never shortened.
-    `limit=None` cuts nothing short of `MAX_LONG_TEXT` characters. `lines=True`
-    keeps the line breaks and the indentation; otherwise the answer is one line.
-    `lang` is the language of the reply.
+    `limit=None` cuts nothing short of `MAX_LONG_TEXT` characters, of what was
+    written and of what is said. A limit that is no number is taken as None.
+    `lines=True` keeps the line breaks and the indentation; otherwise the answer is
+    one line. `lang` is the language of the reply.
     """
     if not isinstance(value, str):
         return ""
     value = str.__str__(value)
-    if limit is not None:
-        limit = max(0, int(limit))
-        if not limit:
-            return ""
+    limit = _limit(limit, None)
+    if limit is not None and not limit:
+        return ""
     ceiling = MAX_LONG_TEXT if limit is None else min(MAX_LONG_TEXT, max(4 * limit, _ROOM))
     fits = limit is not None and len(value) <= limit
     cut = len(value) > ceiling
@@ -367,6 +392,8 @@ def speakable_long(value: object, limit: int | None = None, *, lang: str | None 
     else:
         text = _one_line(" ".join(value.split()), lang)
     if limit is None:
+        if len(text) > MAX_LONG_TEXT:  # signs said in words ("<" as "less than") grew it
+            text, cut = _addresses_out(_shortened(text, MAX_LONG_TEXT - 1)).rstrip(), True
         return text + _ELLIPSIS if cut and not text.endswith(_ELLIPSIS) else text
     room = max(limit, min(len(text), 8 * limit)) if fits else limit
     if len(text) <= room and not cut:
@@ -380,16 +407,20 @@ def clean_data(value: object, limit: int = 500, *, lang: str | None = None,
                depth: int = MAX_DEPTH) -> object:
     """A JSON-like value from outside with its strings cleaned by `speakable_long`.
 
-    With `words=None`, every string is cleaned, and so is every key. With
-    `words`, only the strings found under those keys (also in a list under one)
-    are cleaned and everything else is left as written: name every key whose text
-    is spoken or shown, because the others are not safe to say. Numbers, booleans
-    and None are kept, tuples come back as lists, and anything else, or anything
-    deeper than `depth`, is None. One key given as a string is a `TypeError`.
+    With `words=None`, every string is cleaned, and every key is looked at: a key
+    that cleaning would change is left out with its value, so `"<b>title</b>"` cannot
+    take the place of `"title"`. With `words`, only what is under those keys (a
+    string, or every string and key of a list or dictionary there) is cleaned and
+    everything else is left as written: name every key whose text is spoken or
+    shown, because the others are not safe to say. Numbers, booleans and None are
+    kept, tuples come back as lists, and anything else, or anything deeper than
+    `depth`, is None. One key given as a string is a `TypeError`. A limit that is
+    no number is taken as 500.
     """
     if isinstance(words, (str, bytes)):
         raise TypeError("words is a collection of keys, such as {'title'}, not one string")
     wanted = None if words is None else frozenset(words)
+    limit = _limit(limit, 500)
 
     def read(item: object, chosen: bool, level: int) -> object:
         if item is None or isinstance(item, (bool, int, float)):
@@ -403,9 +434,13 @@ def clean_data(value: object, limit: int = 500, *, lang: str | None = None,
         if isinstance(item, (list, tuple)):
             return [read(entry, chosen, level + 1) for entry in item]
         if isinstance(item, dict):
-            if wanted is None:
-                return {speakable_long(str(key), 120, lang=lang): read(entry, True, level + 1)
-                        for key, entry in item.items()}
+            if chosen:
+                kept = {}
+                for key, entry in item.items():
+                    written = str(key)
+                    if written not in kept and speakable_long(written, 120, lang=lang) == written:
+                        kept[written] = read(entry, True, level + 1)
+                return kept
             return {key: read(entry, key in wanted, level + 1) for key, entry in item.items()}
         return None
 
@@ -454,10 +489,12 @@ def dialog_safe(value: object, limit: int | None = _ROOM, *, lang: str | None = 
     cleaned again until it holds none, because taking one out brings together
     what the cleaner saw apart. A skill's own `str` subclass is text like any
     other. What is not text (a number), and an `ssml.Speech` (a spelled-out
-    code), is returned as it is, so it must not hold outside text.
+    code), is returned as it is, so it must not hold outside text. A limit that
+    is no number (a language tag in its place) is taken as 2400.
     """
     if not isinstance(value, str) or _kit_markup(value):
         return value
+    limit = _limit(limit, _ROOM)
     said = speakable_long(value, limit, lang=lang, lines=lines)
     for _ in range(4):
         bare = _DIALOG_MARKS.sub("", said).replace("|", " ").replace("://", " ")

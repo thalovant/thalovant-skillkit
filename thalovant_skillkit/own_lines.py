@@ -34,6 +34,8 @@ from typing import NamedTuple
 
 from ovos_spec_tools import expand
 
+from ._casing import casefold
+
 #: Languages written without spaces between words.
 WORDLESS = frozenset({"ja", "zh", "th", "lo", "km", "my", "bo"})
 #: Languages that write a case ending onto a name ("서울의", "Bakıda",
@@ -50,6 +52,17 @@ SLOT_MAX = 32
 VALUE = rf"(\S(?:.{{0,{SLOT_MAX - 2}}}?\S)?)"
 #: The words a line itself says. "{x} 吗" would otherwise take any question.
 LITERAL_MIN = 2
+#: A line with more slots than this is left to Padatious: each slot multiplies the
+#: ways a sentence can be read ("{a}の{b}の{c}の{d}の{e}の{f}" took half a minute).
+SLOTS_MAX = 4
+#: A sentence longer than this is no request a line says, and is not read.
+SAID_MAX = 500
+
+#: Scripts written without spaces: Thai, Lao, Tibetan, Myanmar, Khmer, kana, CJK.
+_NO_SPACE = ("[\u0e00-\u0fff\u1000-\u109f\u1780-\u17ff\u3000-\u30ff\u3400-\u4dbf"
+             "\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003ffff]")
+_IN_NO_SPACE = re.compile(_NO_SPACE)
+_BETWEEN_NO_SPACE = re.compile(f"(?<={_NO_SPACE}) (?={_NO_SPACE})")
 
 
 class Restated(NamedTuple):
@@ -77,20 +90,41 @@ def gated(lang: str | None) -> bool:
     return _primary(lang) in WORDLESS | SUFFIXING
 
 
-def _normalise(text: str, folded: bool) -> str:
+def _normalise(text: str, folded: bool, lang: str | None = None) -> str:
     text = unicodedata.normalize("NFKC", text or "")
     if folded:
-        # Casefolding "İ" leaves "i" plus a combining dot, which a lowercase
-        # "istanbul" never has.
-        text = text.casefold().replace("̇", "")
+        # Turkish "IŞIĞINI" is "ışığını", and "İstanbul" folds to "istanbul" everywhere.
+        text = casefold(text, lang)
     kept = (c if c.isalnum() or c.isspace() or unicodedata.category(c).startswith("M") else " "
             for c in text)
     return " ".join("".join(kept).split())
 
 
-def words(text: str) -> str:
-    """Case-folded, punctuation as space, one space between words."""
-    return _normalise(text, folded=True)
+def words(text: str, lang: str | None = None) -> str:
+    """Case-folded for `lang`, punctuation as space, one space between words."""
+    return _normalise(text, folded=True, lang=lang)
+
+
+def _squeezed(text: str) -> str:
+    """`text` without the spaces between two letters of a script written without them:
+    a recogniser may put some there. A space beside a Latin name stays ("Bohemian Rhapsody")."""
+    return _BETWEEN_NO_SPACE.sub("", text)
+
+
+def _tight(literal: str) -> str:
+    """What a line says, as a pattern, in a language written without spaces: a space may
+    be there or not wherever the script changes ("播放BBC新闻", "播放 BBC 新闻")."""
+    out = []
+    for index, char in enumerate(literal):
+        if char == " ":
+            out.append(r"\s?")
+            continue
+        out.append(re.escape(char))
+        following = literal[index + 1:index + 2]
+        if following.strip() and (bool(_IN_NO_SPACE.match(char))
+                                  != bool(_IN_NO_SPACE.match(following))):
+            out.append(r"\s?")
+    return "".join(out)
 
 
 def _sentences(line: str) -> list[str]:
@@ -114,16 +148,25 @@ def _locale(locale_dir: str, lang: str) -> str | None:
     return names.get((lang or "").replace("_", "-").casefold())
 
 
-def _compile(sentence: str, tight: bool) -> tuple[re.Pattern, tuple[str, ...], int] | None:
+def _compile(sentence: str, tight: bool,
+             lang: str | None = None) -> tuple[re.Pattern, tuple[str, ...], int] | None:
     """The pattern for one expanded line, its slot names and how much it says."""
     pieces = SLOT.split(sentence)
     names = tuple(pieces[1::2])
-    literals = [words(piece).split() for piece in pieces[0::2]]
-    if tight:
-        literals = [["".join(said)] if said else [] for said in literals]
+    if len(names) > SLOTS_MAX:
+        return None
+    literals = [words(piece, lang).split() for piece in pieces[0::2]]
     literal = sum(len(word) for said in literals for word in said)
     if literal < LITERAL_MIN:
         return None
+    if tight:
+        pattern = ""
+        for index, said in enumerate(literals):
+            if said:
+                pattern += (r"\s?" if index else "") + _tight(_squeezed(" ".join(said)))
+            if index < len(names):
+                pattern += (r"\s?" if pattern else "") + VALUE
+        return re.compile(pattern), names, literal
     # Spaced languages: only the word right after a slot may be written onto
     # it, and only in a line that says more than that word.
     glued = [bool(literals[index + 1]) and sum(map(len, literals)) >= 2
@@ -134,10 +177,10 @@ def _compile(sentence: str, tight: bool) -> tuple[re.Pattern, tuple[str, ...], i
     for index, said in enumerate(literals):
         if said:
             if index:
-                pattern += "" if tight else (r"\s*" if glued[index - 1] else r"\s+")
-            pattern += ("" if tight else r"\s+").join(re.escape(word) for word in said)
+                pattern += r"\s*" if glued[index - 1] else r"\s+"
+            pattern += r"\s+".join(re.escape(word) for word in said)
         if index < len(names):
-            if pattern and not tight:
+            if pattern:
                 pattern += r"\s+"
             pattern += VALUE
     return re.compile(pattern), names, literal
@@ -167,7 +210,7 @@ def _patterns(
             except Exception:  # noqa: BLE001 - OVOS skips a malformed line too
                 continue
             for sentence in sentences:
-                compiled = _compile(sentence, tight)
+                compiled = _compile(sentence, tight, lang)
                 if compiled is not None:
                     found.append((intent, *compiled, sentence))
     return tuple(found)
@@ -185,7 +228,7 @@ def _blacklist(locale_dir: str, lang: str, intent: str) -> tuple[str, ...]:
             line = raw.strip()
             if line and not line.startswith("#"):
                 try:
-                    phrases.extend(words(sentence) for sentence in _sentences(line))
+                    phrases.extend(words(sentence, lang) for sentence in _sentences(line))
                 except Exception:  # noqa: BLE001 - a malformed line keeps nothing away
                     continue
     return tuple(phrase for phrase in phrases if phrase)
@@ -194,7 +237,7 @@ def _blacklist(locale_dir: str, lang: str, intent: str) -> tuple[str, ...]:
 def _blacklisted(text: str, lang: str, locale_dir: str, intent: str) -> bool:
     for phrase in _blacklist(locale_dir, lang, intent):
         if wordless(lang):
-            if phrase.replace(" ", "") in text:
+            if phrase.replace(" ", "") in text.replace(" ", ""):
                 return True
         elif re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text):
             return True
@@ -209,16 +252,20 @@ def _fill(sentence: str, slots: dict) -> str:
 def restate(utterance: str, lang: str, locale_dir: Path | str) -> Restated | None:
     """The line that says `utterance`, what each slot read, and the line filled in.
 
-    When several lines fit, the one that spells out most of the sentence wins.
+    When several lines fit, the one that spells out most of the sentence wins; of
+    lines that spell out as much, the first (by file name, then line). A sentence of
+    more than `SAID_MAX` characters is not read.
     """
-    if not gated(lang):
+    if not gated(lang) or not isinstance(utterance, str):
         return None
-    text = words(utterance)
+    text = words(utterance, lang)
+    if len(text) > SAID_MAX:
+        return None
     # The same text with its case kept, for the slot values, when folding
     # did not change its length ("ß" becomes "ss").
     plain = _normalise(utterance, folded=False)
     if wordless(lang):
-        text, plain = text.replace(" ", ""), plain.replace(" ", "")
+        text, plain = _squeezed(text), _squeezed(plain)
     if len(plain) != len(text):
         plain = text
     best = None
@@ -252,7 +299,12 @@ def phrasings(message) -> list[str]:
     """
     data = getattr(message, "data", None) or {}
     found = []
-    for value in [data.get("utterance"), *(data.get("utterances") or [])]:
+    others = data.get("utterances") or []
+    if isinstance(others, str):  # one phrasing, not a list of its letters
+        others = [others]
+    elif not isinstance(others, (list, tuple)):
+        others = []
+    for value in [data.get("utterance"), *others]:
         if isinstance(value, str) and value.strip() and value.strip() not in found:
             found.append(value.strip())
     return found

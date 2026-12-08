@@ -1,0 +1,199 @@
+{
+ "choice_1": [
+  "pertama",
+  "yang pertama",
+  "nombor satu",
+  "nombor 1",
+  "satu",
+  "1"
+ ],
+ "choice_2": [
+  "kedua",
+  "yang kedua",
+  "nombor dua",
+  "nombor 2",
+  "dua",
+  "2"
+ ],
+ "choice_3": [
+  "ketiga",
+  "yang ketiga",
+  "nombor tiga",
+  "nombor 3",
+  "tiga",
+  "3"
+ ],
+ "choice_4": [
+  "keempat",
+  "yang keempat",
+  "nombor empat",
+  "nombor 4",
+  "empat",
+  "4",
+  "terakhir",
+  "yang terakhir"
+ ],
+ "dont_know": [
+  "tak tahu",
+  "tidak tahu",
+  "saya tak tahu",
+  "entah",
+  "tak pasti",
+  "saya tak pasti",
+  "saya mengalah",
+  "bagi tahu jawapannya",
+  "apa jawapannya"
+ ],
+ "filler": [
+  "eh",
+  "em",
+  "hmm",
+  "mmm",
+  "erm",
+  "jadi",
+  "haa",
+  "alamak"
+ ],
+ "letter_1": [
+  "a",
+  "jawapan a",
+  "pilihan a"
+ ],
+ "letter_2": [
+  "b",
+  "bi",
+  "jawapan b",
+  "pilihan b"
+ ],
+ "letter_3": [
+  "c",
+  "si",
+  "jawapan c",
+  "pilihan c"
+ ],
+ "letter_4": [
+  "d",
+  "di",
+  "jawapan d",
+  "pilihan d"
+ ],
+ "no": [
+  "tidak",
+  "tak",
+  "bukan",
+  "tidak tidak",
+  "bukan dia",
+  "salah",
+  "langsung tidak",
+  "langsung tak",
+  "sama sekali tidak",
+  "tentu tidak",
+  "tentu bukan",
+  "tak ada",
+  "tiada",
+  "tidak boleh",
+  "tak boleh",
+  "tak pernah",
+  "mana ada"
+ ],
+ "not_an_answer": [
+  "pukul berapa",
+  "cuaca",
+  "suhu",
+  "pemasa",
+  "penggera",
+  "kelantangan",
+  "kuatkan",
+  "perlahankan",
+  "mainkan lagu",
+  "mainkan muzik",
+  "radio",
+  "berita",
+  "hidupkan",
+  "pasang",
+  "matikan",
+  "tutup",
+  "hentikan",
+  "tetapkan",
+  "beritahu",
+  "cari",
+  "buka",
+  "kejutkan",
+  "ingatkan",
+  "telefon",
+  "jeda"
+ ],
+ "prefix": [
+  "jawapannya",
+  "jawapan saya",
+  "saya rasa",
+  "rasanya",
+  "mungkin",
+  "agaknya",
+  "pasti",
+  "saya pilih",
+  "pilih",
+  "eh",
+  "emm",
+  "hmm",
+  "okey",
+  "baiklah"
+ ],
+ "repeat": [
+  "ulang",
+  "ulang semula",
+  "ulang soalan",
+  "ulang pilihan",
+  "sekali lagi",
+  "apa dia",
+  "hah",
+  "apa",
+  "soalan tadi apa",
+  "pilihan apa tadi"
+ ],
+ "skip": [
+  "langkau",
+  "langkau soalan ini",
+  "seterusnya",
+  "skip"
+ ],
+ "stop": [
+  "cukup",
+  "dah cukup",
+  "berhenti",
+  "tamat",
+  "hentikan kuiz",
+  "tak mahu main lagi",
+  "tak payah tanya lagi",
+  "kita berhenti di sini"
+ ],
+ "suffix": [
+  "lah",
+  "kot",
+  "rasanya",
+  "mungkin",
+  "ya"
+ ],
+ "yes": [
+  "ya",
+  "ye",
+  "ya ya",
+  "betul",
+  "benar",
+  "memang",
+  "memang betul",
+  "sudah tentu",
+  "tentu",
+  "pasti",
+  "betul tu",
+  "tepat",
+  "tepat sekali",
+  "yalah",
+  "dia",
+  "ada",
+  "boleh",
+  "ya ada",
+  "kena",
+  "bingo"
+ ]
+}

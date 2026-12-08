@@ -2796,7 +2796,7 @@ wheels = [
 
 [[package]]
 name = "thalovant-skillkit"
-version = "0.42.1"
+version = "0.43.1"
 source = { editable = "." }
 dependencies = [
     { name = "babel" },

@@ -12,3 +12,8 @@ Next step: validate a denied generic music request followed by the News reply on
 - **Proposal:** ship `chart.rfwtxt`, `stat.rfwtxt` and the others in thalovant-screen's widget library and let `display.chart(...)` default to them.
 - **Impact:** the same card on the wall screen and in the browser.
 
+## Move skills onto `answers` and review the kit lines (2026-12-07)
+
+- **Problem:** Pop Quiz and Twenty Questions still parse with their own copies of the words, and `ask` lines exist in English and French only.
+- **Proposal:** replace the skills' parsers with `answers.choice_index` and `reply_kind` (compare answer by answer first), and have `take_your_time`, `lapse` and `didnt_catch` written for more languages by the same review the skills' locales get.
+- **Impact:** one vocabulary to correct, and patience in every language.

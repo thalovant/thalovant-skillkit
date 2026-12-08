@@ -617,8 +617,10 @@ a card changed after it was built) is found as the card is attached
 (`card.check()` says why): the card is left off with a warning and the words
 are sent. A row with a blank label is left out of the card. An entry written
 into `meta["display"]` by hand is sent as written: the speak path only logs a
-warning when a screen would likely drop or change it, so pass `display=card`
-instead. A screen may also show less of a card than it holds (thalovant-screen
+warning when a screen would likely drop it, cut a figure or change a visual
+card's numbers, so pass `display=card` instead. It does not warn about all a
+screen trims: a title, subtitle, body or label that is too long, rows past the
+twelfth, buttons past the fourth, a `ttl` over a day. A screen may also show less of a card than it holds (thalovant-screen
 0.3.2 draws five days of a weather card). `lang` names
 the card's language for the screen's typography; the satellite drops a value
 that is not a language tag.
@@ -662,28 +664,28 @@ Things several skills had each written, in modules of their own: import them fro
 
 `safety.speakable` cleans one line of at most 2400 characters. These use it for the rest. As there, the second argument is the limit and the language is named (`lang=`). An address that only two pieces side by side, or a tidied sentence (`www..host`), would spell is removed too.
 
-- `speakable_long(value, limit=None, *, lang=None, lines=False)`: the whole of a longer text, cleaned in pieces. `limit` bounds what was written, and a cut ends with an ellipsis. A cut falls between words: a number, an address or a code too long for the limit is left out rather than shortened, so a value that is one such token comes out as the ellipsis alone. Without a limit, nothing past 100,000 characters is read. `lines=True` keeps line breaks and indentation. Closed HTML comments are removed first, and so is any tag that the lines or pieces would otherwise cut in two. A written backslash-n is a break unless a small letter follows it (`C:\new` stays).
-- `clean_data(value, limit=500, *, lang=None, words=None, lines=False, depth=8)`: every string and key of a JSON-like value. With `words={...}`, only the strings under those keys; the others are left exactly as the server sent them. One key given as a string is a `TypeError`.
+- `speakable_long(value, limit=None, *, lang=None, lines=False)`: the whole of a longer text, cleaned in pieces. `limit` bounds what was written, and a cut ends with an ellipsis. A cut falls between words: a number, an address or a code too long for the limit is left out rather than shortened, so a value that is one such token comes out as the ellipsis alone. Without a limit, nothing past 100,000 characters is read, and no more than that is said (a sign said in words makes a text longer). A limit that is no number (a language tag passed in its place) is taken as the default, as `safety.speakable` does. `lines=True` keeps line breaks and indentation. HTML comments are removed first, and a comment that is not closed (written so, or with its end past the length bound) takes the rest of the text with it, also when written as `&lt;!--`; and so is any tag that the lines or pieces would otherwise cut in two. A written backslash-n is a break unless a small letter follows it (`C:\new` stays).
+- `clean_data(value, limit=500, *, lang=None, words=None, lines=False, depth=8)`: every string of a JSON-like value. A key that cleaning would change is left out with its value, so `"<b>title</b>"` cannot take the place of `"title"`; of two keys that read the same (`1` and `"1"`), the first is kept. With `words={...}`, only what is under those keys is cleaned (a string, or all of a list or dictionary there); the others are left exactly as the server sent them. One key given as a string is a `TypeError`.
 - `matching_view(text)`: invisible characters out, then NFKC, for a skill's own checks. Not for speaking. Reads 100,000 characters.
-- `dialog_safe(value, limit=2400, *, lang=None, lines=False)`: a cleaned value without `( ) [ ] { } |`, which OVOS's dialog renderer expands. A `str` subclass of a skill's own is cleaned like any text. What is not text, and an `ssml.Speech`, is returned as it is.
+- `dialog_safe(value, limit=2400, *, lang=None, lines=False)`: a cleaned value without `( ) [ ] { } |`, which OVOS's dialog renderer expands. A `str` subclass of a skill's own is cleaned like any text. What is not text, and an `ssml.Speech`, is returned as it is. A limit that is no number is taken as 2400.
 
 None of them redacts secrets.
 
 ### A skill's own lines: `own_lines`
 
-Padatious cannot read a slotted line in Japanese, Chinese or Thai, or where a case ending is written onto the name. `restate(utterance, lang, locale_dir)`, `match`, `restate_message`, `match_message`, `as_intent(message, found)`, `phrasings`, `gated(lang)` and `wordless(lang)` read the sentence against the skill's own `.intent` lines and `.blacklist` files. `locale_dir` is the skill's.
+Padatious cannot read a slotted line in Japanese, Chinese or Thai, or where a case ending is written onto the name. `restate(utterance, lang, locale_dir)`, `match`, `restate_message`, `match_message`, `as_intent(message, found)`, `phrasings`, `gated(lang)` and `wordless(lang)` read the sentence against the skill's own `.intent` lines and `.blacklist` files. `locale_dir` is the skill's. Where words are written without spaces, a space a recogniser put between two of their letters is ignored, and one beside a Latin name is kept ("播放 Bohemian Rhapsody" gives `Bohemian Rhapsody`). Turkish and Azerbaijani capitals fold as those languages write them ("IŞIĞINI" is "ışığını"). A line with more than four slots, and a sentence over 500 characters, are not read. Of two lines that spell out as much, the first (by file name, then line) wins.
 
 ### Where the speaker is: `place`
 
 `timezone_of(message_or_context, *, setting=None, env="THALOVANT_DEFAULT_TIMEZONE")` returns a `ZoneInfo` and never raises. The order:
 
 1. `context.timezone`, then `context.tz`;
-2. the time zone of an attached location, the browser's first (`locations_of`), then `session.timezone` or `session.tz`;
+2. the time zone of the best attached location, the browser's first (`locations_of`). Only the best one: when it names no zone, a location below it is somewhere else and is not asked. Then `session.timezone` or `session.tz`;
 3. `setting`, the skill's operator setting, then the environment variable;
-4. the hub's configured location;
+4. the hub's configured location. `ovos-bus-client` writes it into every session it starts, so an attached location that is the hub's own (the same point, no other zone) counts here, not at step 2;
 5. UTC.
 
-The location `ovos-config` ships (Lawrence, Kansas) counts as no location at every step (`is_packaged_location`). `location_of(source, *, setting=None)` gives the best location itself, or None; `hub_location()` the hub's. Its `setting` is a location dictionary; a zone name there is passed over with a warning. A request's location is the client's own word: use it for a forecast or a clock, never to decide who is asking.
+The location `ovos-config` ships (Lawrence, Kansas) counts as no location at every step, whatever zone it names (`is_packaged_location`): a hub that changed only its time zone is still at the placeholder's point. A zone set there that is not the placeholder's own is still read: a satellite's at step 2 (its owner set only the time zone, and the coordinates stayed Lawrence's), the hub's at step 4. `location_of(source, *, setting=None)` gives the best location itself, or None, in the same order (the hub's own after `setting`). There is no lookup from coordinates to a zone, so when the best location names no zone, `location_of` gives that location and `timezone_of` goes on down the list: to the session's zone, `setting`, the environment variable, and else the hub's zone, which may be another place's; `hub_location()` the hub's. Its `setting` is a location dictionary; a zone name there is passed over with a warning. A request's location is the client's own word: use it for a forecast or a clock, never to decide who is asking.
 
 A skill that moves to `place` can answer differently than before, so check these when adopting it. This table is from the skills as they stood in December 2026.
 
@@ -700,13 +702,15 @@ Pass `message.data` in yourself where a client sends it there.
 - `session_id(message_or_context, *, default=None)`: `context["session"]["session_id"]`, never `site_id` or `source`.
 - `first_utterance(message, accepts)`: the first transcription the predicate takes. Use it in both `can_answer` and the handler, so a claimed turn is not dropped.
 
+`ask.Asker.session_key` reads the same field for the Asker's own bookkeeping and answers `"default"` where there is none; `session_id` answers `default`, None unless you pass one.
+
 ### Small things
 
-- `joining.list_text(items, lang, *, style="and")`: "A, B and C" or, with `style="or"`, "A, B or C", with CLDR's patterns. American English has the serial comma.
-- `cadence.repeat_cadence(utterance, aliases, lang)`: which `(canonical, alias)` the sentence says. An alias is whole words, so a table lists every form it means, plurals and case endings included.
-- `settings_store.persist_settings(skill)`: writes the settings if their file does not hold them, and answers whether it does now. Call it after changing a list or dictionary inside them, which OVOS does not notice. It reads the file, so a write by OVOS or an edit by hand is seen.
-- `spoken.spoken_int(value, lang, *, resources=None)` and `spoken.parser_lang(lang, resources=None)`: pass the skill's `SkillResources` so the parser reads the language the skill answers in.
-- `cards.clip(value, limit)` for a card field, and `cards.try_card(build, *args, **kwargs)`, which gives None instead of raising.
+- `joining.list_text(items, lang, *, style="and")`: "A, B and C" or, with `style="or"`, "A, B or C", with CLDR's patterns. American English has the serial comma. One string is a `TypeError`, not a list of its letters.
+- `cadence.repeat_cadence(utterance, aliases, lang)`: the canonical name of the repetition the sentence says, from the skill's `(canonical, alias)` pairs, or `""`. Capitals fold as the language writes them (Turkish "HAFTALIK"), and hyphens and runs of spaces count as one space. An alias is whole words, so a table lists every form it means, plurals and case endings included. The longest alias wins and a shorter one is not read inside it. Where words are written without spaces only the table can say where a word ends: 毎日 ("every day") is inside 毎日曜日 ("every Sunday"), so a Japanese table lists 毎日曜日 too, with a canonical name of `""` when the skill has no repetition for it.
+- `settings_store.persist_settings(skill)`: writes the settings if their file does not hold them, and answers whether it does now. Call it after changing a list or dictionary inside them, which OVOS does not notice. It compares with the file, so a write by OVOS is seen. An edit by hand that OVOS has not read back yet is not: when the file differs, what is in memory is written over it.
+- `spoken.spoken_int(value, lang, *, resources=None)` and `spoken.parser_lang(lang, resources=None)`: pass the skill's `SkillResources` so the parser reads the language the skill answers in. Accents are kept ("vinte e três" is 23); a fraction ("half", "2.5") or more than 18 digits is None.
+- `cards.clip(value, limit)` for a card field (direction controls left out; judged by code points, a cut does not fall inside a flag, emoji joined by U+200D, a letter and its accents, a consonant cluster written with a virama, or a Hangul syllable written in jamo), and `cards.try_card(build, *args, **kwargs)`, which gives None instead of raising. `display.choices` cuts its own title, so `clip` is for the fields of the other builders.
 
 ### A person's list: `owned_state`
 
@@ -785,6 +789,98 @@ This helper does not validate that the default itself lies in the band;
 An already registered handler is left alone, including its existing priority;
 calling it again does not move that handler to a new rung.
 
+## Questions and answers
+
+New in 0.43.0: `thalovant_skillkit.ask` (asking, and silence) and `thalovant_skillkit.answers` (what the reply means). Both are imported by name, not from the package root.
+
+### Asking
+
+```python
+from thalovant_skillkit.ask import Asker, Patience, line
+
+class CoinSkill(ThalovantConversationalSkill):
+    def initialize(self):
+        super().initialize()
+        self.asker = Asker(self)
+
+    def handle_start(self, message):
+        lang = self.lang_of(message)
+        self.asker.ask(message, self.dialog("heads.or.tails", lang),
+                       answers=("heads", "tails"),
+                       patience=Patience(reminder=line("take_your_time", lang),
+                                         lapse=line("lapse", lang)))
+
+    def converse(self, message):
+        ...                          # read the answer
+        self.asker.answered(message)
+```
+
+`Asker.ask(message, text, answers=, lang=, written=, meta=, untrusted=, display=, patience=)` sends the line with `expect_response`, so the device listens without a wake word, and remembers it for the session (`pending(message)` returns a `Question`). `message` is the utterance that led to the question. The rest is `speak_to`'s.
+
+On the wire:
+
+| Field | Meaning |
+| :--- | :--- |
+| `data.expect_response` | The line is a question. |
+| `data.meta["expect"] = {"answers": [...]}` | Phrases the player is likely to say, for the device's recogniser: at most 12, each at most 60 characters. Each is cleaned as outside text; an over-long one is left out, not cut. Only on questions. Other `meta` is kept, `thalovant_untrusted` included. |
+| `data.meta["expect"]["idle"] = true` | A reminder or a closing line, worth saying only to a silent room. |
+| `context["answer_window_ms"] = 15000` | Set by a device that will listen for an answer, and for how long; read it with `ask.answer_window(message)`. |
+| `context["answering"] = true` | Set by the device on an utterance heard in the window after a question; read it with `ask.answering(message)`. A client can write it, so use it to tune behaviour and never to allow anything. |
+
+`expect_meta(answers, lang, meta)` builds that `meta` for a skill that sends its question another way.
+
+### Silence
+
+`Patience(reminder=, lapse=, window=None, margin=3.0, everywhere=False)` is opt-in, and applies to a client that declares it will listen: `context["answer_window_ms"]` (1000 to 30000) on the utterance, read with `ask.answer_window(message)`. A chat client, or a device that declares none, gets the question and no reminder; `everywhere=True` reminds those too. Both lines carry `meta["expect"]["idle"] = true`, so a device that has heard somebody since can drop them unsaid. When nothing is heard from the session, the reminder is said once, as a question with the same expected answers and forwarded from the same originating message; if that also meets silence, the lapse line is said, not as a question. There is never a second reminder. Either line may be None, a string, a `Line(text, written, meta, untrusted)`, or a function called when it is due that returns one of those; a reminder function returning None means the question no longer stands, and nothing more is said. Functions run on a timer thread and should not block.
+
+A device that sends `recognizer_loop:audio_output_end` for the session restarts the wait from the real end of the words (an end heard before half the estimated speech is taken for an earlier line's). Until then, and for a device that sends none, the delay is an estimate: the characters at 14 per second (6 for Japanese, Chinese, Korean and Thai scripts), plus the `<break>` pauses (of a `Speech`, or of a plain string that is sent as markup; a plain string is otherwise counted character by character as written, and `untrusted` words as cleaned, with no pause), plus `window` (None: the device's declared one, or 15 s), plus `margin`, and never over 180 s.
+
+Reminders end on any utterance from the session (the kit follows `recognizer_loop:utterance` and the spec topic), on `mycroft.stop` or `ovos.stop`, on a new question, on `answered` or `cancel`, and on `close`. Unloading the skill closes its askers (the asker wraps that skill's `default_shutdown`). They are timers in the skill's process: a restart forgets them. One question is kept per session, 256 sessions and ten minutes by default.
+
+`ask.line(name, lang)` gives the kit's own `take_your_time`, `lapse` and `didnt_catch`. They exist in English and French only and have not been reviewed by a second person; every other language gets None, never English.
+
+### One re-ask
+
+`may_reask(message)` is true while the session's question has not been asked again; it changes nothing, so `can_converse` may call it. `reask(message, text)` asks it again once, with the same answers and patience, and returns None afterwards.
+
+A card asked with `untrusted=True`, or with `meta={"thalovant_untrusted": True}`, is kept as it was sent, cleaned (with the mark alone, the first send shows the card as the skill built it: clean it first), and a reminder or a re-ask that shows it again carries `thalovant_untrusted`, whatever its own words are.
+
+The question is sent outside the asker's lock, so a skill whose `speak_to` takes the skill's own lock does not deadlock against another of its threads that holds that lock and calls the asker. A reminder is still sent while the asker holds its lock: a skill whose `speak_to` waits for a lock must not hold that lock while it calls `ask`, `reask`, `heard` or `pending` from another thread, or a reminder due at that moment waits for it and it waits for the reminder. When questions for one session are asked at once, the asker keeps the one whose sending finished last (with its patience; one that said nothing changes nothing), which is the one the device most likely heard last; handlers start in the order messages arrive but are not guaranteed to finish in it.
+
+### Reading the reply
+
+| Function | Reads |
+| :--- | :--- |
+| `answers.reply_kind(utterance, lang, kinds)` | `stop`, `repeat`, `skip`, `dont_know`, `yes`, `no`. Pass only the kinds your question has a use for. |
+| `answers.yes_no(utterance, lang)` | True, False or None. |
+| `answers.choice_index(utterance, choices, lang, years=False)` | A letter, ordinal, number or the text of a choice, from 0. A choice may be a tuple of ways to say it. |
+| `answers.near_miss(utterance, lang, choices, phrases=, answering=)` | Probably an answer, misheard or ambiguous. |
+| `answers.words(kind, lang)`, `answers.phrase(kind, lang)` | The words themselves, for `answers=`. |
+
+An answer or control has to be the whole utterance, give or take hesitations, "I think it's" and "please" (the language's own answer prefixes and suffixes): "set a timer for five minutes" and "stop the music" read as nothing, and so do "play Titanic", "who directed Titanic", "turn off the office lights" and "not Titanic". Around a choice, English, French, German, Spanish, Italian, Portuguese and Dutch also take a short hand-written list of the words people put there ("the", "yeah", "of course", "how about", "my guess is", "the movie", "isn't it"; "in" and "the year" before a year), so "the Titanic" and "how about Titanic" are Titanic. A misheard choice still counts when it is close enough (0.85 alike, and 0.1 ahead of the next) and holds no word of refusal the choice does not hold ("not", "pas": a one-word "no" line of the language, or a word at least a quarter of its longer "no" lines share, of two letters or more). A refusal word that is part of a word of the choice, or close to one, is no refusal ("no body" is Nobody, Spanish "frio" is "A sangre fría"); in Chinese and Japanese a refusal counts only at the start of the reply. A yes or a no never loses a word of a "no" as a courtesy: French "oui, non" is neither.
+
+`choice_index` reads a choice's own text first, as written or with its numbers as digits: "four" among 2, 4, 6 and 8 is the 4, "one" among "three", "one" and "two" is "one". Where a choice is a number, a number said names that choice or nothing, never an ordinal ("one" among 1999, 2001, 1984 and 2010 is no answer), while an ordinal ("the second one") and a letter still count. Letters and ordinals reach four choices; "the fourth one" counts with four or more, and "the last one" only with exactly four, because the reviewed words say it of the fourth (a fourth is told from a "last" by the number it reads as, so a language the number parser does not read keeps all of them to exactly four). Number words are read by `ovos-number-parser` and, where it reads nothing, from the language's own answer lists: a line such as "number four" beside "number 4" makes "four" the number 4. Where the lists hold no such pair and the parser cannot read the language, a number word among number choices is read as an ordinal (Hungarian "négy", Korean "넷" and "4번", Japanese "4番": see AUDIT.md). Two numbers said in a row are joined: "nineteen ninety nine" is 1999, and "two four" is 24. With `years=True` the utterance must read as the year alone. A language without words reads nothing, a choice said exactly as written included.
+
+`near_miss` is a guess for asking again, not for acting. It needs the utterance to be about as long as a choice, to hold no word of another skill's request ("turn on", "timer", "weather") that no choice holds, and either to name part of two choices or to read like one (0.72 alike, 0.65 with `answering=True`; the second was set from a handful of examples, not from recordings). Where the utterance and a choice start with the same word of up to three letters, only what follows it is compared. One of `phrases` said as it is is an answer, not a near miss, even when it is the start of two choices. Short words stay noisy: "le pain" is still read as "Le Parrain". Such a list of words cannot be complete: a short command that sounds like a choice can still be taken.
+
+The words are copied, not translated, by `scripts/import-answer-words.py` from the reviewed vocabulary of Pop Quiz (commit `70726fa`: controls, letters, ordinals, answer prefixes and suffixes) and Twenty Questions (commit `14355c6`: yes, no, hesitations, request words), into `answer_words/<locale>/words.json`. A language neither has gets none. `stop` carries Pop Quiz's wording, so it includes lines such as "stop the quiz".
+
+### A question card
+
+`display.choices(question, answers, subtitle=, identifier=, ttl=, lang=)` shows a question with the answers to pick from. `answers` are `(key, label)` pairs.
+
+| Part | Holds |
+|---|---|
+| `kind` | `list`, so every screen can draw it |
+| `title` | the question, cut with `…` past 120 characters |
+| `body` | the whole question, only when the title was cut |
+| `subtitle` | what the skill gives, such as `3 / 10` |
+| `items[].id` | `choice.<key>`: this is what marks a row as an answer |
+| `items[].label` | what a player says; a screen that takes a tap sends it |
+| `items[].value` | the key in capitals when it is one letter |
+
+Pass it as `display=` to `Asker.ask`; the reminder and a re-ask keep it, the closing line does not.
+
 ## Volatile session state
 
 Import `SessionStateStore` explicitly from
@@ -844,7 +940,16 @@ callbacks or produce replies for `wait_for_response`. `spoken()` and
 `spoken_ssml()` read back each sentence and its markup. Use it for small unit
 tests, and the following optional helpers for framework integration.
 
-Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.42.1"`;
+`testing.assert_questions_flagged(bus, allow=())` fails when a spoken line ends
+in a question mark (`?`, `？`, `؟` and others; `;` in Greek) and was sent without
+`expect_response`, so the device would not listen for the answer.
+`unflagged_questions` returns those lines. Name a rhetorical line in `allow`,
+whole or as a compiled pattern. `speak_to` logs the same case at debug level,
+without the words; nothing is flagged for you. `FakeBus` does not dispatch, so a
+test of `ask.Asker` calls `asker.heard(message)` itself and passes `timer=` to
+fire reminders by hand.
+
+Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.43.1"`;
 this selects the OVOScope prerelease test stack. The old `[skill]` and `[fleet]`
 extras are empty compatibility
 names: their dependencies are already included in the base install.
@@ -977,8 +1082,11 @@ HTTP 5xx and unusable JSON up to the attempt limit without backoff. Timeout is
 passed to each request; it is not a total wall-clock deadline. A reply longer
 than `max_bytes` (2 MiB unless you ask for more; the argument is new in this
 release, so an older kit refuses it) is not asked for again and answers `None`.
-`max_bytes=None` is the usual 2 MiB, not no limit. The limit applies to `requests` and a `requests.Session`, not to another
-`client`; a session class that replaces `request` reads a redirect's body without it. The decoded JSON
+`max_bytes=None` is the usual 2 MiB, not no limit. With `requests` and a
+`requests.Session` the limit holds only while nothing else reads the body first: not
+if the session's own response hook reads `content`, nor if a session class's `request`
+reads it or passes `stream=False`. A session class that replaces `request` also reads
+a redirect's body without the limit. Another `client` is not limited. The decoded JSON
 is **not validated as a dictionary**, despite the return annotation. Validate
 the response your skill requires; `None` can also be a decoded JSON null.
 It sends the service token to the platform's services and drops one the kit
@@ -1051,10 +1159,14 @@ timeout, lang=None)` posts one question and returns the answer document,
 raising what `requests` raises, and `ValueError` for a reply over 2 MiB, the
 body of a redirect included. A
 `timeout` of `None` (or a pair holding one) is given to `requests` as 60 seconds,
-so a service that stops sending cannot hold the call for good. Inside a
+so a service that stops sending cannot hold the call for good. That limit is for
+each read: one that sends a byte at a time can hold it far longer, and a lookup
+without a notice has no total deadline. Inside a
 `lookup_notice` the whole lookup ends after 60 seconds, or a longer number you
-gave, up to an hour (`requests.Timeout`); it asks for the stream and tells the
-visitor what is happening:
+gave, up to an hour (`requests.Timeout`); the thread reading the reply is then
+woken and closes it, also while the body comes a byte at a time, though not while
+the headers are still arriving, nor through an HTTPS proxy (TLS inside TLS). Such
+a lookup asks for the stream and tells the visitor what is happening:
 
 | What the service says | What the visitor hears |
 |---|---|
@@ -1270,7 +1382,8 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
 2. Control, bidirectional and other format characters, surrogates, private-use characters and U+FFFE/U+FFFF become
    spaces. Soft hyphens and word joiners are deleted. A zero-width joiner or non-joiner stays after a character outside
    ASCII or before one; a zero-width space stays beside Thai, Lao, Myanmar or Khmer; tag characters stay in a flag.
-3. Tags go, until nothing changes: `<|...|>`; comments, `<!DOCTYPE>`, `<![...]>`, `<?...?>`; `<name>`, `</name>`,
+3. Tags go, until nothing changes: `<|...|>`; comments, `<!DOCTYPE>`, `<![...]>`, `<?...?>` (each runs to its own end, `-->` or
+   `>`, whatever `<` it holds; one left open takes the rest of the text with it); `<name>`, `</name>`,
    `<name/>`; `<name attributes>` with a quoted value, an attribute of the tag's own, or (known tags) only values and
    boolean words, also left unclosed when that clear; links and addresses in brackets. After "< " only a known tag with
    an attribute of its own, `< br />` or `< /speak >`. Wide and look-alike brackets count. A written `\n`, `\r` or

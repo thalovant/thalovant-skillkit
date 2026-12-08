@@ -24,7 +24,8 @@ def _canonical(value: Any) -> str:
 
 def _on_file(path: str | os.PathLike) -> str | None:
     try:
-        with open(path, encoding="utf-8") as stored:
+        # As `JsonStorage` opens it: "~/.config/..." is the home directory's.
+        with open(os.path.expanduser(os.fspath(path)), encoding="utf-8") as stored:
             return _canonical(json.load(stored))
     except (OSError, ValueError, TypeError, RecursionError):
         return None
@@ -38,6 +39,11 @@ def persist_settings(skill: Any) -> bool:
     plain dict in a test). A failure is logged and never raised: the words are
     spoken either way. Settings that store but name no file `path` are compared
     with what this function last wrote.
+
+    The file is what is compared, so a write by OVOS is seen. An edit by hand that
+    OVOS has not read back yet is not: when the file differs, what is in memory is
+    written over it. That cannot be told apart from OVOS having stored a change the
+    skill has since undone (a timer set, then cancelled), which must be written.
     """
     try:
         settings = skill.settings

@@ -384,6 +384,34 @@ def list_card(items: Iterable[Item | str], *, title: str = "", subtitle: str = "
     return card
 
 
+#: What a row's id starts with on a question card: a screen draws these rows as
+#: answers to pick from, and a tap says the row's label.
+CHOICE_PREFIX = "choice."
+
+
+def choices(question: str, answers: Iterable[tuple[str, str]], *, subtitle: str = "",
+            identifier: str = "question", ttl: float | None | bool = True,
+            lang: str = "") -> Card:
+    """A question and the answers to pick from.
+
+    `answers` are `(key, label)` pairs: the label is what a player says, the key
+    names the row (`a`, `b`, `yes`). A single-letter key is shown beside its
+    label. It is a list card, so a screen that knows nothing of questions lists
+    the answers under the question. A question too long for a title is cut
+    there and sent whole in the body.
+    """
+    rows = [item(label, key.upper() if len(key) == 1 else "",
+                 identifier=CHOICE_PREFIX + key) for key, label in answers]
+    question = str(question).strip()
+    long = len(question) > TITLE_LIMIT
+    title = question[:TITLE_LIMIT - 1].rstrip() + "\u2026" if long else question
+    card = list_card(rows, title=title, subtitle=subtitle, identifier=identifier,
+                     ttl=ttl, lang=lang)
+    if long:
+        card.body = _text(question, TEXT_LIMIT, "a body")
+    return card
+
+
 def weather(place: str, *, condition: str = "", icon: str = "", temperature: Any = None,
             high: Any = None, low: Any = None, feels_like: Any = None, unit: str = "",
             wind: Any = None, humidity: Any = None, precipitation: Any = None,
