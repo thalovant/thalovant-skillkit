@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.44.0 (2026-12-08)
+
+Shared helpers that the skills had each written, and the connection gate four of them copied, from #89 and #90 and the independent reviews of each. Only new modules are added and one existing module, `service_auth`, changes; nothing existing is removed or renamed, and no signature changes. The new modules are not yet used by any skill: a skill can require them only once the runtime images carry 0.44.0.
+
+### Changed for existing callers
+
+- **`service_auth` takes the kit's service token off in more forms.** It now recognises the token as any of the last eight it read from the file (also one renewed after the header was built), after `Bearer` followed by any whitespace (a tab, several spaces), and under an `Authorization` header name with spaces around it. A header in any of these forms is removed for a URL that is not a platform service, where 0.43.1 sent it on, and replaced with the current token for a service, where 0.43.1 sent it as the caller's own credential. A caller's own `Authorization` that is not the kit's token is left as it was.
+
+### Not done in this release
+
+- `direct_http.post_json` does not watch the connection until it is open: `max_seconds` cannot cut short finding the host's address, opening the connection or the TLS handshake. Only the connect part of `timeout` bounds the last two, so a server that drips its handshake holds the request that long. The docstring and the reference said that finding the address was the only such step; they now name all three.
+- No test yet covers `direct_http`'s time bound over HTTPS (the tests use plain HTTP servers on this machine), nor that its timer is cancelled once a request ends.
 
 ### The connection gate and what else the skills repeated
 
@@ -15,7 +26,7 @@ New modules again; no skill uses them yet. `docs/reference.md`, "Helpers the ski
 
 ### Helpers the skills had each written
 
-New modules, so a hub upgraded in place gets them whole. Nothing existing changes, nothing is exported from the package itself, and no skill uses them yet: that needs a release and runtime images that carry it. `docs/reference.md`, "Helpers the skills share".
+New modules, so a hub upgraded in place gets them whole. Nothing existing changes, nothing is exported from the package itself, and no skill uses them yet: that needs runtime images that carry 0.44.0. `docs/reference.md`, "Helpers the skills share".
 
 - **`outside_text`**: `speakable_long` (outside text of any length, in pieces cut where nothing is split, optionally keeping lines), `clean_data`, `matching_view`, `dialog_safe`. As in `safety.speakable`, the second argument is the limit and `lang` is named.
 - **`own_lines`**: reading a sentence back against a skill's own intent lines, for languages written without spaces or with case endings.
@@ -34,6 +45,7 @@ New modules, so a hub upgraded in place gets them whole. Nothing existing change
   - `cadence` folds capitals as the language writes them ("HAFTALIK") and counts runs of spaces and hyphens as one space.
   - `cards.clip` keeps whole sequences of emoji joined by U+200D, consonant clusters written with a virama and Hangul syllables written in jamo.
 - Beside 0.43.0's question helpers: `turn.session_id` reads the same field as `ask.Asker.session_key`, which answers `"default"` where `session_id` answers None; `display.choices` cuts its own title, so `cards.clip` is for the other builders' fields.
+
 ## 0.43.1 (2026-12-08)
 
 Fixes to the question helpers of 0.43.0, from two independent reviews and the CodeRabbit reviews of #91 and #92, and one fix to the cleaner for somebody else's words. Only `ask`, `answers` and the cleaner change; nothing is removed or renamed, and no signature changes. Pop Quiz and Twenty Questions, the only skills that use them, pass their tests unchanged.

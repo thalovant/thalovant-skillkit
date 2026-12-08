@@ -118,8 +118,8 @@ class ServiceToken:
         token = self._read(path, key)
         with self._lock:
             self._key, self._token = key, token
-            if token is not None and token not in self._sent:
-                self._sent.append(token)
+            if token is not None:
+                self._note(token)
         return token
 
     def reload(self) -> str | None:
@@ -139,8 +139,14 @@ class ServiceToken:
 
     def remember(self, token: str) -> None:
         with self._lock:
-            if token not in self._sent:
-                self._sent.append(token)
+            self._note(token)
+
+    def _note(self, token: str) -> None:
+        """Make ``token`` the newest of the tokens kept, also one kept already, so
+        the eight kept are the last eight read. The caller holds ``self._lock``."""
+        if token in self._sent:
+            self._sent.remove(token)
+        self._sent.append(token)
 
     def is_ours(self, value: object) -> bool:
         token = _bearer(value)

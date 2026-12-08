@@ -526,3 +526,31 @@ def test_json_client_without_a_token_is_unchanged(no_token):
     handler = _Handler({WEATHER: (200, None, b"{}")})
     assert JsonServiceClient("s", "1").post(WEATHER, {}, opener=_opener(handler)) == {}
     assert _authorization(handler.seen[0][1]) == []
+
+
+@pytest.mark.parametrize("remembered", [False, True])
+def test_a_token_read_again_stays_one_of_the_last_eight(token, remembered):
+    """A token the file returns to is the newest again: after reads of A to H, A and
+    then I, a header holding A is still the kit's and is taken off for another host."""
+    tokens = {name: f"{name * 3}.{name * 4}.{name * 5}" for name in "ABCDEFGHI"}
+
+    def read(name: str) -> None:
+        token(tokens[name] + "\n")
+        assert service_auth._TOKEN.reload() == tokens[name]
+        if remembered:  # as with_service_token does when it sets the header
+            service_auth._TOKEN.remember(tokens[name])
+
+    for name in "ABCDEFGHAI":
+        read(name)
+    held = {"Authorization": f"Bearer {tokens['A']}"}
+    assert service_auth.sent_token(held) == tokens["A"]
+    assert service_auth.with_service_token("http://owner-configured.invalid/x", held) == {}
+
+
+def test_a_token_remembered_again_stays_one_of_the_last_eight(no_token):
+    kept = service_auth.ServiceToken()
+    tokens = {name: f"{name * 3}.{name * 4}.{name * 5}" for name in "ABCDEFGHI"}
+    for name in "ABCDEFGHAI":
+        kept.remember(tokens[name])
+    assert kept.is_ours(f"Bearer {tokens['A']}")
+    assert not kept.is_ours(f"Bearer {tokens['B']}")  # the eight kept: C to I and A

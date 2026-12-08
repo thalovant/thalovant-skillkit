@@ -728,7 +728,7 @@ The contract alarm, reminder and timer share with the apps: the state names, `pa
 
 - `request_location.request_location(context, data=None)`: a copy of the first location a request carries under `location`, `client_location`, `browser_location` or `client.location`, or `{}`, holding only `request_location.FIELDS`: the city, region, country, coordinates, time zone, and a transit agency and stop, as the City skills and `place` read them. A street address or anything else the client put there is left out, and changing the copy changes nothing in the message. It is still the client's own word: send on only what a service needs.
 - `direct_http.post_json(url, payload, *, headers=None, timeout=(3, 70), max_bytes=524288, accept=(200,), send_token_to=None, max_seconds=90.0)`: one POST with no proxy from the environment, no redirect followed and a bounded reply. It raises `ValueError` or `requests.RequestException` and adds no credential.
-  - Time: `timeout` bounds each wait, and `max_seconds` the whole request: when it is up the connection is shut and `requests.Timeout` raised, also while a server sends its headers or its body a byte at a time. Finding the host's address is the one step it cannot cut short. A `max_seconds` that is not a positive number is the usual 90.
+  - Time: `timeout` bounds each wait, and `max_seconds` the whole request: when it is up the connection is shut and `requests.Timeout` raised, also while a server sends its headers or its body a byte at a time. It cannot cut short what comes before the connection is watched: finding the host's address, opening the connection (to each address tried) and, for https, the TLS handshake. Only `timeout`'s connect part bounds the last two, so a server that drips its handshake holds the request that long, past `max_seconds` if it is shorter. A `max_seconds` that is not a positive number is the usual 90.
   - The reply is asked for uncompressed (`Accept-Encoding: identity`, over whatever the caller set). A reply with another `Content-Encoding` is refused before its body is read, as is a refused status or a redirect.
   - The kit's service token is taken off for any URL that is not one of the platform's services, unless the URL is exactly `send_token_to`: any token the kit has read from the file, not only the current one, written `Bearer` with any spacing, under a header name with spaces around it. The City service is not in `service_auth.SERVICES`, so a skill that sends it the token has to name it there.
 
@@ -940,7 +940,7 @@ without the words; nothing is flagged for you. `FakeBus` does not dispatch, so a
 test of `ask.Asker` calls `asker.heard(message)` itself and passes `timer=` to
 fire reminders by hand.
 
-Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.43.1"`;
+Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.44.0"`;
 this selects the OVOScope prerelease test stack. The old `[skill]` and `[fleet]`
 extras are empty compatibility
 names: their dependencies are already included in the base install.
