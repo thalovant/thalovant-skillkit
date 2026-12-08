@@ -1,0 +1,193 @@
+{
+ "choice_1": [
+  "thứ nhất",
+  "đầu tiên",
+  "cái đầu tiên",
+  "đáp án một",
+  "số một",
+  "một",
+  "1"
+ ],
+ "choice_2": [
+  "thứ hai",
+  "cái thứ hai",
+  "đáp án hai",
+  "số hai",
+  "hai",
+  "2"
+ ],
+ "choice_3": [
+  "thứ ba",
+  "cái thứ ba",
+  "đáp án ba",
+  "số ba",
+  "ba",
+  "3"
+ ],
+ "choice_4": [
+  "thứ tư",
+  "cái thứ tư",
+  "đáp án bốn",
+  "số bốn",
+  "bốn",
+  "4",
+  "cuối cùng",
+  "cái cuối"
+ ],
+ "dont_know": [
+  "không biết",
+  "mình không biết",
+  "chịu",
+  "chịu thua",
+  "không rõ",
+  "không chắc",
+  "nói đáp án đi",
+  "đáp án là gì"
+ ],
+ "filler": [
+  "ờ",
+  "à",
+  "ừm",
+  "thì",
+  "kiểu",
+  "hmm",
+  "mmm"
+ ],
+ "letter_1": [
+  "a",
+  "đáp án a",
+  "câu a"
+ ],
+ "letter_2": [
+  "b",
+  "bê",
+  "bờ",
+  "đáp án b",
+  "câu b"
+ ],
+ "letter_3": [
+  "c",
+  "xê",
+  "cờ",
+  "đáp án c",
+  "câu c"
+ ],
+ "letter_4": [
+  "d",
+  "đê",
+  "dê",
+  "đáp án d",
+  "câu d"
+ ],
+ "no": [
+  "không",
+  "không phải",
+  "không phải đâu",
+  "không có",
+  "không hề",
+  "hoàn toàn không",
+  "sai",
+  "sai rồi",
+  "chẳng",
+  "chẳng phải",
+  "không đâu",
+  "tất nhiên là không",
+  "không bao giờ"
+ ],
+ "not_an_answer": [
+  "mấy giờ",
+  "thời tiết",
+  "nhiệt độ",
+  "hẹn giờ",
+  "báo thức",
+  "âm lượng",
+  "to lên",
+  "nhỏ lại",
+  "mở nhạc",
+  "phát nhạc",
+  "mở bài",
+  "radio",
+  "tin tức",
+  "bật",
+  "tắt",
+  "dừng",
+  "đặt",
+  "cho tôi biết",
+  "tìm",
+  "mở",
+  "đánh thức",
+  "nhắc",
+  "gọi",
+  "tạm dừng"
+ ],
+ "prefix": [
+  "đáp án là",
+  "câu trả lời là",
+  "mình chọn",
+  "tôi chọn",
+  "chọn",
+  "mình nghĩ là",
+  "tôi nghĩ là",
+  "chắc là",
+  "có lẽ là",
+  "ờ",
+  "ừm",
+  "à",
+  "vậy thì"
+ ],
+ "repeat": [
+  "nhắc lại",
+  "nói lại",
+  "lặp lại câu hỏi",
+  "đọc lại các đáp án",
+  "lần nữa",
+  "gì cơ",
+  "hả",
+  "cái gì",
+  "câu hỏi là gì"
+ ],
+ "skip": [
+  "bỏ qua",
+  "qua câu khác",
+  "câu tiếp",
+  "pass"
+ ],
+ "stop": [
+  "đủ rồi",
+  "thôi",
+  "dừng lại",
+  "dừng đố vui",
+  "kết thúc",
+  "không chơi nữa",
+  "không hỏi nữa",
+  "nghỉ thôi"
+ ],
+ "suffix": [
+  "nhé",
+  "nha",
+  "đi",
+  "ạ",
+  "chắc vậy"
+ ],
+ "yes": [
+  "có",
+  "vâng",
+  "dạ",
+  "ừ",
+  "đúng",
+  "đúng rồi",
+  "đúng vậy",
+  "phải",
+  "phải rồi",
+  "chính xác",
+  "tất nhiên",
+  "tất nhiên rồi",
+  "chắc chắn",
+  "dĩ nhiên",
+  "có chứ",
+  "có đó",
+  "đúng là vậy",
+  "trúng rồi",
+  "bingo"
+ ]
+}

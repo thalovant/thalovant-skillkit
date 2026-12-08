@@ -2,8 +2,6 @@
 
 ## Unreleased
 
-Fixes from a review of 0.42.1 for security, speed and accuracy. The Python floor is unchanged.
-
 ### Helpers the skills had each written
 
 New modules, so a hub upgraded in place gets them whole. Nothing existing changes, nothing is exported from the package itself, and no skill uses them yet: that needs a release and runtime images that carry it. `docs/reference.md`, "Helpers the skills share".
@@ -13,6 +11,11 @@ New modules, so a hub upgraded in place gets them whole. Nothing existing change
 - **`place`**: one order for the speaker's location and time zone, with the packaged OVOS location counted as none.
 - **`turn`**: `session_id`, `first_utterance`.
 - **`joining.list_text`**, **`cadence.repeat_cadence`** (whole words), **`settings_store.persist_settings`** (compares with the settings file), **`spoken.spoken_int` and `parser_lang`**, **`cards.clip` and `try_card`**.
+- Beside 0.43.0's question helpers: `turn.session_id` reads the same field as `ask.Asker.session_key`, which answers `"default"` where `session_id` answers None; `display.choices` cuts its own title, so `cards.clip` is for the other builders' fields.
+
+## 0.43.0
+
+Question helpers (at the end of this entry), and fixes from a review of 0.42.1 for security, speed and accuracy. The Python floor is unchanged.
 
 ### Screens
 
@@ -27,19 +30,19 @@ New modules, so a hub upgraded in place gets them whole. Nothing existing change
 - **Fix: `new` packages `gui/thalovant/*.rfwtxt`**, and `check` reports a layout the wheel would leave out or a screen would not take.
 - **Fix: a backslash-n inside a value passed to `dialog()` is no longer turned into a line break.**
 - `display.layout` warns when a skill's own layout takes a visual card's name.
-- **A card written by hand into `meta["display"]` is looked at.** It is still sent as written; the speak path logs a warning when a screen would likely drop or change it.
+- **A card written by hand into `meta["display"]` is looked at.** It is still sent as written; the speak path logs a warning when a screen would likely drop it, cut a figure or change a visual card's numbers. It does not warn about everything a screen trims: a title, subtitle, body or label that is too long, rows past the twelfth, buttons past the fourth, a `ttl` over a day.
 
 ### Security and robustness
 
 - **Fix (security): a written `\n` inside a tag kept it from being read as a tag**, so `<a\nhref="...">` came out with its attributes. The cleaner (`speakable`, `strip_tags`, `strip_markup`) now reads a written `\n`, `\r` or `\t` there as the break a later reader may make of it. The text itself is not rewritten.
 - **`speakable` also stops `//host.tld` and `www。host` from being addresses**, by taking only the slashes or the ideographic stop, and a removed `www.` address no longer takes the words after a written `\n` in its path with it. `//host.tld` needs an ending in ASCII letters, or an IPv4 address, and `www。` an ASCII name after the stop: `//example.рф` and `www。пример.рф` are left as written.
-- **Fix: one record no database can hold stopped everyone's saves.** A skill keeps every owner's records in one list, and a record over `MAX_BODY_BYTES` or with a lone surrogate (on PostgreSQL also one with a NUL or a NaN) raised for the whole `save_changes`, so other people's new records were not written and their cancelled ones came back after a restart. Now that record alone is left out, logged, and counted in the new `Changes.rejected` (use `getattr`; a hub may hold an older `records`). NaN and NUL are kept by Redis, as before; PostgreSQL and the records API go without that record, also when Redis takes it. A record that holds itself is left out in the same way. A value that is not a dict, or one that holds something JSON has no form for (a set, an object), still raises, and so does a record left out this way when it has no id.
+- **Fix: one record no database can hold stopped everyone's saves.** A skill keeps every owner's records in one list, and a record over `MAX_BODY_BYTES` or with a lone surrogate (on PostgreSQL also one with a NUL or a NaN) raised for the whole `save_changes`, so other people's new records were not written and their cancelled ones came back after a restart. Now that record alone is left out, logged, and counted in the new `Changes.rejected` (use `getattr`; a hub may hold an older `records`). NaN and NUL are kept by Redis, as before; PostgreSQL and the records API go without that record, also when Redis takes it. A record that holds itself is left out in the same way. A value that is not a dict, or one that holds something JSON has no form for (a set, an object), still raises, and so does a record left out this way when it has no id. The one-time import of the old document (`migrate_legacy`) leaves such a record out the same way, logs it and is then done: it is not tried again, and the old document still holds it.
 - **Fix: a client's `lang` was cached without bound.** `message_lang` ignores a value that is not a string or is longer than 64 characters (a number or a list raised `TypeError`), and each `SkillResources` remembers at most 256 requested languages.
 - **Fix: a hub `QUERY`, which carries a `query_id` and no label, was read as the local owner.** `owner_of` now answers None for it.
 - **Fix: `RequestBudget.read` did not see its deadline while a server sent a byte at a time**, and `JsonServiceClient.post` raised on some failures, accepted `file:` and `data:` URLs. A cut-off body is refused, `post` returns None, and only `http` and `https` are opened.
-- **Fix: knowledge replies were unbounded.** `ask_service` refuses more than 2 MiB (`ValueError`), the body of a redirect `requests` follows for it included, a reader nobody is waiting for stops at its next chunk, and a streamed lookup ends after 60 seconds, or the caller's `timeout` if that is a longer number, up to an hour (`requests.Timeout`). The plain request is now made with `stream=True`: a hand-written test double of `requests.post` must accept it. A double that stands in for the reply (a `Mock`) is read as before.
+- **Fix: knowledge replies were unbounded.** `ask_service` refuses more than 2 MiB (`ValueError`), the body of a redirect `requests` follows for it included, and a streamed lookup (inside a `lookup_notice`) ends after 60 seconds, or the caller's `timeout` if that is a longer number, up to an hour (`requests.Timeout`). Its reader is then woken and closes the reply, also while a server sends the body a byte at a time. It is not woken while the reply's headers are still arriving, or through an HTTPS proxy (TLS inside TLS). A lookup without a notice has no total deadline. The plain request is now made with `stream=True`: a hand-written test double of `requests.post` must accept it. A double that stands in for the reply (a `Mock`) is read as before.
 - **Fix: a lookup with no `timeout` could be held for good by a service that stopped sending.** `ask_service` (so `knowledge_reply` and `knowledge_answer`) gives `requests` 60 seconds where the caller gave None, also for one half of a pair.
-- **Changed: `post_json` refuses a reply over 2 MiB** (it had no limit) and answers None without asking again; `max_bytes=` asks for more. The body of a redirect, which `requests` reads whole before following, is held to the same limit, through a response hook beside the session's own. A caller's own client is called as before. `max_bytes=None` is the usual limit. The limit holds for `requests` and a plain `requests.Session`; a session class that replaces `request` has its reply bounded and reads a redirect as it always did.
+- **Changed: `post_json` refuses a reply over 2 MiB** (it had no limit) and answers None without asking again; `max_bytes=` asks for more. The body of a redirect, which `requests` reads whole before following, is held to the same limit, through a response hook beside the session's own. A caller's own client is called as before. `max_bytes=None` is the usual limit. With `requests` and a `requests.Session` the reply is bounded only while nothing else reads the body first: a response hook of the session's own that reads `content`, or a session class whose `request` reads it or passes `stream=False`, gets a longer reply through. A session class that replaces `request` also reads a redirect's body as it always did.
 - **Fix: `url_problem` and `normalize_base_url` could read a different host from the one a client would dial** (a backslash in the host part, a percent-encoded host). Both refuse such a URL. `address_problem` judges 6to4 and `64:ff9b::/96` NAT64 addresses by the IPv4 address they carry, refuses an address of the local-use NAT64 block that could carry to a metadata or link-local one, and refuses one more cloud metadata address. These were checked by parsing only, with no connection made.
 - **Fix: `tidy_sentence` could join `www..evil.example` into an address.** A doubled full stop is mended only where a sentence ends.
 - `check --fleet-only`'s help names the intent-template check it also runs.
@@ -51,6 +54,16 @@ New modules, so a hub upgraded in place gets them whole. Nothing existing change
 ### Speed
 
 - **Vocabulary matching is much faster and answers the same.** `contains_term` no longer compiles a pattern per term, regional vocabularies are no longer searched twice, `fold` skips its per-character loop, and `WORD_CHAR` is written as ranges (the same characters). `voc_match`, `voc_term` and `voc_match_lang` now read a vocabulary in every candidate locale on first use and keep it until `clear_cache()`.
+
+### Questions
+
+`docs/reference.md`, "Questions and answers".
+
+- **New: `ask.Asker`** sends a question flagged with the answers to expect (`meta["expect"]`), remembers it per session, and with `ask.Patience` says one reminder and then a closing line when nobody answers, to a client that declares it will listen (`context["answer_window_ms"]`, `ask.answer_window`). `ask.answering(message)` reads the device's mark. The wait is counted from the device's playback-ended signal where it sends one.
+- **New: `answers`**: yes, no, repeat, stop, skip, don't know and choices by letter, ordinal, number or text, read strictly, in the locales Pop Quiz and Twenty Questions reviewed; `near_miss` for asking again once.
+- **New: `display.choices`**, a question card: the question, and the answers to pick from as list rows whose ids start with `choice.`. A screen that knows them draws buttons; any other lists them. `ask.Asker` keeps the card on its reminder and on a question asked again.
+- **New: `testing.assert_questions_flagged` and `unflagged_questions`**, and `speak_to` logs at debug level a line ending in a question mark sent without `expect_response`. Nothing is flagged for you.
+- Kit lines `take_your_time`, `lapse` and `didnt_catch`, in English and French only.
 
 ## 0.42.1
 

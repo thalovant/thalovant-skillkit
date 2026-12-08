@@ -143,3 +143,14 @@ def test_many_tags_before_a_written_break_are_read_in_linear_time():
     started = time.perf_counter()
     assert strip_markup(text).strip() == r"\n"
     assert time.perf_counter() - started < 10
+
+
+@pytest.mark.parametrize("host", ["files.example.com", "192.0.2.7"])
+@pytest.mark.parametrize("written", ["\\n", "\\r", "\\t"], ids=ascii)
+def test_a_network_path_after_a_written_break_is_broken(written, host):
+    """The address before it now ends at the break, which left the path standing: the "n" of
+    the break read as the last letter of a folder."""
+    path = "\\\\" + host + "\\share"
+    for text in ("www.a.com/x" + written + path, "see" + written + path):
+        said = speakable(text, 200)
+        assert "\\\\" + host not in said, said
