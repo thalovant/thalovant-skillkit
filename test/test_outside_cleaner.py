@@ -1448,6 +1448,43 @@ def test_a_real_tag_is_removed_whole(text, said):
     assert speakable(text, 600) == said
 
 
+#: A comment, a section, a declaration or an instruction left open: 0.43.0 kept what followed it
+#: ("hello !-- secret words here"). Unclosed, it runs to the end of the text, as a browser reads it.
+UNCLOSED = ["<!-- secret words here", "<![CDATA[ secret words here", "<?xml secret words here",
+            "<!DOCTYPE secret words here", "<!-- secret <b>words</b> here", "<!--"]
+
+
+@pytest.mark.parametrize("opened", UNCLOSED, ids=ascii)
+def test_an_unclosed_comment_hides_the_rest_of_the_text(opened):
+    text = "hello " + opened
+    assert speakable(text, 600) == "hello"
+    assert strip_tags(text).strip() == "hello"
+    assert "secret" not in strip_markup(text) and "!--" not in strip_markup(text)
+
+
+@pytest.mark.parametrize("opened", UNCLOSED, ids=ascii)
+def test_an_unclosed_comment_reaches_no_public_path(opened):
+    """speak_to with untrusted words, the written form, a card, and a dialog value."""
+    from thalovant_skillkit.speech import _outside_card
+    from thalovant_skillkit.ssml import auto_twin, render_line
+
+    bad = "Title " + opened
+    bus = FakeBus()
+    skill = type("Bare", (), {"bus": bus, "skill_id": "bare.skill"})()
+    speak_to(skill, message("go"), bad, untrusted=True, written=bad)
+    sent = bus.emitted[-1].data
+    assert sent["utterance"] == "Title"
+    assert "secret" not in str(sent) and "!--" not in str(sent)
+    card = _outside_card({"kind": "text", "title": bad, "body": bad}, "en-US")
+    assert card is not None and card["title"] == "Title" and "secret" not in str(card)
+    value = speakable(bad)  # a dialog value is cleaned before it goes in
+    assert str(render_line("Now: {title}.", None, {"title": value})) == "Now: Title."
+    style = SpeechStyle(rate="slow")
+    line = render_line("Now: {title}.", auto_twin("Now: {title}.", style, "en-US"),
+                       {"title": value})
+    assert "secret" not in str(line) and "secret" not in getattr(line, "ssml", "")
+
+
 # -- 2. ordinary writing survives -------------------------------------------------------------
 
 

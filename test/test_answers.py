@@ -210,7 +210,12 @@ def test_a_shared_first_name_still_counts():
     ("deux", ["3", "2", "1", "4"], "fr-FR", 1),
     # A number that is no choice is not an ordinal either, where the choices are numbers.
     ("one", ["1999", "2001", "1984", "2010"], "en-US", None),
-    ("number two", ["2", "4", "6", "8"], "en-US", None),
+    # "Number four" is the number too, not the fourth.
+    ("number two", ["2", "4", "6", "8"], "en-US", 0),
+    ("number four", ["2", "4", "6", "8"], "en-US", 1),
+    ("la cuatro", ["2", "4", "6", "8"], "es-ES", 1),
+    # Nor is it a misheard choice.
+    ("one", ["2", "Once", "3"], "en-US", None),
     # An ordinal or a letter still is.
     ("the second one", ["2", "4", "6", "8"], "en-US", 1),
     ("the first one", ["2", "4", "6", "8"], "en-US", 0),
@@ -320,3 +325,95 @@ def test_a_phrase_said_as_it_is_is_no_near_miss():
         assert not answers.near_miss("tails please", "en-US", phrases=("heads", "tails"),
                                      answering=answering)
     assert answers.near_miss("haeds", "en-US", phrases=("heads", "tails"), answering=True)
+
+
+@pytest.mark.parametrize("said", [
+    "the titanic", "yes titanic", "yeah titanic", "titanic yeah", "titanic of course",
+    "i'd go with titanic", "let's go with titanic", "how about titanic", "my guess is titanic",
+    "titanic obviously", "it has to be titanic", "the movie titanic", "titanic isn't it",
+])
+def test_an_ordinary_answer_with_the_words_people_put_around_it_counts(said):
+    assert answers.choice_index(said, MOVIES, "en-US") == 1
+    assert answers.choice_index(said.replace("titanic", "jaws") + " definitely",
+                                ["Jaws", "Alien", "Heat", "Up"], "en-US") == 0
+
+
+@pytest.mark.parametrize("said,lang", [
+    ("je dirais titanic", "fr-FR"), ("titanic bien sûr", "fr-FR"),
+    ("ich sage titanic", "de-DE"), ("titanic natürlich", "de-DE"),
+    ("yo diría titanic", "es-ES"), ("titanic claro", "es-ES"),
+    ("direi titanic", "it-IT"), ("titanic ovviamente", "it-IT"),
+    ("eu diria titanic", "pt-BR"), ("titanic claro", "pt-BR"),
+    ("ik zeg titanic", "nl-NL"), ("titanic natuurlijk", "nl-NL"),
+])
+def test_the_words_around_an_answer_count_in_other_languages_too(said, lang):
+    assert answers.choice_index(said, MOVIES, lang) == 1
+
+
+@pytest.mark.parametrize("said,lang", [
+    ("in 1999", "en-US"), ("the year 1999", "en-US"), ("it was in 1999", "en-US"),
+    ("en 1999", "fr-FR"),
+])
+def test_a_year_said_with_in_or_the_year_counts(said, lang):
+    years = ["1984", "1999", "2001", "2010"]
+    assert answers.choice_index(said, years, lang, years=True) == 1
+    assert answers.choice_index("not 1999", years, "en-US", years=True) is None
+
+
+@pytest.mark.parametrize("said,choices,lang", [
+    ("the never ending story", ["The NeverEnding Story", "Labyrinth", "Willow", "Legend"],
+     "en-US"),
+    ("finding never land", ["Finding Neverland", "Hook", "Peter Pan", "Pan"], "en-US"),
+    ("no body", ["Nobody", "John Wick", "Taken", "Commando"], "en-US"),
+    ("not in hill", ["Notting Hill", "Love Actually", "About Time", "Sliding Doors"], "en-US"),
+    ("don't look up", ["Dont Look Up", "Contagion", "Vice", "Arrival"], "en-US"),
+    ("paradis perdu", ["Le Paradis perdu", "Candide", "Germinal", "Nana"], "fr-FR"),
+    ("pas de calais", ["Le Pas de Calais", "Nord", "Somme", "Oise"], "fr-FR"),
+    ("a sangre frio", ["A sangre fría", "Psicosis", "Vértigo", "Rebeca"], "es-ES"),
+    ("mis saigon", ["Miss Saigon", "Cats", "Evita", "Chicago"], "nl-NL"),
+    ("falsch bewegung", ["Falsche Bewegung", "Paris, Texas", "Heimat", "Alice"], "de-DE"),
+    ("muito barulho por nada", ["Muito Barulho por Nada", "Hamlet", "Otelo", "Macbeth"],
+     "pt-BR"),
+    ("na dal", ["Nadal", "Federer", "Djokovic", "Murray"], "pt-BR"),
+    ("ma ma mia", ["Mamma mia", "Cats", "Evita", "Chicago"], "it-IT"),
+    ("少年ジャンプない", ["少年ジャンプ", "マガジン", "サンデー", "チャンピオン"], "ja-JP"),
+])
+def test_a_refusal_word_that_is_part_of_the_choice_is_no_refusal(said, choices, lang):
+    assert answers.choice_index(said, choices, lang) == 0
+
+
+def test_a_refusal_word_is_a_whole_word_of_more_than_one_letter():
+    for lang in answers.languages():
+        refusals = answers._refusals(lang)
+        if not is_wordless(lang):
+            assert all(len(word) > 1 for word in refusals), lang
+    assert "t" not in answers._refusals("en-US")
+    assert "ma" not in answers._refusals("it-IT")
+
+
+@pytest.mark.parametrize("said,choices,lang", [
+    ("the dark", ["The Dark Knight", "The Dark Tower"], "en-US"),
+])
+def test_a_phrase_said_exactly_is_no_near_miss_even_when_two_choices_hold_it(said, choices,
+                                                                             lang):
+    assert not answers.near_miss(said, lang, choices, phrases=(said,))
+
+
+@pytest.mark.parametrize("said,lang", [
+    ("four", "en-US"), ("number four", "en-US"), ("quatre", "fr-FR"), ("vier", "de-DE"),
+    ("cuatro", "es-ES"), ("quattro", "it-IT"), ("quatro", "pt-BR"), ("vier", "nl-NL"),
+])
+def test_a_number_word_names_a_number_choice_whatever_the_number_parser(said, lang):
+    """The hub's ovos-number-parser 0.31.8a1 reads none of these but English: the
+    kit's own number lines are read before it is asked."""
+    assert answers.choice_index(said, ["2", "4", "6", "8"], lang) == 1
+
+
+@pytest.mark.parametrize("said,index", [
+    ("nineteen ninety nine", 0), ("nineteen ninety-nine", 0), ("twenty ten", 3),
+    ("it was nineteen eighty four", 2),
+])
+@pytest.mark.parametrize("years", [False, True])
+def test_a_year_said_in_halves_is_that_year(said, index, years):
+    assert answers.choice_index(said, ["1999", "2001", "1984", "2010"], "en-US",
+                                years=years) == index

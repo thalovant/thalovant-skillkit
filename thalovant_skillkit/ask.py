@@ -44,10 +44,11 @@ from typing import Any
 from . import _outside
 from . import display as display_module
 from . import speech as speech_module
+from . import ssml as ssml_module
 from .locale import SkillResources
 from .message import context_of, message_lang
 from .speech import UNTRUSTED_META_KEY, bus_of, speak_to
-from .ssml import looks_like_ssml, strip_tags
+from .ssml import looks_like_ssml
 
 #: The `speak` message's `meta` key for the answers to expect.
 EXPECT_KEY = "expect"
@@ -147,16 +148,28 @@ def speech_seconds(text: str) -> float:
     plain = getattr(text, "plain", None)
     markup = getattr(text, "ssml", None)
     if plain is None:
+        # Every character is counted, tags too: a `<sub alias>` is said, and a tag is
+        # short. Its pauses count only where `speak_to` sends it as markup.
         plain = str(text or "")
-        if looks_like_ssml(plain):
-            # As `speak_to` sends it: the tags are markup, only the words are said.
-            markup, plain = plain, strip_tags(plain)
+        if looks_like_ssml(plain) and _sent_as_markup(plain):
+            markup = plain
     plain = str(plain or "")
     dense = len(_DENSE.findall(plain))
     seconds = (len(plain) - dense) / CHARS_PER_SECOND + dense / DENSE_CHARS_PER_SECOND
     for value, unit in _BREAK.findall(markup or ""):
         seconds += float(value) / (1000.0 if unit == "ms" else 1.0)
     return seconds
+
+
+def _sent_as_markup(text: str) -> bool:
+    """Whether `speak_to` sends SSML written in a plain string as markup, as
+    `ssml.speech_parts` decides: only when it parses."""
+    inner = getattr(ssml_module, "_inner", None)
+    parses = getattr(ssml_module, "_well_formed", None)
+    try:
+        return bool(inner and parses and parses(inner(text)))
+    except Exception:  # noqa: BLE001 - not markup that is sent, then
+        return False
 
 
 def _said_seconds(text: Any, untrusted: bool, lang: str | None) -> float:
@@ -242,6 +255,9 @@ class _CleanCard:
         # `display.attach` takes it as a card, and records it as built here.
         return dict(self.entry)
 
+    def as_dict(self) -> dict:
+        return dict(self.entry)
+
 
 def _kept_card(display: Any, untrusted: bool, lang: str | None) -> Any:
     """The card to show again with a reminder or a re-ask.
@@ -284,6 +300,14 @@ class _State:
         self.timer: Any = None
         #: Counts the timers set: a callback from a timer since replaced says nothing.
         self.generation = 0
+        #: The order questions were stored in, whether this one has been sent, and
+        #: whether a newer one took its place while it was being sent.
+        self.sequence = 0
+        self.sent = False
+        self.replaced = False
+        #: Somebody else's words were in it (`untrusted`, or the skill's own mark in
+        #: `meta`): a reminder carries the mark too.
+        self.marked = untrusted
         #: What the running timer is for, when it was set, how long the words
         #: before it should take, and whether the device has said they ended.
         self.stage = ""
@@ -336,6 +360,7 @@ class Asker:
         self._timer = timer
         self._clock = clock
         self._states: dict[str, _State] = {}
+        self._sequence = 0
         self._lock = threading.RLock()
         self._bus: Any = None
         self._closed = False
@@ -425,33 +450,50 @@ class Asker:
         kept = tuple(expected_answers(answers, lang))
         meta = expect_meta(kept, lang, meta)
         key = self.session_key(message)
+        # A skill that cleans words itself marks them in `meta` (Pop Quiz does).
+        marked = untrusted or (isinstance(meta, dict) and meta.get(UNTRUSTED_META_KEY) is True)
         state = _State(Question(str(getattr(text, "plain", text)), lang, kept, reasked),
                        _keep(message), meta, untrusted, patience, self._clock() + self.ttl,
-                       _kept_card(display, untrusted, lang))
-        # Stored and sent under one lock: two questions at once for a session
-        # reach it in the order `pending` remembers them.
+                       _kept_card(display, marked, lang))
+        state.marked = marked
         with self._lock:
             if previous is not None:
                 if self._states.get(key) is not previous:
                     return None     # closed or replaced while this was prepared
                 state.reminded = previous.reminded
-            self._forget(key)
+            self._replace(key)
             self._prune()
             while len(self._states) >= self.max_sessions:
                 self._forget(next(iter(self._states)))
+            self._sequence += 1
+            state.sequence = self._sequence
             self._states[key] = state
-            if patience is not None:
-                self._follow_bus()
-            try:
-                sent = self._send(message, text, lang=lang, expect_response=True,
-                                  written=written, meta=meta, untrusted=untrusted,
-                                  display=display)
-            except BaseException:
+        if patience is not None:
+            self._follow_bus()
+        # Sent outside the lock: the skill's `speak_to` may wait on a lock of its own
+        # that another of its threads holds while it asks this asker something.
+        try:
+            sent = self._send(message, text, lang=lang, expect_response=True, written=written,
+                              meta=meta, untrusted=untrusted, display=display)
+        except BaseException:
+            with self._lock:
+                state.sent = True
                 if self._states.get(key) is state:
                     self._forget(key)
-                raise
-            if self._states.get(key) is not state:
-                return sent
+            raise
+        with self._lock:
+            state.sent = True
+            current = self._states.get(key)
+            if current is not state:
+                # Another question was stored while this one was sent. If it was sent
+                # first, the room heard this one last, and this one stands.
+                if not (state.replaced and current is not None and current.sent
+                        and current.sequence > state.sequence and not self._closed):
+                    return sent
+                state.heard = state.heard or current.heard
+                self._forget(key)
+                state.replaced = False
+                self._states[key] = state
             if sent is None:
                 self._forget(key)
             elif (patience is not None
@@ -574,6 +616,16 @@ class Asker:
         if state is not None:
             state.silence()
 
+    def _replace(self, key: str) -> None:
+        """Make room for a new question. One still being sent is set aside rather
+        than forgotten: if it reaches the room after the new one, it stands."""
+        state = self._states.get(key)
+        if state is not None and not state.sent:
+            del self._states[key]
+            state.replaced = True
+        else:
+            self._forget(key)
+
     def _arm(self, key: str, state: _State, speech: float, stage: str) -> None:
         """Schedule `stage` for when words taking `speech` seconds have been heard
         and left unanswered."""
@@ -645,6 +697,9 @@ class Asker:
             expect = (state.meta or {}).get(EXPECT_KEY) if reminding else None
             # Both lines are for a silent room only.
             meta = {**(words.meta or {}), EXPECT_KEY: {**(expect or {}), "idle": True}}
+            if reminding and state.marked:
+                # The reminder asks the question again: its answers are the same words.
+                meta[UNTRUSTED_META_KEY] = True
             self._send(state.message, words.text, lang=state.question.lang,
                        expect_response=reminding, written=words.written, meta=meta,
                        untrusted=words.untrusted,

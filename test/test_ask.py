@@ -662,9 +662,9 @@ def test_a_timer_replaced_while_its_callback_waited_says_nothing():
     assert [m.data["utterance"] for m in skill.said()].count("Still there?") == 1
 
 
-def test_two_questions_at_once_reach_the_session_in_the_order_remembered():
+def test_two_questions_at_once_leave_pending_on_the_one_the_room_heard_last():
     """A stores its question, B stores and sends its own, then A sends: the room
-    last heard A while `pending` says B. Storing and sending are one step."""
+    last heard A, so A is the question that stands."""
     sent = []
     entered, release = threading.Event(), threading.Event()
 
@@ -683,19 +683,104 @@ def test_two_questions_at_once_reach_the_session_in_the_order_remembered():
     assert entered.wait(5)
     second = threading.Thread(target=asker.ask, args=(turn(), "Second?"))
     second.start()
-    second.join(0.3)
+    second.join(5)
+    assert sent == ["Second?"], "a second question is not held up by the first's send"
     release.set()
     first.join(5)
-    second.join(5)
-    assert sent == ["First?", "Second?"]
+    assert sent == ["Second?", "First?"]
     assert asker.pending(turn()).text == sent[-1]
 
 
+def test_a_question_sent_after_a_newer_one_was_heard_keeps_the_newer_ones_silence():
+    entered, release = threading.Event(), threading.Event()
+
+    class Slow(Skill):
+        def speak_to(self, message, text, **options):
+            if text == "First?":
+                entered.set()
+                release.wait(5)
+            return text
+
+    timers = Timers()
+    asker = ask.Asker(Slow(), timer=timers)
+    first = threading.Thread(target=asker.ask, args=(turn(), "First?"),
+                             kwargs={"patience": PATIENT})
+    first.start()
+    assert entered.wait(5)
+    asker.ask(turn(), "Second?", patience=PATIENT)
+    asker.heard(turn())
+    release.set()
+    first.join(5)
+    assert asker.pending(turn()).text == "First?"
+    assert not timers.live(), "somebody spoke after both were asked: no reminder"
+
+
+def test_a_skill_that_holds_its_own_lock_while_it_asks_cannot_deadlock_the_asker():
+    """The skill's `speak_to` takes the skill's lock; another of its threads holds
+    that lock and asks the asker something. The asker must not hold its own lock
+    while it calls the skill."""
+    skill_lock = threading.Lock()
+    inside = threading.Event()
+
+    class Locking(Skill):
+        def speak_to(self, message, text, **options):
+            with skill_lock:
+                return text
+
+    asker = ask.Asker(Locking(), timer=Timers())
+
+    def holder():
+        with skill_lock:
+            inside.set()
+            threading.Event().wait(0.3)
+            asker.pending(turn())
+
+    def asking():
+        inside.wait(5)
+        asker.ask(turn(), "Which one?")
+
+    threads = [threading.Thread(target=holder, daemon=True),
+               threading.Thread(target=asking, daemon=True)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+    assert not any(thread.is_alive() for thread in threads), "deadlocked"
+
+
 def test_speech_time_reads_ssml_written_in_a_plain_string():
-    assert ask.speech_seconds('<break time="30s"/>Ready?') == pytest.approx(30 + 6 / 14)
-    assert ask.speech_seconds('<speak>Hi <break time="500ms"/>there?</speak>') == \
-        pytest.approx(0.5 + len("Hi there?") / 14, abs=0.1)
+    """Every character counts, as in 0.43.0 (a `<sub alias>` is said); pauses count
+    only in markup `speak_to` sends as markup."""
+    written = '<break time="30s"/>Ready?'
+    assert ask.speech_seconds(written) == pytest.approx(30 + len(written) / 14)
+    nested = '<speak>Hi <break time="500ms"/>there?</speak>'
+    assert ask.speech_seconds(nested) == pytest.approx(0.5 + len(nested) / 14)
     assert ask.speech_seconds("Is 3 < 5?") == pytest.approx(9 / 14)
+
+
+def test_a_long_alias_is_timed_and_a_pause_that_is_not_sent_is_not():
+    alias = '<sub alias="' + "hello " * 100 + '">X</sub>'
+    assert ask.speech_seconds(alias) == pytest.approx(len(alias) / 14)
+    assert ask.speech_seconds(alias) > 40
+    broken = '<break time="100s">Ready?'          # does not parse: only its words are sent
+    assert ask.speech_seconds(broken) == pytest.approx(len(broken) / 14)
+
+
+def test_a_mark_in_meta_is_kept_on_the_reminder(setup):
+    """Pop Quiz cleans its words itself and marks them in `meta`."""
+    skill, timers, asker = setup
+    asker.ask(turn(), "Which one?", meta={UNTRUSTED_META_KEY: True}, patience=PATIENT)
+    timers.fire()
+    reminder = skill.said()[-1]
+    assert reminder.data["utterance"] == "Take your time."
+    assert reminder.data["meta"][UNTRUSTED_META_KEY] is True
+    timers.fire()
+    assert UNTRUSTED_META_KEY not in skill.said()[-1].data["meta"], "the closing line is ours"
+
+
+def test_a_kept_card_reads_as_a_card():
+    card = ask._kept_card(display.choices(*HOSTILE_CARD), True, "en-US")
+    assert card.as_dict() == card.check() and card.as_dict()["kind"] == "list"
 
 
 def test_the_wait_counts_a_pause_written_in_a_plain_string(setup):
@@ -709,3 +794,20 @@ def test_untrusted_words_are_timed_as_they_are_said(setup):
     _skill, timers, asker = setup
     asker.ask(turn(), '<break time="100s"/>Ready?', untrusted=True, patience=PATIENT)
     assert timers.live()[0].delay < 30
+
+
+@pytest.mark.parametrize("opened", ["<!-- secret", "<![CDATA[ secret", "<?xml secret",
+                                    "<!DOCTYPE secret"], ids=ascii)
+def test_an_unclosed_comment_in_a_question_its_reminder_or_its_card_is_not_said(setup, opened):
+    """0.43.0 said "Which one !-- secret" for "Which one <!-- secret"."""
+    skill, timers, asker = setup
+    bad = "Which one " + opened
+    asker.ask(turn(), bad, untrusted=True, written=bad,
+              display=display.choices(bad, [("a", bad)]),
+              patience=ask.Patience(reminder=ask.Line(bad, written=bad, untrusted=True)))
+    question = skill.said()[-1]
+    timers.fire()
+    reminder = skill.said()[-1]
+    for sent in (question, reminder):
+        assert sent.data["utterance"] == "Which one"
+        assert "secret" not in str(sent.data) and "!--" not in str(sent.data)
