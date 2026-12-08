@@ -712,6 +712,18 @@ Pass `message.data` in yourself where a client sends it there.
 - `spoken.spoken_int(value, lang, *, resources=None)` and `spoken.parser_lang(lang, resources=None)`: pass the skill's `SkillResources` so the parser reads the language the skill answers in. Accents are kept ("vinte e três" is 23); a fraction ("half", "2.5") or more than 18 digits is None.
 - `cards.clip(value, limit)` for a card field (direction controls left out; judged by code points, a cut does not fall inside a flag, emoji joined by U+200D, a letter and its accents, a consonant cluster written with a virama, or a Hangul syllable written in jamo), and `cards.try_card(build, *args, **kwargs)`, which gives None instead of raising. `display.choices` cuts its own title, so `clip` is for the fields of the other builders.
 
+### A person's list: `owned_state`
+
+**Do not adopt it yet.** A change or deletion the database has not taken is only held in memory as one: after a restart during an outage a cancelled or paused item can come back as it was, deleted items can return, and settings that are behind can be written back over the database. Fixing that needs unsent changes and deletions to be persisted. `test/test_owned_state_open.py` holds the sequences that show it, and `docs/owned_state-write-through.diff` a reviewer's fallback that writes through instead of merging.
+
+`OwnedState(skill, key, records, legacy=None, *, migrate=owner.migrate)` is the list alarm, reminder, timer and stopwatch each kept: in memory, in `settings[key]` and in a `records.RecordStore`. It writes records as it is given them; what an item means stays in the skill.
+
+- `all()` is the live list, `of(owner)` one owner's items (nobody's for `None`), `replace(items)` and `save()` write. Both return False, and never raise, when a database is set up and did not take the change or cannot be asked now; this process sends it again later.
+- `refresh(owner)` at the start of a turn reads what other pods did and returns `Refreshed(before, after)`, or None when nothing was replaced. A change not yet taken is sent first.
+- A database that was down at start is read, for everyone, at the first `refresh` that works, and merged: what was changed or added meanwhile stays, what was removed stays removed. An item that is only in the settings is kept, so one deleted by another pod during the outage can come back.
+- The records API skips owners its runtime does not serve (`default`, a preview visitor). Their items stay in the settings, marked under `<key>_kept_here`. Items such an owner had only in the settings before a skill took this up are not marked, and are replaced by the first read, as the skills do today.
+- Hold `state.lock` around a read, a change and its `save`. `seen(context)` and `share(owner, meta, kind=...)` tell the owner's other screens (`sync`).
+
 ## Non-repeating choices
 
 Import `ShuffleBag` from

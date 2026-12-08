@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### A person's list (not ready)
+
+New module `owned_state`; nothing existing changes and no skill uses it. **Do not adopt it**: it has open data-loss defects (`docs/reference.md`, "A person's list").
+
+- **`owned_state.OwnedState`**: the list alarm, reminder, timer and stopwatch kept in memory, settings and the record store. Stored records are unchanged and owner keys do not move. A database that was down at start is read and merged when it answers; owners the records API does not keep stay in the settings.
+
 ### Helpers the skills had each written
 
 New modules, so a hub upgraded in place gets them whole. Nothing existing changes, nothing is exported from the package itself, and no skill uses them yet: that needs a release and runtime images that carry it. `docs/reference.md`, "Helpers the skills share".

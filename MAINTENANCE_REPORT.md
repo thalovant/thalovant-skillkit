@@ -1,3 +1,17 @@
+## 2026-12-08 — `owned_state` on its own, not ready
+
+On `feat/owned-state`, split from `feat/owned-state-principal` (#90) after an independent review of #90 said to ship #90 without it: `owned_state` with its tests and reference entry. No existing module changes. No version bump, and no skill adopts it.
+
+Compared with the copies: alarm and timer never retried a full load that failed, and this does; reminder retried without keeping local changes. **Open, not patched**: a change or deletion not yet sent is lost or undone by a restart during an outage, deleted items can return, and the kept marker and stale settings can write old items back. The reviewer's sequences are `test/test_owned_state_open.py` (S1-S7, S6b, S6c), each a strict expected failure. The alarm skill's own `main` (e403e01, #84) already guards the kinds S2 and S6 show with `records_not_sent`, `_never_stored` and `_held_ids`, as the review notes; that was not checked here. The fix needs unsent changes and deletions persisted, and a way for a pending update not to recreate a record another pod deleted: the owner has to choose between a conditional write (`put_if_exists`) and deletion markers. `docs/owned_state-write-through.diff` is the reviewer's fallback, which writes through and drops the merge.
+
+Not verified: no skill has run with it, and no live hub, device or service was used.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`) wrote the module and tests on #90; Claude Opus 5.5 (`claude-opus-5-5`) split it out and added the reviewer's sequences as tests.
+- **Actions Taken**: a branch and a draft pull request. Nothing was merged or released.
+- **Oversight**: an independent review read it on #90; the owner has to make the design decision above.
+
 ## 2026-12-08 — 0.43.1, fixes to the question helpers
 
 An independent review of 0.43.0 and CodeRabbit's twelve open threads on #91 found that `answers` read numbers among the choices as ordinals ("four" among 2, 4, 6, 8 was the 8), took requests and refusals around a choice as that choice ("play Titanic", "not Titanic"), read French "oui non" as yes, and that `ask` resent an untrusted question card raw with its reminder and re-ask, could say a reminder twice, and could send two questions for one session out of order. Each was reproduced on 0.43.0 with the reviewer's probes, fixed in [answers.py](thalovant_skillkit/answers.py) and [ask.py](thalovant_skillkit/ask.py), and has a test that fails on 0.43.0. The word lists were not edited: the reader keeps a "no" from being taken off a yes, and the words of refusal are read from each language's "no" lines.
