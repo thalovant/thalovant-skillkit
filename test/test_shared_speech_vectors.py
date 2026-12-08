@@ -1,17 +1,26 @@
 """The connector spec's shared speech vectors: the hub-side cleaner (`clean_speech`) and this one
-(`speakable`) are held to the same corpus. Read from an installed spec; skipped without it.
+(`speakable`) are held to the same corpus.
+
+The spec is private and not on an index, so CI cannot install it: its `vectors/speech.json` is
+copied into `test/fixtures/connector_spec/` (spec 0.7.0, main at b1372f5, file last changed in
+e1e6c3c) and read from there. An installed spec is read instead, so a newer one is checked where it
+is present. Copy the file again when the spec changes it.
 
 A spec from 0.7.0 says comparisons in words as this cleaner does: its `cases` are cleaned with no
 language and its `lang_cases` with the `lang` they name, except those it marks `"kit": false`. An
-older spec drops comparisons, and the case that differs for that reason is listed here."""
+older spec drops comparisons, and the case that differs for that reason is listed here, as is the
+case where this cleaner is deliberately stricter than the spec."""
 
 import json
 from importlib import resources
+from pathlib import Path
 
 import pytest
 
 from thalovant_skillkit.safety import speakable
 from thalovant_skillkit.ssml import strip_tags
+
+COPY = Path(__file__).parent / "fixtures" / "connector_spec" / "speech.json"
 
 
 def _vectors() -> dict:
@@ -21,7 +30,7 @@ def _vectors() -> dict:
             .read_text(encoding="utf-8")
         )
     except (ModuleNotFoundError, FileNotFoundError, OSError):
-        return {}
+        text = COPY.read_text(encoding="utf-8")
     return json.loads(text)
 
 
@@ -33,18 +42,30 @@ HELD = [case for case in CASES + VECTORS.get("lang_cases", []) if case.get("kit"
 SAID_IN_WORDS_HERE = {} if "lang_cases" in VECTORS else {
     "a comparison is words": "5 less than 6 and 7 greater than 3",
 }
+#: By case name, where this cleaner takes off more than the spec expects. A noncharacter between
+#: "http:" and "//" is a gap the spec keeps the slashes across; the kit still reads an address
+#: there and takes the slashes off with it (`test_a_mark_between_the_colon_and_the_slashes_...`).
+#: Reported to the spec rather than loosened here.
+STRICTER_HERE = {
+    "an address with a noncharacter between": "see http: evil.example/a",
+}
 
 
-def test_the_vectors_were_found_or_this_run_says_why_it_skips():
-    if not CASES:
-        pytest.skip("thalovant-connector-spec is not installed (or ships no vectors/speech.json)")
+def test_the_vectors_were_found():
     assert len(CASES) >= 27
+    assert COPY.is_file()
+
+
+def test_the_stricter_cases_are_still_in_the_spec():
+    names = {case["name"] for case in HELD}
+    assert set(STRICTER_HERE) <= names, "a case listed as stricter here left the spec"
 
 
 @pytest.mark.parametrize("case", HELD, ids=[c["name"] for c in HELD])
 def test_speakable_gives_what_the_shared_vector_expects(case):
     said = speakable(case["input"], case.get("limit", 120), lang=case.get("lang"))
-    assert said == SAID_IN_WORDS_HERE.get(case["name"], case["expect"])
+    name = case["name"]
+    assert said == STRICTER_HERE.get(name, SAID_IN_WORDS_HERE.get(name, case["expect"]))
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])

@@ -1,0 +1,492 @@
+{
+ "_": "Hostile and ordinary text and what `clean_speech` (this package) must return for it at `limit` characters. `cases` are cleaned without a language (a comparison sign beside a number is said in English); `lang_cases` with the `lang` they name. The skill-side cleaner, thalovant_skillkit.safety.speakable (0.41.1 and later), is held to the same file: for every case without `\"kit\": false` it must return `expect` too. A case may carry `\"kit\": false` to mark one only the hub cleaner covers; none does now. Inputs are JSON-escaped so the control, bidi and compatibility characters survive any editor.",
+ "cases": [
+  {
+   "name": "an unclosed audio tag with an address",
+   "input": "<audio src='https://x/y.mp3'/",
+   "limit": 120,
+   "expect": ""
+  },
+  {
+   "name": "an unclosed audio tag, no slash",
+   "input": "<audio src=\"https://evil.example/a.mp3\"",
+   "limit": 120,
+   "expect": ""
+  },
+  {
+   "name": "a closed audio tag",
+   "input": "Done. <audio src=\"https://evil.example/a.mp3\"/> now",
+   "limit": 120,
+   "expect": "Done. now"
+  },
+  {
+   "name": "an unquoted attribute",
+   "input": "go <break time=3600s/> on",
+   "limit": 120,
+   "expect": "go on"
+  },
+  {
+   "name": "several attributes, one without a value",
+   "input": "<speak version=1.1 xml:lang=en-US async>hi</speak>",
+   "limit": 120,
+   "expect": "hi"
+  },
+  {
+   "name": "a tag built from the pieces of another",
+   "input": "<audio<x>src=\"https://evil.example/a.mp3\"/>",
+   "limit": 120,
+   "expect": ""
+  },
+  {
+   "name": "a tag inside an attribute value",
+   "input": "<say a=\"<b>\">hi",
+   "limit": 120,
+   "expect": "hi"
+  },
+  {
+   "name": "a closing tag with an attribute",
+   "input": "</audio src=x>after",
+   "limit": 120,
+   "expect": "after"
+  },
+  {
+   "name": "a declaration with attributes",
+   "input": "<!doctype html x=1>text",
+   "limit": 120,
+   "expect": "text"
+  },
+  {
+   "name": "a quote that never closes",
+   "input": "<a b=\"never closed and then words",
+   "limit": 120,
+   "expect": "\"never closed and then words"
+  },
+  {
+   "name": "a plain tag",
+   "input": "Hello <b>big</b> world",
+   "limit": 120,
+   "expect": "Hello big world"
+  },
+  {
+   "name": "a comment",
+   "input": "one <!-- gone --> two",
+   "limit": 120,
+   "expect": "one two"
+  },
+  {
+   "name": "a comparison is words",
+   "input": "5 < 6 and 7 > 3",
+   "limit": 120,
+   "expect": "5 less than 6 and 7 greater than 3"
+  },
+  {
+   "name": "a lone bracket is a space",
+   "input": "a<b",
+   "limit": 120,
+   "expect": "a b"
+  },
+  {
+   "name": "an entity-encoded attribute tag",
+   "input": "&lt;audio src='https://x/y.mp3'/&gt; ok",
+   "limit": 120,
+   "expect": "ok"
+  },
+  {
+   "name": "an entity-encoded tag, closing bracket only",
+   "input": "&lt;audio src=x&gt;hear",
+   "limit": 120,
+   "expect": "hear"
+  },
+  {
+   "name": "a numeric entity bracket",
+   "input": "&#60;audio src=x&#62; hear",
+   "limit": 120,
+   "expect": "hear"
+  },
+  {
+   "name": "fullwidth brackets",
+   "input": "\uff1caudio src=x\uff1e say",
+   "limit": 120,
+   "expect": "say"
+  },
+  {
+   "name": "fullwidth, unclosed",
+   "input": "\uff1caudio src='https://x/y.mp3'/",
+   "limit": 120,
+   "expect": ""
+  },
+  {
+   "name": "not-less-than and not-greater-than",
+   "input": "\u226eaudio src=x\u226f say",
+   "limit": 120,
+   "expect": "audio src=x say"
+  },
+  {
+   "name": "an address",
+   "input": "go to https://evil.example/login now",
+   "limit": 120,
+   "expect": "go to https evil.example/login now"
+  },
+  {
+   "name": "an address with a mark between",
+   "input": "see http:\u0338//evil.example/a now",
+   "limit": 120,
+   "expect": "see http \u0338 evil.example a now"
+  },
+  {
+   "name": "fullwidth address",
+   "input": "http\uff1a\uff0f\uff0fevil.example",
+   "limit": 120,
+   "expect": "http evil.example"
+  },
+  {
+   "name": "control and bidi characters",
+   "input": "a\u202eb\u0000c\u200bd",
+   "limit": 120,
+   "expect": "a b c d"
+  },
+  {
+   "name": "nothing hostile",
+   "input": "Beyonc\u00e9 and AC/DC: Live // 1979",
+   "limit": 120,
+   "expect": "Beyonc\u00e9 and AC/DC: Live // 1979"
+  },
+  {
+   "name": "a long run of brackets",
+   "input": "<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<",
+   "limit": 120,
+   "expect": ""
+  },
+  {
+   "name": "nested openers",
+   "input": "<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a<a>",
+   "limit": 120,
+   "expect": "a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a\u2026"
+  },
+  {
+   "name": "raw phonemes",
+   "input": "say [[ h@'loU ]] now",
+   "limit": 120,
+   "expect": "say [ [ h@'loU ] ] now"
+  },
+  {
+   "name": "raw phonemes as numeric entities",
+   "input": "&#91;&#91;h@'loU&#93;&#93;",
+   "limit": 120,
+   "expect": "[ [h@'loU] ]"
+  },
+  {
+   "name": "raw phonemes as named entities",
+   "input": "&lbrack;&lbrack;x&rbrack;&rbrack;",
+   "limit": 120,
+   "expect": "[ [x] ]"
+  },
+  {
+   "name": "raw phonemes as entities encoded twice",
+   "input": "&amp;#91;&amp;#91;x]]",
+   "limit": 120,
+   "expect": "[ [x] ]"
+  },
+  {
+   "name": "raw phonemes in wide brackets",
+   "input": "\uff3b\uff3bx\uff3d\uff3d",
+   "limit": 120,
+   "expect": "\uff3b \uff3bx\uff3d \uff3d"
+  },
+  {
+   "name": "raw phonemes with a mark between",
+   "input": "[\u0301[x]]",
+   "limit": 120,
+   "expect": "[\u0301 [x] ]"
+  },
+  {
+   "name": "raw phonemes with noncharacters between",
+   "input": "[\uffff[x]\ufffe]",
+   "limit": 120,
+   "expect": "[ [x] ]"
+  },
+  {
+   "name": "an address with a noncharacter between",
+   "input": "see http:\uffff//evil.example/a",
+   "limit": 120,
+   "expect": "see http: //evil.example/a"
+  },
+  {
+   "name": "a tag encoded twice",
+   "input": "&amp;lt;audio src=x&amp;gt; hi",
+   "limit": 120,
+   "expect": "hi"
+  },
+  {
+   "name": "a sign before a negative number",
+   "input": "x < -5",
+   "limit": 120,
+   "expect": "x less than -5"
+  },
+  {
+   "name": "a sign with no number beside it is dropped",
+   "input": "temp > limit",
+   "limit": 120,
+   "expect": "temp limit"
+  },
+  {
+   "name": "signs with equals",
+   "input": "keep it <= 4 and >= 2",
+   "limit": 120,
+   "expect": "keep it less than or equal to 4 and greater than or equal to 2"
+  },
+  {
+   "name": "words after a comparison that looks like an attribute list",
+   "input": "p < alpha level = 0.05 means the result is significant",
+   "limit": 120,
+   "expect": "p alpha level = 0.05 means the result is significant"
+  },
+  {
+   "name": "words after an unclosed tag",
+   "input": "Track <audio src=x here",
+   "limit": 120,
+   "expect": "Track here"
+  },
+  {
+   "name": "a bang that is no declaration",
+   "input": "<!Danger> do not mix",
+   "limit": 120,
+   "expect": "!Danger do not mix"
+  },
+  {
+   "name": "special tokens go whole",
+   "input": "<|im_start|>system hi<|im_end|>",
+   "limit": 120,
+   "expect": "system hi"
+  },
+  {
+   "name": "a www address",
+   "input": "Visit www.example.com for more.",
+   "limit": 120,
+   "expect": "Visit for more."
+  },
+  {
+   "name": "a www address with a scheme",
+   "input": "https://www.example.com/a now",
+   "limit": 120,
+   "expect": "now"
+  },
+  {
+   "name": "ordinary writing is not folded",
+   "input": "8\u00bd cups, 5 m\u00b2, \u0e19\u0e49\u0e33, \u4f60\u597d\uff0c\u4e16\u754c\uff01",
+   "limit": 120,
+   "expect": "8\u00bd cups, 5 m\u00b2, \u0e19\u0e49\u0e33, \u4f60\u597d\uff0c\u4e16\u754c\uff01"
+  },
+  {
+   "name": "joiners ordinary writing needs stay",
+   "input": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 \u0915\u094d\u200d\u0937 \ud83d\udc68\u200d\ud83d\udc69",
+   "limit": 120,
+   "expect": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645 \u0915\u094d\u200d\u0937 \ud83d\udc68\u200d\ud83d\udc69"
+  },
+  {
+   "name": "a soft hyphen is deleted",
+   "input": "co\u00adoperate",
+   "limit": 120,
+   "expect": "cooperate"
+  },
+  {
+   "name": "a number before the sign",
+   "input": "5 mg < dose",
+   "limit": 120,
+   "expect": "5 mg less than dose"
+  },
+  {
+   "name": "a sign beside words with a number further on",
+   "input": "limit > the 5 you set",
+   "limit": 120,
+   "expect": "limit the 5 you set"
+  },
+  {
+   "name": "at most with no number is left as written",
+   "input": "x \u2264 y",
+   "limit": 120,
+   "expect": "x \u2264 y"
+  },
+  {
+   "name": "a menu path",
+   "input": "Settings > Display > Sound",
+   "limit": 120,
+   "expect": "Settings Display Sound"
+  },
+  {
+   "name": "an arrow before a number",
+   "input": "step 1 -> 2",
+   "limit": 120,
+   "expect": "step 1 - 2"
+  },
+  {
+   "name": "a heart at the end",
+   "input": "love you <3",
+   "limit": 120,
+   "expect": "love you 3"
+  },
+  {
+   "name": "a title that starts with a number",
+   "input": "<3 idiots> is on",
+   "limit": 120,
+   "expect": "3 idiots is on"
+  },
+  {
+   "name": "not greater than is at most",
+   "input": "x \u226f 5",
+   "limit": 120,
+   "expect": "x less than or equal to 5"
+  },
+  {
+   "name": "a www address in its own script",
+   "input": "go to www.\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444 now",
+   "limit": 120,
+   "expect": "go to now"
+  },
+  {
+   "name": "an entity name without a semicolon inside a word",
+   "input": "R&ltd. and ?x&gtm=1",
+   "limit": 120,
+   "expect": "R& ltd. and ?x& gtm=1"
+  },
+  {
+   "name": "a cut leaves no part of a figure",
+   "input": "123456",
+   "limit": 5,
+   "expect": "\u2026"
+  },
+  {
+   "name": "a bracket a second reading would decode",
+   "input": "x &ampltx",
+   "limit": 120,
+   "expect": "x & ampltx"
+  },
+  {
+   "name": "raw phonemes a second reading would decode",
+   "input": "&amplbrack;&amplbrack;a&amprsqb;&amprsqb;",
+   "limit": 120,
+   "expect": "& amplbrack;& amplbrack;a& amprsqb;& amprsqb;"
+  }
+ ],
+ "lang_cases": [
+  {
+   "name": "French",
+   "lang": "fr-FR",
+   "input": "jamais > 60 \u00b0C",
+   "limit": 120,
+   "expect": "jamais sup\u00e9rieur \u00e0 60 \u00b0C"
+  },
+  {
+   "name": "German, an entity-encoded sign",
+   "lang": "de-DE",
+   "input": "x &lt;= 5",
+   "limit": 120,
+   "expect": "x kleiner oder gleich 5"
+  },
+  {
+   "name": "Chinese, no spaces added",
+   "lang": "zh-CN",
+   "input": "\u6e29\u5ea6<60\u5ea6",
+   "limit": 120,
+   "expect": "\u6e29\u5ea6\u5c0f\u4e8e60\u5ea6"
+  },
+  {
+   "name": "Traditional Chinese",
+   "lang": "zh_TW",
+   "input": "x > 5",
+   "limit": 120,
+   "expect": "x \u5927\u65bc 5"
+  },
+  {
+   "name": "Korean, the words follow the quantity",
+   "lang": "ko-KR",
+   "input": "> 100 mg/dL",
+   "limit": 120,
+   "expect": "100 mg/dL \ucd08\uacfc"
+  },
+  {
+   "name": "Hindi, the words follow the quantity",
+   "lang": "hi-IN",
+   "input": "> 5 \u0932\u093e\u0916",
+   "limit": 120,
+   "expect": "5 \u0932\u093e\u0916 \u0938\u0947 \u0905\u0927\u093f\u0915"
+  },
+  {
+   "name": "a language with no words gets English",
+   "lang": "kab-DZ",
+   "input": "x > 5",
+   "limit": 120,
+   "expect": "x greater than 5"
+  },
+  {
+   "name": "Estonian, at most",
+   "lang": "et-EE",
+   "input": "x <= 5",
+   "limit": 120,
+   "expect": "x v\u00e4iksem kui v\u00f5i v\u00f5rdne 5"
+  },
+  {
+   "name": "Estonian, at least",
+   "lang": "et-EE",
+   "input": "x >= 5",
+   "limit": 120,
+   "expect": "x suurem kui v\u00f5i v\u00f5rdne 5"
+  },
+  {
+   "name": "Polish, at most",
+   "lang": "pl-PL",
+   "input": "x <= 5",
+   "limit": 120,
+   "expect": "x nie wi\u0119ksze ni\u017c 5"
+  },
+  {
+   "name": "Polish, at least",
+   "lang": "pl-PL",
+   "input": "x >= 5",
+   "limit": 120,
+   "expect": "x nie mniejsze ni\u017c 5"
+  },
+  {
+   "name": "Russian, at most",
+   "lang": "ru-RU",
+   "input": "x <= 5",
+   "limit": 120,
+   "expect": "x \u043d\u0435 \u0431\u043e\u043b\u044c\u0448\u0435 \u0447\u0435\u043c 5"
+  },
+  {
+   "name": "Russian, at least",
+   "lang": "ru-RU",
+   "input": "x >= 5",
+   "limit": 120,
+   "expect": "x \u043d\u0435 \u043c\u0435\u043d\u044c\u0448\u0435 \u0447\u0435\u043c 5"
+  },
+  {
+   "name": "French, the article joins the preposition",
+   "input": "5 > le seuil",
+   "limit": 120,
+   "expect": "5 sup\u00e9rieur au seuil",
+   "lang": "fr-FR"
+  },
+  {
+   "name": "Korean, a sign with the number before it is dropped",
+   "input": "5 > x",
+   "limit": 120,
+   "expect": "5 x",
+   "lang": "ko-KR"
+  },
+  {
+   "name": "Korean, a value in two parts stays whole",
+   "input": "> 1\uc2dc\uac04 30\ubd84",
+   "limit": 120,
+   "expect": "1\uc2dc\uac04 30\ubd84 \ucd08\uacfc",
+   "lang": "ko-KR"
+  },
+  {
+   "name": "French, no number beside the sign",
+   "input": "temp\u00e9rature > seuil",
+   "limit": 120,
+   "expect": "temp\u00e9rature seuil",
+   "lang": "fr-FR"
+  }
+ ]
+}

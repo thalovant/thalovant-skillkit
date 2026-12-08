@@ -1,6 +1,31 @@
 # Changelog
 
-## 0.43.0
+## 0.43.1 (2026-12-08)
+
+Fixes to the question helpers of 0.43.0, from an independent review and the CodeRabbit review of #91. Only `ask` and `answers` change; nothing is removed or renamed, and no signature changes. Pop Quiz and Twenty Questions, the only skills that use them, pass their tests unchanged.
+
+### Reading the reply (`answers`)
+
+- **Fix: a number among the choices was read as an ordinal.** With the choices 2, 4, 6 and 8, "four" was read as the fourth choice (8); "one" among "three", "one" and "two" was read as "three", and French "quatre" the same. A quiz with numbers for answers marked a right answer wrong. A choice's own text is now read first, as written or with its numbers as digits, so "four" is the 4. Where a choice is a number, a number said is only ever that choice: "one" among 1999, 2001, 1984 and 2010 is no answer (it was the first). "The second one" and "B" still name the second.
+- **Fix: "the fourth one" named nothing when there were five choices or more.** The reviewed words for the fourth include "the last one", which only counts with exactly four; the forms that read as four ("fourth", "number four", "第四個") now count with four or more.
+- **Fix: a request or a refusal around a choice was read as that choice.** "Play Titanic", "who directed Titanic", "not Titanic", "it's not Titanic", "anything but Titanic", "turn off the office lights" (as "The Office"), "pas Titanic" and "c'est pas Titanic" were all answers, though an answer has to be the whole utterance. Now only the language's own answer words may surround a choice ("I think it's", "please"), and a misheard choice is not taken when it holds a word of refusal the choice does not ("not the godfather"). With `years=True` the utterance must be the year: "not 1999" is no answer.
+- **Fix (French): a yes followed by "non" was a yes.** `yes_no("oui non")`, "ouais non", "si non", "absolument non", "carrément non" and "oui non peut-être" returned True, in fr-FR and fr-CA, because Pop Quiz lists "non" as a word that may follow an answer ("Paris, non ?"). A word of a "no" is no longer taken off a yes or a no in any language; such a reply now reads as nothing. A choice may still be followed by "non".
+- **Fix: a yes with a courtesy after it could be read as "repeat".** Slovenian "zagotovo prosim" ("sure, please") and Chinese "呃是啊" were read as asking to repeat. A reply is now read with hesitations and courtesies taken off before the words of a quiz answer are.
+- **Fix: `reply_kind(..., kinds=iter(...))` read nothing** after the first kind, because the iterator was used up. It is read once.
+- **Fix: `choice_index` read a choice's text in a language without words**, against the module's rule that such a language reads nothing. It now reads nothing there.
+- **Fix: `near_miss` called one of `phrases` said exactly a near miss** ("heads" among "heads" and "tails"), so a clear answer could be asked again.
+
+### Asking (`ask`)
+
+- **Fix (security): a reminder or a re-ask showed a question's untrusted card raw.** After `ask(..., untrusted=True, display=card)`, the question's card was cleaned, but the reminder and `reask()` sent the card as the skill built it, without the `thalovant_untrusted` mark: markup and addresses that the first send removed came back on screen. The card is now kept as it was cleaned, and wherever it is shown again the reply carries the mark.
+- **Fix: a reminder could be said twice.** When the device's playback-ended signal rescheduled the reminder while the first timer was already firing, both said it. Each timer now carries a count, checked before and after the line is built, and a replaced timer is cancelled.
+- **Fix: two questions at once in one session could arrive out of order**, so the device last heard one question while `pending` remembered the other. A question is now stored and sent in one step.
+- **Fix: a `<break>` written in a plain string was not counted as a pause**, and its tags were counted as words, so a reminder could come before a long pause ended. `speech_seconds` reads SSML in a string as `speak_to` sends it. Somebody else's words (`untrusted`) are timed as cleaned, with no pause.
+
+### Tests
+
+- The connector spec's shared speech vectors now run in CI: the spec is private, so its `vectors/speech.json` (0.7.0) is copied into `test/fixtures/connector_spec/`. One case differs on purpose: for "see http:￿//evil.example/a" the kit says "see http: evil.example/a" and the spec expects "see http: //evil.example/a". The kit's output is the stricter one and is kept; the spec is told.
+
 
 Question helpers (at the end of this entry), and fixes from a review of 0.42.1 for security, speed and accuracy. The Python floor is unchanged.
 

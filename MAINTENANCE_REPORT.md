@@ -1,3 +1,11 @@
+## 2026-12-08 — 0.43.1, fixes to the question helpers
+
+An independent review of 0.43.0 and CodeRabbit's twelve open threads on #91 found that `answers` read numbers among the choices as ordinals ("four" among 2, 4, 6, 8 was the 8), took requests and refusals around a choice as that choice ("play Titanic", "not Titanic"), read French "oui non" as yes, and that `ask` resent an untrusted question card raw with its reminder and re-ask, could say a reminder twice, and could send two questions for one session out of order. Each was reproduced on 0.43.0 with the reviewer's probes, fixed in [answers.py](thalovant_skillkit/answers.py) and [ask.py](thalovant_skillkit/ask.py), and has a test that fails on 0.43.0 (62 test cases in [test_answers.py](test/test_answers.py) and [test_ask.py](test/test_ask.py)). The word lists were not edited: the reader keeps a "no" from being taken off a yes, and the words of refusal are read from each language's "no" lines. The connector spec's speech vectors are copied into [test/fixtures/connector_spec](test/fixtures/connector_spec/speech.json) so they run in CI; the one case where the kit is stricter than the spec is listed in [test_shared_speech_vectors.py](test/test_shared_speech_vectors.py) and reported to the spec. One CodeRabbit thread was not taken: `heard` silencing a question for the utterance that led to it ([AUDIT.md](AUDIT.md)).
+
+Verification: Python 3.11 and 3.14, 4165 passed, 79 skipped each (0.43.0: 3949 passed, 82 skipped); ruff clean; the installed-wheel consumer check passed. Pop Quiz (1847 passed, 25 skipped) and Twenty Questions (2031 passed, 94 skipped) give the same results with 0.43.0 and this branch. The record tests that need Redis and PostgreSQL were skipped locally, as on 0.43.0. Not run on a hub, a device or a recogniser.
+
+AI use: Claude wrote it. A second independent review is to follow before release.
+
 ## 2026-12-07 — 0.43.0, question cards
 
 Added `display.choices` so a quiz question shows as a question and its answers. Fixed `Asker._send`: for a skill without its own `speak_to`, `display=` raised `TypeError`.

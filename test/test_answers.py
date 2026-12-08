@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from thalovant_skillkit import answers
+from thalovant_skillkit.vocab import is_wordless
 
 DATA = Path(answers.__file__).parent / "answer_words"
 CHOICES = ["Inception", "Interstellar", "The Dark Knight", "The Dark Tower"]
@@ -193,3 +194,129 @@ def test_what_follows_a_shared_article_can_still_be_misheard(said):
 def test_a_shared_first_name_still_counts():
     choices = ["James Cameron", "Ridley Scott", "George Lucas", "Peter Jackson"]
     assert answers.near_miss("james camembert", "en-US", choices, answering=True)
+
+
+# -- 0.43.1: what a review of 0.43.0 found ------------------------------------
+
+@pytest.mark.parametrize("said,choices,lang,index", [
+    ("four", ["2", "4", "6", "8"], "en-US", 1),
+    ("4", ["2", "4", "6", "8"], "en-US", 1),
+    ("it's four", ["2", "4", "6", "8"], "en-US", 1),
+    ("one", ["3", "1", "2"], "en-US", 1),
+    ("one", ["three", "one", "two"], "en-US", 1),
+    ("two", ["Four", "Three", "Two", "One"], "en-US", 2),
+    ("4", ["four", "for", "fore", "4x4"], "en-US", 0),
+    ("quatre", ["2", "4", "6", "8"], "fr-FR", 1),
+    ("deux", ["3", "2", "1", "4"], "fr-FR", 1),
+    # A number that is no choice is not an ordinal either, where the choices are numbers.
+    ("one", ["1999", "2001", "1984", "2010"], "en-US", None),
+    ("number two", ["2", "4", "6", "8"], "en-US", None),
+    # An ordinal or a letter still is.
+    ("the second one", ["2", "4", "6", "8"], "en-US", 1),
+    ("the first one", ["2", "4", "6", "8"], "en-US", 0),
+    ("the last one", ["2", "4", "6", "8"], "en-US", 3),
+    ("la dernière", ["2", "4", "6", "8"], "fr-FR", 3),
+    ("un", ["2", "4", "6", "8"], "fr-FR", None),
+    ("b", ["2", "4", "6", "8"], "en-US", 1),
+    ("two", CHOICES, "en-US", 1),
+])
+def test_a_choice_that_is_a_number_is_named_by_that_number(said, choices, lang, index):
+    assert answers.choice_index(said, choices, lang) == index
+
+
+@pytest.mark.parametrize("said,choices,lang", [
+    ("fourth", list("vwxyz"), "en-US"), ("the fourth one", list("vwxyz"), "en-US"),
+    ("la quatrième", list("vwxyz"), "fr-FR"),
+    ("第四個", ["甲", "乙", "丙", "丁", "戊"], "zh-TW"),
+])
+def test_the_fourth_is_the_fourth_of_five_and_the_last_is_not(said, choices, lang):
+    assert answers.choice_index(said, choices, lang) == 3
+    assert answers.choice_index("the last one", list("vwxyz"), "en-US") is None
+    assert answers.choice_index("the last one", list("wxyz"), "en-US") == 3
+
+
+MOVIES = ["The Godfather", "Titanic", "Inception", "The Office"]
+
+
+@pytest.mark.parametrize("said", [
+    "not titanic", "it's not titanic", "is it not titanic", "anything but titanic",
+    "who directed titanic", "play titanic", "play the office", "turn off the office lights",
+    "turn on the office", "skip titanic", "what is inception", "never titanic",
+    "not the godfather", "it's not the godfather",
+])
+def test_a_request_or_a_refusal_around_a_choice_is_no_answer(said):
+    assert answers.choice_index(said, MOVIES, "en-US") is None
+
+
+@pytest.mark.parametrize("said", [
+    "pas titanic", "c'est pas titanic", "ce n'est pas titanic", "joue titanic",
+    "lance titanic", "pas la haine", "pas le parrain",
+])
+def test_a_french_request_or_refusal_around_a_choice_is_no_answer(said):
+    choices = ["Le Parrain", "Titanic", "Inception", "La Haine"]
+    assert answers.choice_index(said, choices, "fr-FR") is None
+
+
+@pytest.mark.parametrize("said,index", [
+    ("titanic", 1), ("i think it's titanic", 1), ("the office please", 3),
+    ("is it inception", 2), ("godfather", 0), ("the god father", 0),
+])
+def test_the_words_around_an_answer_and_a_misheard_one_still_count(said, index):
+    assert answers.choice_index(said, MOVIES, "en-US") == index
+
+
+def test_a_year_refused_or_inside_a_request_is_no_answer():
+    years = ["1999", "2001", "2010", "1984"]
+    assert answers.choice_index("not 1999", years, "en-US", years=True) is None
+    assert answers.choice_index("play 1999", years, "en-US", years=True) is None
+    assert answers.choice_index("i think it's 2010", years, "en-US", years=True) == 2
+
+
+@pytest.mark.parametrize("lang", ["fr-FR", "fr-CA"])
+@pytest.mark.parametrize("said", [
+    "oui non", "ouais non", "si non", "absolument non", "carrément non", "oui non peut-être",
+])
+def test_a_french_yes_followed_by_non_is_no_yes(said, lang):
+    assert answers.yes_no(said, lang) is None
+
+
+@pytest.mark.parametrize("lang", ["fr-FR", "fr-CA"])
+def test_french_yes_and_no_with_their_courtesies_still_read(lang):
+    assert answers.yes_no("oui s'il te plaît", lang) is True
+    assert answers.yes_no("euh oui", lang) is True
+    assert answers.yes_no("non", lang) is False
+    assert answers.yes_no("non stp", lang) is False
+
+
+def test_no_language_takes_a_no_off_a_reply_as_a_courtesy():
+    for lang in answers.languages():
+        for no in answers.words("no", lang):
+            for yes in answers.words("yes", lang)[:3]:
+                said = f"{yes}{'' if is_wordless(lang) else ' '}{no}"
+                assert answers.yes_no(said, lang) is not True, (lang, said)
+
+
+@pytest.mark.parametrize("said,lang", [
+    ("zagotovo prosim", "sl-SI"), ("呃是啊", "zh-CN"),
+])
+def test_a_yes_with_a_courtesy_after_it_is_a_yes_not_a_repeat(said, lang):
+    assert answers.reply_kind(said, lang) == "yes"
+
+
+def test_kinds_may_be_an_iterator():
+    assert answers.reply_kind("yes", "en-US", iter(("yes", "no"))) == "yes"
+    assert answers.reply_kind("no", "en-US", (kind for kind in ("yes", "no"))) == "no"
+
+
+def test_a_language_without_words_does_not_read_a_choice_by_its_text_either():
+    assert answers.choice_index("Inception", ["Inception"], "xx-XX") is None
+    assert answers.choice_index("Inception", ["Inception"], "en-US") == 0
+
+
+def test_a_phrase_said_as_it_is_is_no_near_miss():
+    for answering in (False, True):
+        assert not answers.near_miss("heads", "en-US", phrases=("heads", "tails"),
+                                     answering=answering)
+        assert not answers.near_miss("tails please", "en-US", phrases=("heads", "tails"),
+                                     answering=answering)
+    assert answers.near_miss("haeds", "en-US", phrases=("heads", "tails"), answering=True)

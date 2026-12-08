@@ -1,3 +1,10 @@
+## 2026-12-08 — questions and answers (0.43.1), known limits
+
+- The words of refusal that keep a misheard choice from being taken ("not", "pas") are read from each language's "no" lines ([answers.py](thalovant_skillkit/answers.py) `_refusals`), not written by a speaker of the language. A few are plain words ("ma" in Italian, "la" in Swahili, "cosa" in Aragonese): a misheard answer holding one of them that the choice does not is asked again instead of taken.
+- A French choice may still be followed by "non" ("Titanic, non ?"): Pop Quiz lists it as a question tag, and it is read as the answer. Only yes and no keep "non".
+- Where the choices are numbers, a bare number that is none of them is no answer, not an ordinal: "one" said for "the first one" reads as nothing.
+- `heard` can still silence a new question if the bus delivers the utterance that led to it after the skill has asked: not fixed, because the utterance and the intent reach the skill in that order on one connection, and the only way to tell the late copy from a second identical utterance is the words.
+
 ## 2026-12-07 — questions and answers (0.43.0), known limits
 
 - `answers.near_miss` ([answers.py](thalovant_skillkit/answers.py)) leaves other skills' requests alone by a list of their words (`not_an_answer`). The list cannot be complete: a short request that sounds like a choice and holds none of those words is taken once. Examples that pass: [test_answers.py](test/test_answers.py).

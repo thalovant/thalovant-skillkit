@@ -6,13 +6,15 @@ language those skills do not have has no words, and every function here then
 reads nothing rather than English.
 
 Reading is strict: an answer has to be the whole utterance, give or take "I
-think it's" and "please", so "set a timer for five minutes" is no answer.
-`near_miss` is the one loose reading, for asking again once.
+think it's" and "please", so "set a timer for five minutes", "play Titanic" and
+"not Titanic" are no answer. `near_miss` is the one loose reading, for asking
+again once.
 """
 from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -45,6 +47,10 @@ NEAR_ANSWERING = 0.65
 NEAR_EXTRA_WORDS = 2
 #: The same, in characters, where words are written without spaces.
 NEAR_EXTRA_CHARS = 4
+
+#: A word in at least this share of a language's longer "no" lines (and in two of
+#: them) is a word of refusal, as "not" and "pas" are.
+_REFUSAL_SHARE = 0.25
 
 _RESOURCES = SkillResources(Path(__file__).parent / "answer_words")
 
@@ -115,12 +121,17 @@ def _tokens(text: str, lang: str) -> tuple[str, ...]:
 
 
 def _readings(tokens: tuple[str, ...], lang: str, prefix_kind: str = "prefix",
-              suffix_kind: str = "suffix") -> set[tuple[str, ...]]:
-    """Every way of taking "I think it's", "the", "please"... off the utterance."""
+              suffix_kind: str = "suffix",
+              keep: frozenset[tuple[str, ...]] = frozenset()) -> set[tuple[str, ...]]:
+    """Every way of taking "I think it's", "the", "please"... off the utterance.
+
+    What is in `keep` is never taken off.
+    """
     wordless = is_wordless(lang)
     seen = {tokens} if tokens else set()
     frontier = set(seen)
-    prefixes, suffixes = _phrases(lang, prefix_kind), _phrases(lang, suffix_kind)
+    prefixes = tuple(p for p in _phrases(lang, prefix_kind) if p not in keep)
+    suffixes = tuple(p for p in _phrases(lang, suffix_kind) if p not in keep)
     for _ in range(4):
         found = set()
         for state in frontier:
@@ -181,6 +192,35 @@ def _is_any(readings: set[tuple[str, ...]], lang: str, kind: str) -> bool:
     return any(reading in phrases for reading in readings)
 
 
+@lru_cache(maxsize=256)
+def _no_lines(lang: str) -> frozenset[tuple[str, ...]]:
+    """The language's "no" lines, which are never taken off an answer as a mere
+    courtesy: Pop Quiz has "non" after a French answer ("Paris, non ?"), and "oui,
+    non" is no yes."""
+    return frozenset(_phrases(lang, "no"))
+
+
+@lru_cache(maxsize=256)
+def _refusals(lang: str) -> frozenset[str]:
+    """The words that refuse ("not", "pas", "nicht"), from the language's "no" lines.
+
+    A "no" of one word is one, and so is a word in at least a quarter of the
+    longer lines (and in two of them); a word of a yes line never is. Where words
+    are written without spaces, each "no" line is one.
+    """
+    if is_wordless(lang):
+        yeses = [line for (line,) in _phrases(lang, "yes")]
+        return frozenset(line for (line,) in _phrases(lang, "no")
+                         if not any(line in yes for yes in yeses))
+    lines = [{word for form in _variants(line) for word in form} for line in words("no", lang)]
+    longer = [line for line in lines if len(line) > 1]
+    counts = Counter(word for line in longer for word in line)
+    need = max(2, len(longer) * _REFUSAL_SHARE)
+    found = {word for line in lines if len(line) == 1 for word in line}
+    found |= {word for word, count in counts.items() if count >= need}
+    return frozenset(found - {word for form in _phrases(lang, "yes") for word in form})
+
+
 # -- yes, no, repeat, stop, skip, don't know -----------------------------------
 
 def reply_kind(utterance: str, lang: str, kinds: Iterable[str] = KINDS) -> str | None:
@@ -193,18 +233,24 @@ def reply_kind(utterance: str, lang: str, kinds: Iterable[str] = KINDS) -> str |
     tokens = _tokens(utterance, lang)
     if not tokens:
         return None
-    wanted = [kind for kind in KINDS if kind in set(kinds)]
+    asked = set(kinds)      # read once: `kinds` may be an iterator
+    wanted = [kind for kind in KINDS if kind in asked]
     # The words as they were said come before any reading with words taken off:
     # a yes must not lose a word and become "repeat".
     for kind in wanted:
         if _is_any({tokens}, lang, kind):
             return kind
-    usual = _readings(tokens, lang)
-    # "um, yes please": hesitations before, courtesies after. The prefixes of a
-    # quiz answer ("is it", "definitely") are words of a yes or a no themselves.
-    plain = _readings(tokens, lang, "filler", "suffix")
+    # "um, yes please": hesitations before, courtesies after, never a "no" ("oui,
+    # non" is no yes). Tried before the prefixes of a quiz answer, which are words
+    # of a yes or a no themselves ("definitely", "is it"): "zagotovo prosim" is a
+    # yes with "please" after it, not "prosim" ("pardon?") with a word before it.
+    plain = _readings(tokens, lang, "filler", "suffix", keep=_no_lines(lang))
     for kind in wanted:
-        if _is_any(plain if kind in ("yes", "no") else usual, lang, kind):
+        if _is_any(plain, lang, kind):
+            return kind
+    usual = _readings(tokens, lang)
+    for kind in wanted:
+        if kind not in ("yes", "no") and _is_any(usual, lang, kind):
             return kind
     return None
 
@@ -217,11 +263,11 @@ def yes_no(utterance: str, lang: str) -> bool | None:
 
 # -- one of the choices --------------------------------------------------------
 
-def _number(text: str, lang: str) -> int | None:
+def _number(text: str, lang: str, *, ordinals: bool = False) -> int | None:
     try:
         from ovos_number_parser import extract_number
 
-        value = extract_number(text, lang=lang)
+        value = extract_number(text, lang=lang, ordinals=ordinals)
     except Exception:  # noqa: BLE001 - not a number, then
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not value:
@@ -261,11 +307,48 @@ def _forms(choices: Sequence[object], lang: str) -> list[tuple[int, set[str]]]:
 
 
 def _said(tokens: tuple[str, ...], lang: str) -> set[str]:
-    stripped = " ".join(_strip(tokens, lang))
-    whole = " ".join(tokens)
-    forms = {fold_words(stripped), fold_words(whole),
-             _numeric(stripped, lang), _numeric(whole, lang)}
-    return {form for form in forms if form}
+    return _as_said(_strip(tokens, lang), lang) | _as_said(tokens, lang)
+
+
+def _as_said(tokens: tuple[str, ...], lang: str) -> set[str]:
+    """One reading of the utterance, folded, and with its numbers as digits."""
+    text = " ".join(tokens)
+    return {form for form in (fold_words(text), _numeric(text, lang)) if form}
+
+
+def _is_number(form: str) -> bool:
+    return form.isdecimal()
+
+
+def _cardinal(line: str, lang: str, nth: int) -> bool:
+    """Whether a way of saying the `nth` choice is only a number ("two", "number
+    2"), which is also what a player says of a choice that is that number.
+    "The first one" and "the last one" are not."""
+    said = _numeric(line, lang).split()
+    if not any(_is_number(word) for word in said) or _number(line, lang) != nth:
+        return False
+    return not any(not _is_number(word) and _number(word, lang, ordinals=True) == nth
+                   for word in said)
+
+
+@lru_cache(maxsize=1024)
+def _ordinals(lang: str, nth: int, last: bool, cardinals: bool) -> frozenset[tuple[str, ...]]:
+    """The ways of saying the `nth` choice that count here.
+
+    The reviewed words for the fourth also say "the last one": with `last` false
+    only the lines that read as four are kept ("fourth", "number four"). Without
+    `cardinals` a line that is only a number is left out.
+    """
+    found: set[tuple[str, ...]] = set()
+    for line in words(f"choice_{nth}", lang):
+        if nth == SPOKEN_CHOICES and not last and _number(line, lang, ordinals=True) != nth:
+            continue
+        if not cardinals and _cardinal(line, lang, nth):
+            continue
+        found |= _variants(line)
+    if is_wordless(lang):
+        found = {("".join(phrase),) for phrase in found}
+    return frozenset(found)
 
 
 def _ratio(one: str, other: str) -> float:
@@ -274,8 +357,10 @@ def _ratio(one: str, other: str) -> float:
     return float(fuzzy_match(one, other))
 
 
-def _fragments(said: set[str], candidates: list[tuple[int, set[str]]]) -> set[int]:
-    """Choices that part of the utterance names, or that sit inside a short one."""
+def _fragments(said: set[str], candidates: list[tuple[int, set[str]]], *,
+               contained: bool = True) -> set[int]:
+    """Choices that part of the utterance names, or (`contained`) that sit inside
+    a short one."""
     hits = set()
     for index, forms in candidates:
         others = [f" {form} " for other, other_forms in candidates if other != index
@@ -288,24 +373,38 @@ def _fragments(said: set[str], candidates: list[tuple[int, set[str]]]) -> set[in
             for text in said:
                 if len(text) >= MIN_FRAGMENT and f" {text} " in padded:
                     hits.add(index)
-                elif (len(form) >= MIN_FRAGMENT and not inside_another
+                elif (contained and len(form) >= MIN_FRAGMENT and not inside_another
                       and padded in f" {text} " and len(text) <= len(form) + CONTAINED_SLACK):
                     hits.add(index)
     return hits
 
 
-def _text_match(said: set[str], candidates: list[tuple[int, set[str]]]) -> int | None:
+def _refuses(text: str, form: str, refusals: frozenset[str], wordless: bool) -> bool:
+    """Whether `text` holds a word of refusal that the choice `form` does not."""
+    if wordless:
+        return any(word in text and word not in form for word in refusals)
+    own = set(form.split())
+    return any(word in refusals and word not in own for word in text.split())
+
+
+def _text_match(said: set[str], candidates: list[tuple[int, set[str]]], lang: str) -> int | None:
     # Exactly one choice, as written or with its numbers as digits.
     exact = {index for index, forms in candidates if forms & said}
     if exact:
         return exact.pop() if len(exact) == 1 else None
-    # The choice itself, or close enough for a misheard word.
-    scores = sorted(((max((_ratio(text, form) for text in said for form in forms), default=0.0),
+    # Close enough for a misheard word, but "not the godfather" is not "The
+    # Godfather" misheard.
+    refusals, wordless = _refusals(lang), is_wordless(lang)
+    scores = sorted(((max((_ratio(text, form) for text in said for form in forms
+                           if not _refuses(text, form, refusals, wordless)), default=0.0),
                       index) for index, forms in candidates), reverse=True)
     if scores and scores[0][0] >= FUZZY_ACCEPT and (
             len(scores) == 1 or scores[0][0] - scores[1][0] >= FUZZY_MARGIN):
         return scores[0][1]
-    hits = _fragments(said, candidates)
+    # A part of one choice ("nolan"). A choice inside a longer sentence is not
+    # read here: "play titanic" is a request, and "i think it's titanic" was
+    # read above, with the words around an answer taken off.
+    hits = _fragments(said, candidates, contained=False)
     return hits.pop() if len(hits) == 1 else None
 
 
@@ -313,39 +412,61 @@ def choice_index(utterance: str, choices: Sequence[object], lang: str, *,
                  years: bool = False) -> int | None:
     """Which of `choices` the player named, from 0, or None if this is no answer.
 
-    A letter ("B"), an ordinal or number ("the second one") or a choice's text
-    must be the whole of what was said, give or take "I think it's" and
-    "please". Letters and ordinals reach four choices; "the last one" only
-    counts when there are exactly four, because the reviewed words say it of
-    the fourth.
+    A choice's text, a letter ("B") or an ordinal ("the second one") must be
+    the whole of what was said, give or take the words around an answer ("I
+    think it's", "please"): "play Titanic", "who directed Titanic" and "not
+    Titanic" name nothing. A misheard choice still counts when it is close
+    enough and refuses nothing.
+
+    A choice's own text comes first: "four" among 2, 4, 6 and 8 is the 4, and
+    "one" among three, one and two is "one". Where a choice is a number, a
+    number said is only ever that choice, never an ordinal: "two" names the 2
+    or nothing, while "the second one" still names the second. Letters and
+    ordinals reach four choices; "the last one" only counts when there are
+    exactly four, because the reviewed words say it of the fourth, while "the
+    fourth one" counts with four or more.
 
     A choice is a string, or several ways of saying it
     (`("1999", "nineteen ninety-nine")`). With `years=True`, choices that are
-    years are also found by the number heard in the utterance.
+    years are also found by the number the utterance reads as.
+
+    A language without words (`languages()`) reads nothing, a choice's own
+    text included.
     """
-    if not choices:
+    if not choices or not _table(lang):
         return None
     whole = _tokens(utterance, lang)
     stripped = _strip(whole, lang)
     if not stripped:
         return None
     readings = _readings(whole, lang)
+    candidates = _forms(choices, lang)
+    # A choice said as written, or with its numbers as digits: the whole
+    # utterance first, then without the words around an answer.
+    framed = set().union(*(_as_said(reading, lang) for reading in readings - {whole}))
+    for said in (_as_said(whole, lang), framed):
+        named = {index for index, forms in candidates if forms & said}
+        if named:
+            return named.pop() if len(named) == 1 else None
     count = len(choices)
+    numbers = any(_is_number(form) for _, forms in candidates for form in forms)
     for index in range(min(count, SPOKEN_CHOICES)):
         if _is_any(readings, lang, f"letter_{index + 1}"):
             return index
-        if index == SPOKEN_CHOICES - 1 and count != SPOKEN_CHOICES:
-            continue
-        if _is_any(readings, lang, f"choice_{index + 1}"):
+        if readings & _ordinals(lang, index + 1, count == SPOKEN_CHOICES, not numbers):
             return index
     if years:
-        number = _number(" ".join(stripped), lang)
-        if number is not None:
+        # The utterance is the number, words around an answer aside: "not 1999" is none.
+        for reading in readings:
+            said = _numeric(" ".join(reading), lang).split()
+            if not said or not all(_is_number(word) for word in said):
+                continue
+            number = _number(" ".join(reading), lang)
             for index, choice in enumerate(choices):
                 written = (choice,) if isinstance(choice, str) else tuple(choice)
-                if str(number) in (text.strip() for text in written):
+                if number is not None and str(number) in (text.strip() for text in written):
                     return index
-    return _text_match(_said(whole, lang), _forms(choices, lang))
+    return _text_match(_said(whole, lang), candidates, lang)
 
 
 # -- probably an answer, misheard ----------------------------------------------
@@ -392,7 +513,8 @@ def near_miss(utterance: str, lang: str, choices: Sequence[object] = (), *,
 
     True when it reads like one of `choices` or `phrases` without being it, or
     names part of more than one choice. False for a clear answer or control
-    (those are `choice_index` and `reply_kind`'s), for anything long, for
+    (those are `choice_index` and `reply_kind`'s), for one of `phrases` said as
+    it is, for anything long, for
     anything holding the words of another skill's request ("set a timer",
     "turn on the lights"), and in a language without words.
 
@@ -439,6 +561,9 @@ def near_miss(utterance: str, lang: str, choices: Sequence[object] = (), *,
         return False
     if len(_fragments(said, candidates[:len(choices)])) > 1:
         return True
+    # One of `phrases` said as it is: an answer, not a likeness of one.
+    if any(everything_said & forms for _, forms in candidates[len(choices):]):
+        return False
     threshold = NEAR_ANSWERING if answering else NEAR
     return any(_alike(text, form, threshold)
                for text in said for form in everything if len(form) >= MIN_FRAGMENT)

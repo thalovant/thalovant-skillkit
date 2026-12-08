@@ -748,7 +748,7 @@ On the wire:
 
 `Patience(reminder=, lapse=, window=None, margin=3.0, everywhere=False)` is opt-in, and applies to a client that declares it will listen: `context["answer_window_ms"]` (1000 to 30000) on the utterance, read with `ask.answer_window(message)`. A chat client, or a device that declares none, gets the question and no reminder; `everywhere=True` reminds those too. Both lines carry `meta["expect"]["idle"] = true`, so a device that has heard somebody since can drop them unsaid. When nothing is heard from the session, the reminder is said once, as a question with the same expected answers and forwarded from the same originating message; if that also meets silence, the lapse line is said, not as a question. There is never a second reminder. Either line may be None, a string, a `Line(text, written, meta, untrusted)`, or a function called when it is due that returns one of those; a reminder function returning None means the question no longer stands, and nothing more is said. Functions run on a timer thread and should not block.
 
-A device that sends `recognizer_loop:audio_output_end` for the session restarts the wait from the real end of the words (an end heard before half the estimated speech is taken for an earlier line's). Until then, and for a device that sends none, the delay is an estimate: the characters at 14 per second (6 for Japanese, Chinese, Korean and Thai scripts), plus the `<break>` pauses, plus `window` (None: the device's declared one, or 15 s), plus `margin`, and never over 180 s.
+A device that sends `recognizer_loop:audio_output_end` for the session restarts the wait from the real end of the words (an end heard before half the estimated speech is taken for an earlier line's). Until then, and for a device that sends none, the delay is an estimate: the characters at 14 per second (6 for Japanese, Chinese, Korean and Thai scripts), plus the `<break>` pauses (of a `Speech`, or written in a plain string; none in `untrusted` words), plus `window` (None: the device's declared one, or 15 s), plus `margin`, and never over 180 s.
 
 Reminders end on any utterance from the session (the kit follows `recognizer_loop:utterance` and the spec topic), on `mycroft.stop` or `ovos.stop`, on a new question, on `answered` or `cancel`, and on `close`. Unloading the skill closes its askers (the asker wraps that skill's `default_shutdown`). They are timers in the skill's process: a restart forgets them. One question is kept per session, 256 sessions and ten minutes by default.
 
@@ -757,6 +757,8 @@ Reminders end on any utterance from the session (the kit follows `recognizer_loo
 ### One re-ask
 
 `may_reask(message)` is true while the session's question has not been asked again; it changes nothing, so `can_converse` may call it. `reask(message, text)` asks it again once, with the same answers and patience, and returns None afterwards.
+
+A card asked with `untrusted=True` is kept as it was sent, cleaned, and a reminder or a re-ask that shows it again carries `thalovant_untrusted`, whatever its own words are.
 
 ### Reading the reply
 
@@ -768,9 +770,11 @@ Reminders end on any utterance from the session (the kit follows `recognizer_loo
 | `answers.near_miss(utterance, lang, choices, phrases=, answering=)` | Probably an answer, misheard or ambiguous. |
 | `answers.words(kind, lang)`, `answers.phrase(kind, lang)` | The words themselves, for `answers=`. |
 
-An answer or control has to be the whole utterance, give or take hesitations, "I think it's" and "please": "set a timer for five minutes" and "stop the music" read as nothing. Letters and ordinals reach four choices, and "the last one" counts only with exactly four.
+An answer or control has to be the whole utterance, give or take hesitations, "I think it's" and "please" (the language's own answer prefixes and suffixes): "set a timer for five minutes" and "stop the music" read as nothing, and so do "play Titanic", "who directed Titanic", "turn off the office lights" and "not Titanic". A misheard choice still counts when it is close enough (0.85 alike, and 0.1 ahead of the next) and holds no word of refusal the choice does not hold ("not", "pas": a one-word "no" line of the language, or a word at least a quarter of its longer "no" lines share). A yes or a no never loses a word of a "no" as a courtesy: French "oui, non" is neither.
 
-`near_miss` is a guess for asking again, not for acting. It needs the utterance to be about as long as a choice, to hold no word of another skill's request ("turn on", "timer", "weather") that no choice holds, and either to name part of two choices or to read like one (0.72 alike, 0.65 with `answering=True`; the second was set from a handful of examples, not from recordings). Where the utterance and a choice start with the same word of up to three letters, only what follows it is compared. Short words stay noisy: "le pain" is still read as "Le Parrain". Such a list of words cannot be complete: a short command that sounds like a choice can still be taken.
+`choice_index` reads a choice's own text first, as written or with its numbers as digits: "four" among 2, 4, 6 and 8 is the 4, "one" among "three", "one" and "two" is "one". Where a choice is a number, a number said names that choice or nothing, never an ordinal ("one" among 1999, 2001, 1984 and 2010 is no answer), while an ordinal ("the second one") and a letter still count. Letters and ordinals reach four choices; "the fourth one" counts with four or more, and "the last one" only with exactly four, because the reviewed words say it of the fourth (a fourth is told from a "last" by the number it reads as, so a language the number parser does not read keeps all of them to exactly four). With `years=True` the utterance must read as the year alone. A language without words reads nothing, a choice said exactly as written included.
+
+`near_miss` is a guess for asking again, not for acting. It needs the utterance to be about as long as a choice, to hold no word of another skill's request ("turn on", "timer", "weather") that no choice holds, and either to name part of two choices or to read like one (0.72 alike, 0.65 with `answering=True`; the second was set from a handful of examples, not from recordings). Where the utterance and a choice start with the same word of up to three letters, only what follows it is compared. One of `phrases` said as it is is an answer, not a near miss. Short words stay noisy: "le pain" is still read as "Le Parrain". Such a list of words cannot be complete: a short command that sounds like a choice can still be taken.
 
 The words are copied, not translated, by `scripts/import-answer-words.py` from the reviewed vocabulary of Pop Quiz (commit `70726fa`: controls, letters, ordinals, answer prefixes and suffixes) and Twenty Questions (commit `14355c6`: yes, no, hesitations, request words), into `answer_words/<locale>/words.json`. A language neither has gets none. `stop` carries Pop Quiz's wording, so it includes lines such as "stop the quiz".
 
@@ -858,7 +862,7 @@ without the words; nothing is flagged for you. `FakeBus` does not dispatch, so a
 test of `ask.Asker` calls `asker.heard(message)` itself and passes `timer=` to
 fire reminders by hand.
 
-Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.43.0"`;
+Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.43.1"`;
 this selects the OVOScope prerelease test stack. The old `[skill]` and `[fleet]`
 extras are empty compatibility
 names: their dependencies are already included in the base install.

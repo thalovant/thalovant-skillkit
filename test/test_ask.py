@@ -579,3 +579,133 @@ def test_a_question_asked_again_keeps_its_card(setup):
     asker.ask(turn(), "Which one?", display=card)
     asker.reask(turn(), "Again: which one?")
     assert skill.said()[-1].data["meta"]["display"]["title"] == "Which one?"
+
+
+# -- 0.43.1: what a review of 0.43.0 found ------------------------------------
+
+HOSTILE_CARD = ("Which <b>one</b>? see www.evil.example/x",
+                [("a", "Visit https://evil.example now"), ("b", "<script>x</script>Two")])
+
+
+def _clean(sent):
+    shown = sent.data["meta"]["display"]
+    words = " ".join([shown.get("title", ""), *(row["label"] for row in shown["items"])])
+    assert sent.data["meta"][UNTRUSTED_META_KEY] is True
+    assert "<" not in words and "://" not in words and "www." not in words
+    return shown
+
+
+def test_a_reminder_shows_an_untrusted_card_cleaned_and_marked(setup):
+    skill, timers, asker = setup
+    card = display.choices(*HOSTILE_CARD)
+    asker.ask(turn(), "Which one?", answers=("one", "two"), untrusted=True, display=card,
+              patience=PATIENT)
+    question = _clean(skill.said()[-1])
+    timers.fire()
+    reminder = skill.said()[-1]
+    assert reminder.data["utterance"] == "Take your time."
+    assert _clean(reminder) == question
+
+
+def test_a_reask_shows_an_untrusted_card_cleaned_and_marked(setup):
+    skill, _timers, asker = setup
+    card = display.choices(*HOSTILE_CARD)
+    asker.ask(turn(), "Which one?", answers=("one",), untrusted=True, display=card)
+    question = _clean(skill.said()[-1])
+    asker.reask(turn(), "Sorry, which one?")
+    assert _clean(skill.said()[-1]) == question
+
+
+def test_an_untrusted_card_stays_clean_through_the_module_speak_path():
+    """A skill without its own `speak_to`: the card rides in the meta."""
+    bus = FakeBus()
+    skill = type("Bare", (), {"bus": bus, "skill_id": "bare.skill"})()
+    timers = Timers()
+    asker = ask.Asker(skill, timer=timers)
+    asker.ask(turn(), "Which one?", untrusted=True, display=display.choices(*HOSTILE_CARD),
+              patience=PATIENT)
+    timers.fire()
+    said = [m for m in bus.emitted if m.msg_type in FakeBus.SPEAK_TYPES]
+    assert said[-1].data["utterance"] == "Take your time."
+    _clean(said[-1])
+
+
+def test_a_trusted_card_is_shown_again_as_it_was(setup):
+    skill, timers, asker = setup
+    asker.ask(turn(), "Which one?", display=display.choices("Pick <one>", [("a", "A")]),
+              patience=PATIENT)
+    timers.fire()
+    reminder = skill.said()[-1]
+    assert reminder.data["meta"]["display"]["title"] == "Pick <one>"
+    assert UNTRUSTED_META_KEY not in reminder.data["meta"]
+
+
+def test_a_timer_replaced_while_its_callback_waited_says_nothing():
+    """`played` reschedules while the first timer's callback waits for the lock:
+    cancelling it then is too late, and only one reminder may be said."""
+    skill, timers, clock, asker = timed()
+    asker.ask(turn(), "Heads or tails?", patience=ask.Patience(reminder="Still there?"))
+    (first,) = timers.live()
+    asker._lock.acquire()
+    try:
+        waiting = threading.Thread(target=first.due)
+        waiting.start()
+        clock.now += 5.0
+        asker.played(turn())
+    finally:
+        asker._lock.release()
+    waiting.join(5)
+    assert first.cancelled
+    for timer in timers.live():
+        timer.cancelled = True
+        timer.due()
+    assert [m.data["utterance"] for m in skill.said()].count("Still there?") == 1
+
+
+def test_two_questions_at_once_reach_the_session_in_the_order_remembered():
+    """A stores its question, B stores and sends its own, then A sends: the room
+    last heard A while `pending` says B. Storing and sending are one step."""
+    sent = []
+    entered, release = threading.Event(), threading.Event()
+
+    class Slow(Skill):
+        def speak_to(self, message, text, **options):
+            if text == "First?":
+                entered.set()
+                release.wait(5)
+            sent.append(text)
+            return text
+
+    skill = Slow()
+    asker = ask.Asker(skill, timer=Timers())
+    first = threading.Thread(target=asker.ask, args=(turn(), "First?"))
+    first.start()
+    assert entered.wait(5)
+    second = threading.Thread(target=asker.ask, args=(turn(), "Second?"))
+    second.start()
+    second.join(0.3)
+    release.set()
+    first.join(5)
+    second.join(5)
+    assert sent == ["First?", "Second?"]
+    assert asker.pending(turn()).text == sent[-1]
+
+
+def test_speech_time_reads_ssml_written_in_a_plain_string():
+    assert ask.speech_seconds('<break time="30s"/>Ready?') == pytest.approx(30 + 6 / 14)
+    assert ask.speech_seconds('<speak>Hi <break time="500ms"/>there?</speak>') == \
+        pytest.approx(0.5 + len("Hi there?") / 14, abs=0.1)
+    assert ask.speech_seconds("Is 3 < 5?") == pytest.approx(9 / 14)
+
+
+def test_the_wait_counts_a_pause_written_in_a_plain_string(setup):
+    _skill, timers, asker = setup
+    asker.ask(turn(), '<break time="30s"/>Ready?', patience=PATIENT)
+    assert timers.live()[0].delay >= 30 + 15 + 3
+
+
+def test_untrusted_words_are_timed_as_they_are_said(setup):
+    """Somebody else's `<break>` is cleaned away, so it is no pause either."""
+    _skill, timers, asker = setup
+    asker.ask(turn(), '<break time="100s"/>Ready?', untrusted=True, patience=PATIENT)
+    assert timers.live()[0].delay < 30
