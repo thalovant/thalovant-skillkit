@@ -155,8 +155,8 @@ def answer(monkeypatch):
         adapter = Adapter(**kwargs)
         real = direct_http._session
 
-        def session():
-            made = real()
+        def session(deadline=None):
+            made = real(deadline)
             made.mount("http://", adapter)
             made.mount("https://", adapter)
             return made
@@ -213,7 +213,7 @@ def test_the_reply_is_bounded_and_the_statuses_named(answer):
 ])
 def test_only_a_plain_web_url(url, answer):
     adapter = answer()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="not a plain http or https URL"):
         direct_http.post_json(url, {})
     assert not adapter.asked
 
@@ -255,7 +255,7 @@ def test_the_body_of_a_refused_reply_is_not_read(monkeypatch, status, headers):
     monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
     with pytest.raises(ValueError, match=str(status)):
         direct_http.post_json("http://service.invalid/", {}, max_bytes=1000)
-    assert raw.taken == 0
+    assert raw.taken == 0 and raw.closed
 
 
 SERVICE = "http://thalovant-llm.thalovant:8000/v1"
@@ -453,6 +453,7 @@ def test_an_opener_or_a_wake_word_is_a_whole_word(small):
     assert small.match("sort the list", "en")[0] == "sort"
     assert small.match("so sort the list", "en")[0] == "sort"
     assert small.match("t the list", "en") is None  # "so" is not taken off "sort"
+    assert small.match("rt my list", "en") is None  # nor off the phrase "sort my list"
     assert small.match("heyday playlist", "en", wake_words=["hey"])[0] == "heyday"
     assert small.match("hey heyday playlist", "en", wake_words=["hey"])[0] == "heyday"
 
@@ -491,3 +492,289 @@ def test_full_width_latin_letters_are_read_as_latin(small):
     said = "\uff53\uff4f\uff52\uff54 \uff4d\uff59 \uff4c\uff49\uff53\uff54"
     assert small.match(said, "en")[0] == "sort"
 
+
+
+# -- found by the second review of this branch ----------------------------------------------------
+
+
+class Server:
+    """A server on this machine that answers one request with `pieces`, a piece every
+    `every` seconds, then `forever` over and over, and closes when the test ends or after
+    ten seconds. It keeps what it was sent."""
+
+    def __init__(self, *pieces, every=0.0, forever=b""):
+        import socket
+        import threading
+
+        self.pieces, self.every, self.forever = pieces, every, forever
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{self.listener.getsockname()[1]}/v1"
+        self.request = b""
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self._serve, daemon=True)
+        self.thread.start()
+
+    def _serve(self):
+        import time
+
+        connection, _ = self.listener.accept()
+        with connection:
+            connection.settimeout(5)
+            try:
+                while b"\r\n\r\n" not in self.request:
+                    self.request += connection.recv(65536)
+                for piece in self.pieces:
+                    connection.sendall(piece)
+                    time.sleep(self.every)
+                # Ten seconds at most, so a client that does not give up fails the test
+                # instead of hanging it.
+                until = time.monotonic() + 10
+                while self.forever and not self.done.is_set() and time.monotonic() < until:
+                    connection.sendall(self.forever)
+                    time.sleep(self.every)
+                self.done.wait(max(0.0, until - time.monotonic()))
+            except OSError:
+                pass
+
+    def close(self):
+        self.done.set()
+        self.listener.close()
+        self.thread.join(5)
+
+
+@pytest.fixture()
+def server():
+    made = []
+
+    def start(*pieces, **kwargs):
+        made.append(Server(*pieces, **kwargs))
+        return made[-1]
+
+    yield start
+    for one in made:
+        one.close()
+
+
+def _timed(call):
+    import time
+
+    started = time.monotonic()
+    with pytest.raises(requests.Timeout):
+        call()
+    return time.monotonic() - started
+
+
+def test_headers_that_drip_are_given_up_on(server):
+    """http.client reads the status line and headers where no clock is looked at."""
+    there = server(b"HTTP/1.1 200 OK\r\n", forever=b"X", every=0.05)
+    took = _timed(lambda: direct_http.post_json(there.url, {}, timeout=(3, 70), max_seconds=0.5))
+    assert took < 3
+
+
+@pytest.mark.parametrize("head", [
+    b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n",
+    b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n",  # read to the end: a shut socket is one
+], ids=["length", "to-the-end"])
+def test_a_body_that_drips_is_given_up_on(server, head):
+    there = server(head, forever=b" ", every=0.05)
+    took = _timed(lambda: direct_http.post_json(there.url, {}, timeout=(3, 70), max_seconds=0.5))
+    assert took < 3
+
+
+def test_a_silent_server_is_given_up_on_at_the_limit_not_the_read_timeout(server):
+    there = server(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{")
+    took = _timed(lambda: direct_http.post_json(there.url, {}, timeout=(3, 70), max_seconds=0.5))
+    assert took < 3
+
+
+def test_a_reply_over_a_socket_is_read_and_asked_for_uncompressed(server):
+    body = b'{"ok": true}'
+    there = server(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+    assert direct_http.post_json(there.url, {}, headers={"accept-encoding ": "gzip"}) == {
+        "ok": True}
+    sent = there.request.lower()
+    assert b"accept-encoding: identity\r\n" in sent and b"gzip" not in sent
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "deflate", "br", "zstd", " GZIP ", "identity, gzip"])
+def test_a_compressed_reply_is_refused_before_its_body_is_read(monkeypatch, encoding):
+    raw = Endless()
+
+    def send(adapter, request, **kwargs):
+        response = requests.Response()
+        response.status_code, response.raw = 200, raw
+        response.headers["Content-Encoding"] = encoding
+        response.request, response.url = request, request.url
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+    with pytest.raises(ValueError, match="compressed"):
+        direct_http.post_json("http://service.invalid/", {})
+    assert raw.taken == 0 and raw.closed
+
+
+class EmptyDeflate(io.RawIOBase):
+    """A zlib header, then an empty stored block per receive, for ever: compressed data
+    that never decodes to a byte (the second review's drip)."""
+
+    def __init__(self):
+        super().__init__()
+        self.head, self.taken = b"\x78\x01", 0
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        import time
+
+        time.sleep(0.02)
+        self.taken += 1
+        if self.taken > 500:  # ten seconds: a client that does not give up fails, not hangs
+            return 0
+        chunk, self.head = self.head + b"\x00\x00\x00\xff\xff", b""
+        buffer[: len(chunk)] = chunk
+        return len(chunk)
+
+
+def test_compressed_data_that_never_decodes_is_still_given_up_on(monkeypatch):
+    """Here only urllib3's reply says it is compressed, so it is not refused: it is read
+    as it comes, undecoded, and the clock is looked at between receives."""
+    from urllib3.response import HTTPResponse
+
+    _dripping(monkeypatch, HTTPResponse(body=io.BufferedReader(EmptyDeflate(), 8),
+                                        preload_content=False, status=200,
+                                        headers={"Content-Encoding": "deflate"}))
+    took = _timed(lambda: direct_http.post_json("http://service.invalid/", {}, max_seconds=0.3))
+    assert took < 2
+
+
+def test_a_token_renewed_after_the_header_was_built_is_still_taken_off(answer, token):
+    import os
+
+    adapter = answer()
+    held = {"Authorization": "Bearer " + service_auth.service_token()}
+    path = os.environ[service_auth.TOKEN_FILE_ENV]
+    with open(path, "w") as handle:
+        handle.write("ddd.eee.fff")
+    os.utime(path, ns=(10**18, 10**18))
+    assert service_auth.service_token() == "ddd.eee.fff"
+    direct_http.post_json("http://owner-configured.invalid/x", {}, headers=held)
+    assert "Authorization" not in adapter.asked[-1][0].headers
+
+
+@pytest.mark.parametrize("name, value", [
+    ("Authorization", "Bearer\taaa.bbb.ccc"), ("Authorization", "  bearer   aaa.bbb.ccc "),
+    ("Authorization ", "Bearer aaa.bbb.ccc"), (" authorization", "Bearer aaa.bbb.ccc"),
+])
+def test_the_kits_token_is_taken_off_however_the_header_is_written(answer, token, name, value):
+    adapter = answer()
+    service_auth.service_token()
+    direct_http.post_json("http://owner-configured.invalid/x", {}, headers={name: value})
+    sent = adapter.asked[-1][0].headers
+    assert not [key for key in sent if key.strip().lower() == "authorization"]
+
+
+@pytest.mark.parametrize("said, lang", [
+    ("\u043d\u0435 open the calendar", "en"), ("\u4e0d\u8981 open the calendar", "en"),
+    ("open the calendar \u0646\u0647", "en"), ("\u03bfpen the calendar", "en"),
+    ("\u4e0d\u8981\u6253\u5f00 open the calendar", "zh-CN"), ("open the calendar \u0663", "en"),
+])
+def test_a_word_of_another_script_is_not_read_past(said, lang):
+    """It could be a "don't" in another language: such a sentence is not read at all."""
+    lexicon = Lexicon.from_mapping({"function_words": ["the"], "polite": [], "openers": [],
+                                    "negations": ["don't", "not"]})
+    found = Phrases({"en": lexicon}, default="en")
+    found.add("open", "en", ["open the calendar"])
+    assert found.match("open the calendar", lang)[0] == "open"
+    assert found.match(said, lang) is None
+
+
+def test_the_apostrophe_some_keyboards_type_is_an_apostrophe():
+    lexicon = Lexicon.from_mapping({"function_words": [], "polite": [], "openers": [],
+                                    "negations": ["don't"]})
+    assert Phrases({"en": lexicon}).negated("don\u02bct open the calendar", "en")
+
+
+@pytest.fixture()
+def negation_opens():
+    """Word lists where a negation is also an opener, so taking it off the front would
+    leave a command: only the negation check stands between it and running."""
+    lexicon = Lexicon.from_mapping({"function_words": ["the"], "polite": [],
+                                    "openers": ["don't", "so"], "negations": ["don't"]})
+    return Phrases({"en": lexicon})
+
+
+def test_a_negated_sentence_is_refused_even_when_its_negation_is_an_opener(negation_opens):
+    negation_opens.add("open", "en", ["open the calendar"])
+    assert negation_opens.match("so open the calendar", "en")[0] == "open"
+    assert negation_opens.match("don't open the calendar", "en") is None
+
+
+def test_a_negated_phrase_is_not_learnt_even_when_its_negation_is_an_opener(negation_opens):
+    negation_opens.add("keep", "en", ["don't stop the music"])
+    assert negation_opens.match("stop the music", "en") is None
+
+
+def test_phrases_are_a_list_not_one_string(small):
+    with pytest.raises(TypeError):
+        small.add("door", "en", "open the door")
+    with pytest.raises(TypeError):
+        small.add("door", "en", b"open the door")
+
+
+@pytest.mark.parametrize("limit", [0, -1, True, 2.5, "3"])
+def test_a_word_cap_that_is_no_whole_number_is_refused(limit):
+    lexicon = Lexicon.from_mapping({"function_words": [], "polite": [], "openers": [],
+                                    "negations": []})
+    with pytest.raises(ValueError):
+        Phrases({"en": lexicon}, max_words=limit)
+
+
+def test_no_word_cap_given_is_the_usual_one():
+    lexicon = Lexicon.from_mapping({"function_words": [], "polite": [], "openers": [],
+                                    "negations": []})
+    import thalovant_skillkit.second_chance as module
+
+    found = Phrases({"en": lexicon}, max_words=None)
+    assert found.max_words == module.MAX_WORDS
+    found.add("x", "en", ["open the calendar"])
+    assert found.match("open the calendar", "en")[0] == "x"
+
+
+def test_a_very_long_sentence_is_not_folded_for_a_negation(monkeypatch, small):
+    import thalovant_skillkit.second_chance as module
+
+    folded = []
+    real = module._fold
+    monkeypatch.setattr(module, "_fold", lambda text: folded.append(text) or real(text))
+    assert not small.negated("not " * 300, "en")
+    assert not folded
+
+
+def test_a_listing_that_also_carries_entries_changes_nothing():
+    alarms = schedule.Collector("alarm")
+    with alarms.collecting():
+        alarms.note({"id": "1"}, {"id": "2"}, complete=True)
+        assert not alarms.changed()
+        assert alarms.attach(None)["schedule"] == [{"id": "1"}, {"id": "2"}]
+
+
+def test_the_location_is_a_copy_of_the_fields_read():
+    here = {"city": {"name": "Laval"}, "coordinate": {"latitude": 45.6, "longitude": -73.7},
+            "country_code": "CA", "address": "12 rue X", "note": "back door"}
+    found = request_location({"location": here})
+    assert found == {"city": {"name": "Laval"}, "country_code": "CA",
+                     "coordinate": {"latitude": 45.6, "longitude": -73.7}}
+    found["city"]["name"] = "elsewhere"
+    found["coordinate"]["latitude"] = 0
+    assert here["city"]["name"] == "Laval" and here["coordinate"]["latitude"] == 45.6
+    assert request_location({}, {"client": {"location": {"street": "x"}}}) == {}
+    assert request_location({"location": {"street": "x"}}, {"location": {"city": "Laval"}}) == {}
+
+
+def test_a_reply_cut_short_is_an_error_of_requests(server):
+    there = server(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"ok\"")
+    there.done.set()  # the server closes after the first bytes
+    with pytest.raises(requests.RequestException) as raised:
+        direct_http.post_json(there.url, {}, max_seconds=5)
+    assert not isinstance(raised.value, requests.Timeout)

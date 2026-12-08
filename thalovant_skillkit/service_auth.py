@@ -92,8 +92,9 @@ class ServiceToken:
         self._key: tuple | None = None
         self._token: str | None = None
         self._warned: tuple | None = None
-        # Every token this process put in a header, so a header built for a
-        # service and then sent elsewhere can be recognised and dropped.
+        # Every token this process read or put in a header, so a header built for
+        # a service and then sent elsewhere can be recognised and dropped, also
+        # after the file was renewed.
         self._sent: deque[str] = deque(maxlen=8)
 
     def path(self) -> str | None:
@@ -117,6 +118,8 @@ class ServiceToken:
         token = self._read(path, key)
         with self._lock:
             self._key, self._token = key, token
+            if token is not None and token not in self._sent:
+                self._sent.append(token)
         return token
 
     def reload(self) -> str | None:
@@ -182,7 +185,7 @@ def with_service_token(url: str, headers: Mapping[str, str] | None = None) -> di
     ``Authorization`` this kit set is removed, and nothing else changes.
     """
     result = dict(headers or {})
-    names = [name for name in result if name.lower() == "authorization"]
+    names = [name for name in result if _is_authorization(name)]
     ours = [name for name in names if _TOKEN.is_ours(result[name])]
     if not is_service_url(url):
         for name in ours:
@@ -202,7 +205,7 @@ def with_service_token(url: str, headers: Mapping[str, str] | None = None) -> di
 def sent_token(headers: Mapping[str, str] | None) -> str | None:
     """The service token these headers carry, if this kit put it there."""
     for name, value in (headers or {}).items():
-        if name.lower() == "authorization" and _TOKEN.is_ours(value):
+        if _is_authorization(name) and _TOKEN.is_ours(value):
             return _bearer(value)
     return None
 
@@ -217,7 +220,7 @@ def retry_headers(url: str, headers: Mapping[str, str] | None,
     if status != 401 or not is_service_url(url):
         return None
     current = dict(headers or {})
-    if any(name.lower() == "authorization" for name in current) and sent_token(current) is None:
+    if any(_is_authorization(name) for name in current) and sent_token(current) is None:
         return None  # the caller's own credential was refused, not the token
     fresh = _TOKEN.after_unauthorized(sent_token(current))
     if fresh is None:
@@ -226,11 +229,15 @@ def retry_headers(url: str, headers: Mapping[str, str] | None,
     return with_service_token(url, current)
 
 
+def _is_authorization(name: object) -> bool:
+    # With the spaces a header name can carry around it.
+    return isinstance(name, str) and name.strip().lower() == "authorization"
+
+
 def _bearer(value: object) -> str | None:
     if not isinstance(value, str):
         return None
-    scheme, _, token = value.strip().partition(" ")
-    if scheme.lower() != "bearer":
+    words = value.strip().split(None, 1)  # "Bearer" and the token, apart by any space
+    if len(words) != 2 or words[0].lower() != "bearer":
         return None
-    token = token.strip()
-    return token or None
+    return words[1].strip() or None

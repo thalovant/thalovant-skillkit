@@ -10,14 +10,20 @@ client's. `resolve_principal` reads who sent a message from that stamp and from
 nothing else, and says None unless every condition holds.
 
 **Everything is denied unless the caller passes an argument that allows it.** With
-only `pins`, the one thing accepted is a message the pinned connection sent itself
-(`source` is its own `peer`). ovos-core answers a sentence by deriving a new
-message whose `source` is not the peer and whose `destination` is; each such shape
-a skill wants must be named.
+only `pins`, the one thing accepted is a message whose `source` is the pinned
+connection's own `peer`. ovos-core answers a sentence by deriving a new message
+whose `source` is not the peer and whose `destination` is; each such shape a skill
+wants must be named.
+
+`source` equal to `peer` is not proof that the connection sent this topic: it says
+the message is the connection's, or was derived from one of its messages with
+`Message.forward`, which keeps `source` and `destination`. Code on the hub that
+forwards a client's message under another topic makes a message that passes as
+sent by that client. It says on whose behalf a message is, not what was asked or
+what they may do.
 
 It must run behind the HiveMind listener, never on a bus a client can write to
-directly: there the stamp means nothing. It says who is asking, not what they may
-do, and a direct message of any type is that connection's own.
+directly: there the stamp means nothing.
 """
 from __future__ import annotations
 
@@ -53,14 +59,16 @@ def peer_parts(peer: object) -> list[str] | None:
     """The four fields of a server-stamped peer, with or without the suffix, or None.
 
     A client that puts "::" in its own fields makes five or more parts; five are
-    accepted only when the last is eight hex digits, and `resolve_principal` then
-    refuses a name made of digits, which is where a pushed-along database id
-    would land.
+    accepted only when the last is eight hex digits and the name is not made of
+    digits, which is where a pushed-along database id would land: in
+    "app::42::7::bob::deadbeef" the client chose 42, and the server's id is 7.
     """
     if not isinstance(peer, str):
         return None
     parts = peer.split("::")
     if len(parts) == 5 and _COLLISION_SUFFIX.fullmatch(parts[4]):
+        if parts[2].isdigit():
+            return None
         del parts[4]
     # A field with a ":" at either end is where a client's own ":" ran into a separator
     # and moved it.
@@ -166,9 +174,6 @@ def resolve_principal(
         return None
     agent, connection_id, name, transport = parts
     if not agent or not 1 <= len(transport) <= MAX_SESSION or not 1 <= len(name) <= MAX_NAME:
-        return None
-    # Only where a fifth field was dropped: with four fields none can have moved.
-    if name.isdigit() and len(peer.split("::")) != 4:
         return None
     if not (connection_id.isascii() and connection_id.isdigit()
             and len(connection_id) <= MAX_ID_DIGITS):

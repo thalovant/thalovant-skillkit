@@ -12,8 +12,10 @@ read from its own locale files:
     {"function_words": ["the", "a"], "polite": ["please"],
      "openers": ["hey", "ok"], "negations": ["not", "no"]}
 
-The reading is for languages written in the Latin alphabet: other letters are
-treated as spaces, so a sentence in another script matches nothing. Letters with
+The reading is for languages written in the Latin alphabet: a sentence with a
+letter or digit of another script in it is not read at all, and matches nothing,
+so a word of another language ("\u043d\u0435", "\u4e0d\u8981") cannot hide a
+"don't" from the negation check. Letters with
 no accent to take off are written as their base letter (Turkish "\u0131", Danish
 "\u00f8", Polish "\u0142"), so "KAPI" and "kap\u0131" read alike. A sentence of more
 than `MAX_CHARS` characters is no command, and matches nothing.
@@ -32,12 +34,17 @@ MAX_CHARS = 1000
 #: Latin letters NFKD does not take apart, as their base letters.
 _BASE = str.maketrans({"\u0131": "i", "\u00f8": "o", "\u0142": "l", "\u0111": "d",
                        "\u00f0": "d", "\u0127": "h", "\u0167": "t", "\u00fe": "th",
-                       "\u0153": "oe", "\u00e6": "ae", "\u0138": "k", "\u014b": "ng"})
+                       "\u0153": "oe", "\u00e6": "ae", "\u0138": "k", "\u014b": "ng",
+                       "\u02bc": "'"})  # the apostrophe some keyboards type, a letter
 
 
 def _fold(text: str) -> str:
+    """The words of `text` in plain lower-case Latin letters, or "" when it holds a
+    letter or digit of another script."""
     text = unicodedata.normalize("NFKD", str(text).casefold())
     text = "".join(char for char in text if not unicodedata.combining(char)).translate(_BASE)
+    if any(char.isalnum() and not ("a" <= char <= "z" or "0" <= char <= "9") for char in text):
+        return ""
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
 
 
@@ -82,11 +89,15 @@ class Phrases:
     """
 
     def __init__(self, lexicons: Mapping[str, Lexicon], *, default: str | None = None,
-                 max_words: int = MAX_WORDS) -> None:
+                 max_words: int | None = MAX_WORDS) -> None:
         self._lexicons = {key.casefold(): lexicon for key, lexicon in lexicons.items()}
         if default is not None and default.casefold() not in self._lexicons:
             raise ValueError(f"no lexicon for the default language {default!r}")
         self._default = default.casefold() if default else None
+        if max_words is None:
+            max_words = MAX_WORDS
+        if isinstance(max_words, bool) or not isinstance(max_words, int) or max_words < 1:
+            raise ValueError("max_words is a whole number of words, 1 or more")
         self.max_words = max_words
         self._known: dict[str, dict[str, tuple[str, str]]] = {key: {} for key in self._lexicons}
         self._clashes: dict[str, set[str]] = {key: set() for key in self._lexicons}
@@ -123,14 +134,16 @@ class Phrases:
     def negated(self, text: str, lang: str | None) -> bool:
         """Whether the sentence says not to do something."""
         key = self.language(lang)
-        if key is None:
-            return False
+        if key is None or len(str(text)) > MAX_CHARS:
+            return False  # and no command either: `canonical` reads nothing so long
         said = f" {_fold(text)} "
         return any(f" {negation} " in said for negation in self._lexicons[key].negations)
 
     def add(self, name: str, lang: str | None, phrases: Iterable[str]) -> None:
         """Register one command's phrases. A form two commands share belongs to
         neither; a phrase with a slot or a "don't" is never guessed."""
+        if isinstance(phrases, (str, bytes)):  # "open" would add "o", "p", "e" and "n"
+            raise TypeError("phrases is a list of phrases, not one string")
         key = self.language(lang)
         if key is None:
             return

@@ -279,3 +279,22 @@ def test_a_field_that_begins_or_ends_with_a_colon_is_refused(peer):
     message = SimpleNamespace(msg_type="x", data={}, context={
         "peer": peer, "source": peer, "session": {"session_id": "s"}})
     assert resolve_principal(message, None, allow_unpinned=True) is None
+
+
+@pytest.mark.parametrize("peer", ["app::42::7::bob::deadbeef", "a::1::2::s::0123abcd"])
+def test_peer_parts_refuses_an_id_the_client_pushed_along(peer):
+    """With a suffix, a name of digits is where the server's id landed: the id the
+    fields give is the client's (42), so the stamp is no one's."""
+    assert peer_parts(peer) is None
+    assert who(message(peer=peer, source=peer), None, allow_unpinned=True) is None
+
+
+def test_a_name_of_digits_without_a_suffix_is_a_name():
+    assert peer_parts("agent::7::42::sess") == ["agent", "7", "42", "sess"]
+
+
+@pytest.mark.parametrize("destination", [PEER, [PEER]])
+def test_a_derived_message_back_to_the_peer_is_accepted_in_either_form(destination):
+    """ovos-core writes the reversed route as the peer itself or as a list of it."""
+    found = who(derived(f"{SKILL}:x.start", destination=destination), **EVERYTHING)
+    assert found is not None and found.connection_id == "7"
