@@ -160,22 +160,31 @@ def _pieces(value: str, lang: str | None, size: int) -> str:
     return said
 
 
+#: Where a comment opens, also as a reference the cleaner reads back ("&lt;!--", "&#60;!--").
+_COMMENT_OPEN = re.compile(r"<!--|&(?:amp;)*(?:lt;?|#0*60;?|#x0*3c;?)!--", re.IGNORECASE)
+_COMMENT_CLOSE = re.compile(r"-->|--&(?:amp;)*(?:gt;?|#0*62;?|#x0*3e;?)", re.IGNORECASE)
+
+
 def _without_comments(text: str) -> str:
-    """`text` without its closed HTML comments, taken out before it is cut into lines or pieces,
-    which would otherwise leave the two ends of one apart and its words to be read."""
-    if "<!--" not in text:
+    """`text` without its HTML comments, taken out before it is cut into lines or pieces,
+    which would otherwise leave the two ends of one apart and its words to be read. A
+    comment that is not closed, because it was written so or because the length bound cut
+    its end off, takes the rest of the text with it: a browser shows none of it either."""
+    if "<!--" not in text and "!--" not in text:
         return text
     kept: list[str] = []
     at = 0
     while True:
-        start = text.find("<!--", at)
-        end = text.find("-->", start + 4) if start >= 0 else -1
-        if end < 0:
+        start = _COMMENT_OPEN.search(text, at)
+        if start is None:
             kept.append(text[at:])
             return "".join(kept)
-        kept.append(text[at:start])
+        kept.append(text[at:start.start()])
+        end = _COMMENT_CLOSE.search(text, start.end())
+        if end is None:
+            return "".join(kept)
         kept.append(" ")
-        at = end + 3
+        at = end.end()
 
 
 #: What `str.splitlines` ends a line at.

@@ -16,8 +16,11 @@ Seven skills answered this seven ways, so in one house an alarm, a routine and
 
 At every step the location `ovos-config` ships for a hub that never set one
 (Lawrence, Kansas) counts as no location, whatever its zone: it is the same point on
-every installation, so it says nothing about where anybody is. A hub that changed only
-its time zone still has that zone read at step 4.
+every installation, so it says nothing about where anybody is. A zone set there that is
+not the placeholder's own is still read: a satellite's at step 2, the hub's at step 4.
+There is no lookup from coordinates to a zone, so when the best location names no zone,
+`location_of` gives that location while `timezone_of` goes on down the list, to the
+hub's zone if nothing comes before it.
 
 A location from a request is what a client said about itself. It is fine for
 choosing a time zone or a forecast, and says nothing about who is asking.
@@ -185,32 +188,58 @@ def hub_location() -> dict | None:
     return location if _real(location) else None
 
 
-def _hub_zone() -> ZoneInfo | None:
-    """The zone the hub is configured with, also at the placeholder's point when it is
-    not the placeholder's own zone (a hub that changed only its time zone)."""
-    location = _configured()
+def _zone_set_at_placeholder(location: Any) -> ZoneInfo | None:
+    """The zone of a location at the placeholder's point, when it is not the placeholder's
+    own: whoever set it changed only the zone, and the coordinates stayed Lawrence's."""
     zone = _zone_of_location(location)
-    if zone is None or not is_packaged_location(location):
-        return zone
+    if zone is None:
+        return None
     own = _zone_name(_packaged() or {})
     return None if _zone_name(location).casefold() == own.casefold() else zone
 
 
+def _hub_zone() -> ZoneInfo | None:
+    """The zone the hub is configured with, also at the placeholder's point when it is
+    not the placeholder's own zone (a hub that changed only its time zone)."""
+    location = _configured()
+    if is_packaged_location(location):
+        return _zone_set_at_placeholder(location)
+    return _zone_of_location(location)
+
+
+def _the_hubs(location: dict, hub: dict) -> bool:
+    """Whether `location` is the hub's own, which `ovos-bus-client` writes into every
+    session: the same point, and no other zone."""
+    if location == hub:
+        return True
+    named, own = _zone_name(location), _zone_name(hub)
+    return _same_point(location, hub) and not (named and own
+                                               and named.casefold() != own.casefold())
+
+
 def _requests_own(locations: list[dict]) -> list[dict]:
-    """The locations that are not the hub's own, which `ovos-bus-client` writes into
-    every session: the same point, and no other zone."""
-    hub = hub_location()
+    """The locations that are not the hub's own."""
+    hub = _configured()
     if hub is None:
         return locations
+    return [location for location in locations if not _the_hubs(location, hub)]
 
-    def the_hubs(location: dict) -> bool:
-        if location == hub:
-            return True
-        named, own = _zone_name(location), _zone_name(hub)
-        return _same_point(location, hub) and not (named and own
-                                                   and named.casefold() != own.casefold())
 
-    return [location for location in locations if not the_hubs(location)]
+def _best_for_zone(context: dict) -> dict | None:
+    """The best attached location for a time zone: as `location_of` ranks them, and also
+    one at the placeholder's point that names a zone of its own. A satellite whose owner
+    set only the time zone keeps Lawrence's coordinates: that is no place, but the zone is
+    the owner's."""
+    hub = _configured()
+    for path in _LOCATION_PATHS:
+        location = _dig(context, path)
+        if not isinstance(location, dict) or not location:
+            continue
+        if hub is not None and _the_hubs(location, hub):
+            continue
+        if not is_packaged_location(location) or _zone_set_at_placeholder(location):
+            return location
+    return None
 
 
 def location_of(source: Any, *, setting: Any = None) -> dict | None:
@@ -242,10 +271,10 @@ def timezone_of(source: Any, *, setting: Any = None,
         zone = _zone(context.get(key))
         if zone is not None:
             return zone
-    attached = _requests_own(locations_of(context))
-    if attached:
+    best = _best_for_zone(context)
+    if best is not None:
         # Only the best location: one below it is somewhere else, so its zone is not this one's.
-        zone = _zone_of_location(attached[0])
+        zone = _zone_of_location(best)
         if zone is not None:
             return zone
     for key in ("timezone", "tz"):

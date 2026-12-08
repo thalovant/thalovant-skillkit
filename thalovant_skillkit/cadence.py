@@ -3,8 +3,15 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from .text import fold
+from ._casing import casefold
+from .text import fold_spaces
 from .vocab import is_wordless, term_pattern
+
+
+def _folded(text: str, lang: str) -> str:
+    """Case-folded as `lang` writes capitals ("HAFTALIK" is "haftal\u0131k"), accents off,
+    hyphens and runs of spaces as one space."""
+    return fold_spaces(casefold(text or "", lang))
 
 
 def repeat_cadence(utterance: str, aliases: Iterable[tuple[str, str]], lang: str) -> str:
@@ -22,9 +29,10 @@ def repeat_cadence(utterance: str, aliases: Iterable[tuple[str, str]], lang: str
     Sunday"), so a Japanese table lists 毎日曜日 too. A canonical name of "" marks
     such a longer word that is no repetition the skill knows.
     """
-    text = fold(utterance or "")
+    text = _folded(utterance, lang)
     anywhere = is_wordless(lang)
-    pairs = [(canonical, folded) for canonical, alias in aliases if (folded := fold(alias).strip())]
+    pairs = [(canonical, folded) for canonical, alias in aliases
+             if (folded := _folded(alias, lang))]
     taken: list[tuple[int, int]] = []
     for canonical, alias in sorted(pairs, key=lambda pair: len(pair[1]), reverse=True):
         found = _spans(text, alias, anywhere)

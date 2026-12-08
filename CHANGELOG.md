@@ -17,6 +17,11 @@ New modules, so a hub upgraded in place gets them whole. Nothing existing change
   - `outside_text.clean_data` leaves out a key that cleaning would change (`"<b>title</b>"` replaced `"title"`), and cleans a dictionary under a key named in `words`. A limit that is no number falls back to the default instead of raising. Without a limit, what is said is bounded too.
   - `own_lines`: a slot keeps the spaces inside a Latin name in Chinese or Japanese; Turkish capitals fold as Turkish; a line with more than four slots and a sentence over 500 characters are not read (one took half a minute); one phrasing given as a string is one phrasing.
   - `cards.clip` leaves out direction controls and does not cut inside a flag, a joined emoji or an accented letter. `joining.list_text` refuses one string. `cadence`: a shorter alias is not read inside a longer one, and `""` marks a longer word that is no repetition. `persist_settings` reads a `~` path as `JsonStorage` writes it; its notes now say that a hand edit OVOS has not reloaded is written over.
+- After a second review:
+  - **Fix (security): an HTML comment whose end the length bound cut off was spoken** (`speakable_long`, and so `clean_data` and `dialog_safe`). A comment that is not closed now takes the rest of the text with it, also when written as `&lt;!--` and also without a cut. `safety.speakable` itself is unchanged.
+  - `place`: a zone set at the placeholder's point that is not the placeholder's own is read again at step 2 (a satellite whose owner set only the time zone); the first fix had dropped it.
+  - `cadence` folds capitals as the language writes them ("HAFTALIK") and counts runs of spaces and hyphens as one space.
+  - `cards.clip` keeps whole sequences of emoji joined by U+200D, consonant clusters written with a virama and Hangul syllables written in jamo.
 - Beside 0.43.0's question helpers: `turn.session_id` reads the same field as `ask.Asker.session_key`, which answers `"default"` where `session_id` answers None; `display.choices` cuts its own title, so `cards.clip` is for the other builders' fields.
 
 ## 0.43.0
