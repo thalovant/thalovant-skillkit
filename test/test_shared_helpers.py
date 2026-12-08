@@ -915,6 +915,16 @@ def test_a_comment_that_is_never_closed_takes_the_rest_with_it(value):
     assert "secret" not in outside_text.dialog_safe(value)
 
 
+@pytest.mark.parametrize("value", [
+    "a <!-- secret --!> b", "a <!-- secret --!&gt; b", "a <!--> b", "a <!---> b",
+    "a &lt;!--&gt; b",
+])
+def test_a_comment_ends_where_a_browser_ends_it(value):
+    for lines in (False, True):
+        said = outside_text.speakable_long(value, lines=lines)
+        assert "secret" not in said and said.split() == ["a", "b"], (said, lines)
+
+
 def test_a_closed_comment_written_as_references_is_removed_and_the_rest_kept():
     said = outside_text.speakable_long("a &lt;!-- secret --&gt; b")
     assert "secret" not in said and said.split() == ["a", "b"]

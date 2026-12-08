@@ -162,7 +162,11 @@ def _pieces(value: str, lang: str | None, size: int) -> str:
 
 #: Where a comment opens, also as a reference the cleaner reads back ("&lt;!--", "&#60;!--").
 _COMMENT_OPEN = re.compile(r"<!--|&(?:amp;)*(?:lt;?|#0*60;?|#x0*3c;?)!--", re.IGNORECASE)
-_COMMENT_CLOSE = re.compile(r"-->|--&(?:amp;)*(?:gt;?|#0*62;?|#x0*3e;?)", re.IGNORECASE)
+_GT = r"(?:>|&(?:amp;)*(?:gt;?|#0*62;?|#x0*3e;?))"
+#: Where a browser ends one: "-->", and also "--!>".
+_COMMENT_CLOSE = re.compile(rf"--!?{_GT}", re.IGNORECASE)
+#: A comment that ends as it opens: "<!-->" and "<!--->".
+_ABRUPT_CLOSE = re.compile(rf"-?{_GT}", re.IGNORECASE)
 
 
 def _without_comments(text: str) -> str:
@@ -180,7 +184,8 @@ def _without_comments(text: str) -> str:
             kept.append(text[at:])
             return "".join(kept)
         kept.append(text[at:start.start()])
-        end = _COMMENT_CLOSE.search(text, start.end())
+        end = (_ABRUPT_CLOSE.match(text, start.end())
+               or _COMMENT_CLOSE.search(text, start.end()))
         if end is None:
             return "".join(kept)
         kept.append(" ")
