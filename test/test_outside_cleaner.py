@@ -1448,6 +1448,57 @@ def test_a_real_tag_is_removed_whole(text, said):
     assert speakable(text, 600) == said
 
 
+#: A comment, a section, a declaration or an instruction left open: 0.43.0 kept what followed it
+#: ("hello !-- secret words here"). Unclosed, it runs to the end of the text, as a browser reads it.
+UNCLOSED = ["<!-- secret words here", "<![CDATA[ secret words here", "<?xml secret words here",
+            "<!DOCTYPE secret words here", "<!-- secret <b>words</b> here", "<!--",
+            # A `<` inside one starts nothing: it still runs to its own end.
+            "<!DOCTYPE secret words here <", "<?xml secret words here <",
+            "<![CDATA[ secret words here <", "<?xml secret < 5 ok", "<!DOCTYPE secret < 5 ok",
+            "<![CDATA[ secret < 5 ok", "<!-- secret < 5 ok"]
+
+
+@pytest.mark.parametrize("opened", UNCLOSED, ids=ascii)
+def test_an_unclosed_comment_hides_the_rest_of_the_text(opened):
+    text = "hello " + opened
+    assert speakable(text, 600) == "hello"
+    assert strip_tags(text).strip() == "hello"
+    assert "secret" not in strip_markup(text) and "!--" not in strip_markup(text)
+
+
+@pytest.mark.parametrize("text, said", [
+    ("Wow<!! amazing", "Wow !! amazing"), ("a <! b", "a ! b"), ("Yahoo<!>", "Yahoo !"),
+    ("I <3 you <! really", "I less than 3 you ! really"),
+    ("score <!> 5", "score ! greater than 5"), ("What? <?", "What? ?"),
+    ("a <!DOCTYPE html> b", "a b"), ("x <?php echo 1 ?> y", "x y"),
+])
+def test_a_sign_that_opens_no_declaration_stays_and_a_closed_one_goes(text, said):
+    assert speakable(text, 600) == said
+
+
+@pytest.mark.parametrize("opened", UNCLOSED, ids=ascii)
+def test_an_unclosed_comment_reaches_no_public_path(opened):
+    """speak_to with untrusted words, the written form, a card, and a dialog value."""
+    from thalovant_skillkit.speech import _outside_card
+    from thalovant_skillkit.ssml import auto_twin, render_line
+
+    bad = "Title " + opened
+    bus = FakeBus()
+    skill = type("Bare", (), {"bus": bus, "skill_id": "bare.skill"})()
+    speak_to(skill, message("go"), bad, untrusted=True, written=bad)
+    sent = bus.emitted[-1].data
+    assert sent["utterance"] == "Title"
+    assert "secret" not in str(sent) and "!--" not in str(sent)
+    card = _outside_card({"kind": "text", "title": bad, "body": bad}, "en-US")
+    assert card is not None and card["title"] == "Title" and "secret" not in str(card)
+    value = speakable(bad)  # a dialog value is cleaned before it goes in
+    assert str(render_line("Now: {title}.", None, {"title": value})) == "Now: Title."
+    style = SpeechStyle(rate="slow")
+    line = render_line("Now: {title}.", auto_twin("Now: {title}.", style, "en-US"),
+                       {"title": value})
+    assert "secret" not in str(line) and "secret" not in getattr(line, "ssml", "")
+
+
 # -- 2. ordinary writing survives -------------------------------------------------------------
 
 
@@ -1599,7 +1650,7 @@ HOSTILE_UNITS = [
     "\u0301\u0316", "ก\u200b", "\ufdfa",
     "< a x='", "< a x='<", "<a x='<a y=\"", "< b limit=\"", "<< 1", "<3 ", "!> 1", "<\u0338 ",
     "> 1 \u00b0C ", "> 1", " \u00b0C", "> * ", "<**", "(< ", "<!doctype ", "?> <?", "<a b>",
-    "x<y z> ", "          ",
+    "x<y z> ", "          ", "<?x <", "<![ <", "<!doctype <", "<?x < 5 ",
 ]
 
 
