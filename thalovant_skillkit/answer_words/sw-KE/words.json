@@ -1,0 +1,193 @@
+{
+ "choice_1": [
+  "ya kwanza",
+  "la kwanza",
+  "wa kwanza",
+  "jibu la kwanza",
+  "namba moja",
+  "moja",
+  "1"
+ ],
+ "choice_2": [
+  "ya pili",
+  "la pili",
+  "wa pili",
+  "jibu la pili",
+  "namba mbili",
+  "mbili",
+  "2"
+ ],
+ "choice_3": [
+  "ya tatu",
+  "la tatu",
+  "wa tatu",
+  "jibu la tatu",
+  "namba tatu",
+  "tatu",
+  "3"
+ ],
+ "choice_4": [
+  "ya nne",
+  "la nne",
+  "wa nne",
+  "jibu la nne",
+  "namba nne",
+  "nne",
+  "4",
+  "ya mwisho",
+  "la mwisho",
+  "jibu la mwisho"
+ ],
+ "dont_know": [
+  "sijui",
+  "mimi sijui",
+  "sina habari",
+  "sina uhakika",
+  "nimeshindwa",
+  "niambie",
+  "niambie jibu",
+  "jibu ni nini"
+ ],
+ "filler": [
+  "eh",
+  "em",
+  "mmm",
+  "hmm",
+  "basi",
+  "sasa",
+  "yaani",
+  "ala"
+ ],
+ "letter_1": [
+  "a",
+  "jibu a",
+  "herufi a"
+ ],
+ "letter_2": [
+  "b",
+  "bi",
+  "jibu b",
+  "herufi b"
+ ],
+ "letter_3": [
+  "c",
+  "si",
+  "jibu c",
+  "herufi c"
+ ],
+ "letter_4": [
+  "d",
+  "di",
+  "jibu d",
+  "herufi d"
+ ],
+ "no": [
+  "hapana",
+  "la",
+  "siyo",
+  "sio",
+  "hapana hapana",
+  "hata kidogo",
+  "si yeye",
+  "siye",
+  "si kweli",
+  "hana",
+  "hawezi",
+  "kamwe",
+  "hakuna",
+  "bila shaka hapana"
+ ],
+ "not_an_answer": [
+  "saa ngapi",
+  "hali ya hewa",
+  "joto",
+  "kipima muda",
+  "kengele",
+  "sauti",
+  "ongeza sauti",
+  "punguza sauti",
+  "cheza wimbo",
+  "cheza muziki",
+  "redio",
+  "habari",
+  "washa",
+  "zima",
+  "simamisha",
+  "weka",
+  "niambie",
+  "tafuta",
+  "fungua",
+  "niamshe",
+  "nikumbushe",
+  "piga simu",
+  "sitisha"
+ ],
+ "prefix": [
+  "jibu ni",
+  "jibu langu ni",
+  "nadhani",
+  "nafikiri",
+  "labda",
+  "pengine",
+  "bila shaka",
+  "ni",
+  "ee",
+  "mmm",
+  "sawa",
+  "basi"
+ ],
+ "repeat": [
+  "rudia",
+  "rudia swali",
+  "rudia majibu",
+  "sema tena",
+  "tena",
+  "mara nyingine",
+  "samahani",
+  "umesema nini",
+  "swali lilikuwa nini"
+ ],
+ "skip": [
+  "ruka",
+  "ruka hili",
+  "ruka swali",
+  "linalofuata",
+  "pasi"
+ ],
+ "stop": [
+  "inatosha",
+  "imetosha",
+  "acha",
+  "simamisha chemsha bongo",
+  "maliza mchezo",
+  "sitaki kucheza tena",
+  "hakuna maswali zaidi",
+  "tuishie hapa"
+ ],
+ "suffix": [
+  "tafadhali",
+  "nadhani",
+  "labda",
+  "pengine"
+ ],
+ "yes": [
+  "ndiyo",
+  "ndio",
+  "ndiyo ndiyo",
+  "naam",
+  "ee",
+  "hasa",
+  "kweli",
+  "ni kweli",
+  "sahihi",
+  "bila shaka",
+  "kabisa",
+  "ndiyo kabisa",
+  "ndiye",
+  "ana",
+  "anaweza",
+  "ndiyo ana",
+  "umepata",
+  "bingo"
+ ]
+}

@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.43.0
 
-Fixes from a review of 0.42.1 for security, speed and accuracy. The Python floor is unchanged.
+Question helpers (at the end of this entry), and fixes from a review of 0.42.1 for security, speed and accuracy. The Python floor is unchanged.
 
 ### Screens
 
@@ -41,6 +41,16 @@ Fixes from a review of 0.42.1 for security, speed and accuracy. The Python floor
 ### Speed
 
 - **Vocabulary matching is much faster and answers the same.** `contains_term` no longer compiles a pattern per term, regional vocabularies are no longer searched twice, `fold` skips its per-character loop, and `WORD_CHAR` is written as ranges (the same characters). `voc_match`, `voc_term` and `voc_match_lang` now read a vocabulary in every candidate locale on first use and keep it until `clear_cache()`.
+
+### Questions
+
+`docs/reference.md`, "Questions and answers".
+
+- **New: `ask.Asker`** sends a question flagged with the answers to expect (`meta["expect"]`), remembers it per session, and with `ask.Patience` says one reminder and then a closing line when nobody answers, to a client that declares it will listen (`context["answer_window_ms"]`, `ask.answer_window`). `ask.answering(message)` reads the device's mark. The wait is counted from the device's playback-ended signal where it sends one.
+- **New: `answers`**: yes, no, repeat, stop, skip, don't know and choices by letter, ordinal, number or text, read strictly, in the locales Pop Quiz and Twenty Questions reviewed; `near_miss` for asking again once.
+- **New: `display.choices`**, a question card: the question, and the answers to pick from as list rows whose ids start with `choice.`. A screen that knows them draws buttons; any other lists them. `ask.Asker` keeps the card on its reminder and on a question asked again.
+- **New: `testing.assert_questions_flagged` and `unflagged_questions`**, and `speak_to` logs at debug level a line ending in a question mark sent without `expect_response`. Nothing is flagged for you.
+- Kit lines `take_your_time`, `lapse` and `didnt_catch`, in English and French only.
 
 ## 0.42.1
 
