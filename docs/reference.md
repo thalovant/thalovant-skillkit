@@ -758,9 +758,9 @@ Reminders end on any utterance from the session (the kit follows `recognizer_loo
 
 `may_reask(message)` is true while the session's question has not been asked again; it changes nothing, so `can_converse` may call it. `reask(message, text)` asks it again once, with the same answers and patience, and returns None afterwards.
 
-A card asked with `untrusted=True`, or with `meta={"thalovant_untrusted": True}`, is kept as it was sent, cleaned, and a reminder or a re-ask that shows it again carries `thalovant_untrusted`, whatever its own words are.
+A card asked with `untrusted=True`, or with `meta={"thalovant_untrusted": True}`, is kept as it was sent, cleaned (with the mark alone, the first send shows the card as the skill built it: clean it first), and a reminder or a re-ask that shows it again carries `thalovant_untrusted`, whatever its own words are.
 
-The question is sent outside the asker's lock, so a skill whose `speak_to` takes the skill's own lock cannot deadlock against a reminder. When two questions for one session are asked at once, the asker keeps the one whose sending finished last (with its patience), which is the one the device most likely heard last; handlers start in the order messages arrive but are not guaranteed to finish in it. A reminder is sent while the asker holds its lock.
+The question is sent outside the asker's lock, so a skill whose `speak_to` takes the skill's own lock does not deadlock against another of its threads that holds that lock and calls the asker. A reminder is still sent while the asker holds its lock: a skill whose `speak_to` waits for a lock must not hold that lock while it calls `ask`, `reask`, `heard` or `pending` from another thread, or a reminder due at that moment waits for it and it waits for the reminder. When questions for one session are asked at once, the asker keeps the one whose sending finished last (with its patience; one that said nothing changes nothing), which is the one the device most likely heard last; handlers start in the order messages arrive but are not guaranteed to finish in it.
 
 ### Reading the reply
 

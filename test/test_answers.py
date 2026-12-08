@@ -417,3 +417,17 @@ def test_a_number_word_names_a_number_choice_whatever_the_number_parser(said, la
 def test_a_year_said_in_halves_is_that_year(said, index, years):
     assert answers.choice_index(said, ["1999", "2001", "1984", "2010"], "en-US",
                                 years=years) == index
+
+
+def test_a_refusal_beside_the_choice_word_it_is_part_of_still_refuses():
+    films = ["The Notebook", "Titanic", "Inception", "Jaws"]
+    assert answers.choice_index("not the notebook", films, "en-US") is None
+    assert answers.choice_index("the notebok", films, "en-US") == 0
+    assert answers.choice_index("never let me goh", ["Never Let Me Go", "Jaws", "Up", "Heat"],
+                                "en-US") == 0
+
+
+def test_a_word_for_first_is_no_number_one():
+    """Thai lists "ข้อแรก" (first) and "ข้อหนึ่ง" (number one) beside "ข้อ 1"."""
+    assert answers.choice_index("แรก", ["2", "1", "6", "8"], "th-TH") == 0
+    assert answers.choice_index("สี่", ["2", "4", "6", "8"], "th-TH") == 1

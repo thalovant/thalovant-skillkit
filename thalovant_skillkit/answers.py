@@ -365,16 +365,22 @@ def _pair_words(lines: list, digit: str) -> set:
             continue
         at = list(line).index(digit)
         before, after = line[:at], line[at + 1:]
+        here = set()
         for other in lines:
             if isinstance(line, str):
                 # Written without spaces: the number may take several characters ("ข้อสี่").
                 middle = other[len(before):len(other) - len(after)]
                 if (other.startswith(before) and other.endswith(after)
-                        and 0 < len(middle) <= 4 and not any(c.isdigit() for c in middle)):
-                    found.add(middle)
+                        and 0 < len(middle) <= 6 and not any(c.isdigit() for c in middle)):
+                    here.add(middle)
             elif (len(other) == len(line) and other[:at] == before
                     and other[at + 1:] == after and not other[at].isdigit()):
-                found.add(other[at])
+                here.add(other[at])
+        # Two words in one place ("ข้อแรก" and "ข้อหนึ่ง" beside "ข้อ 1": "first" and "one")
+        # cannot say which is the number, unless one holds the other ("ข้อที่สอง", "ข้อสอง").
+        shortest = {word for word in here if not any(o != word and o in word for o in here)}
+        if len(shortest) == 1:
+            found |= shortest
     return found
 
 
@@ -510,15 +516,18 @@ def _refuses(text: str, form: str, refusals: frozenset[str], wordless: bool) -> 
     """Whether `text` holds a word of refusal that the choice `form` does not.
 
     A word that is part of one of the choice's own words, or spelled close to one
-    ("never" in "neverending", "perdu" for "perdue"), is the choice misheard. Where
+    ("never" in "neverending", "perdu" for "perdue"), is the choice misheard, unless
+    that word is said too ("not the notebook"). Where
     words are written without spaces only a refusal said first counts ("不是…"):
     one inside the text may be part of a word.
     """
     if wordless:
         return any(text.startswith(word) and not form.startswith(word) for word in refusals)
-    own = form.split()
-    return any(word in refusals and not any(_near_word(word, mine) for mine in own)
-               for word in text.split())
+    own, spoken = form.split(), text.split()
+    # A choice's word said as well does not excuse a refusal beside it: "not the notebook".
+    return any(word in refusals and not any(
+        mine == word or (_near_word(word, mine) and mine not in spoken) for mine in own)
+        for word in spoken)
 
 
 def _near_word(word: str, mine: str) -> bool:

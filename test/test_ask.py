@@ -691,6 +691,63 @@ def test_two_questions_at_once_leave_pending_on_the_one_the_room_heard_last():
     assert asker.pending(turn()).text == sent[-1]
 
 
+def test_three_questions_at_once_leave_pending_on_the_one_whose_send_ended_last():
+    """A, B and C start in that order and their sends end C, A, B: B stands, with
+    its own reminder only."""
+    gates = {text: (threading.Event(), threading.Event()) for text in ("A?", "B?")}
+    sent = []
+
+    class Slow(Skill):
+        def speak_to(self, message, text, **options):
+            if text in gates:
+                gates[text][0].set()
+                gates[text][1].wait(5)
+            sent.append(text)
+            return text
+
+    timers = Timers()
+    asker = ask.Asker(Slow(), timer=timers)
+    threads = {}
+    for text in ("A?", "B?"):
+        threads[text] = threading.Thread(target=asker.ask, args=(turn(), text),
+                                         kwargs={"patience": PATIENT})
+        threads[text].start()
+        assert gates[text][0].wait(5)
+    asker.ask(turn(), "C?", patience=PATIENT)
+    for text in ("A?", "B?"):
+        gates[text][1].set()
+        threads[text].join(5)
+    assert sent == ["C?", "A?", "B?"]
+    assert asker.pending(turn()).text == "B?"
+    assert len(timers.live()) == 1
+    timers.fire()
+    assert asker.pending(turn()).text == "B?"
+
+
+def test_a_question_that_said_nothing_leaves_the_one_sent_meanwhile_alone():
+    entered, release = threading.Event(), threading.Event()
+
+    class Slow(Skill):
+        def speak_to(self, message, text, **options):
+            if text == "First?":
+                entered.set()
+                release.wait(5)
+                return None     # nothing was said
+            return text
+
+    timers = Timers()
+    asker = ask.Asker(Slow(), timer=timers)
+    first = threading.Thread(target=asker.ask, args=(turn(), "First?"),
+                             kwargs={"patience": PATIENT})
+    first.start()
+    assert entered.wait(5)
+    asker.ask(turn(), "Second?", patience=PATIENT)
+    release.set()
+    first.join(5)
+    assert asker.pending(turn()).text == "Second?"
+    assert len(timers.live()) == 1
+
+
 def test_a_question_sent_after_a_newer_one_was_heard_keeps_the_newer_ones_silence():
     entered, release = threading.Event(), threading.Event()
 

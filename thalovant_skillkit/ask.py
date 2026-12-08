@@ -300,9 +300,8 @@ class _State:
         self.timer: Any = None
         #: Counts the timers set: a callback from a timer since replaced says nothing.
         self.generation = 0
-        #: The order questions were stored in, whether this one has been sent, and
-        #: whether a newer one took its place while it was being sent.
-        self.sequence = 0
+        #: Whether this one has been sent, and whether a newer one took its place
+        #: while it was being sent.
         self.sent = False
         self.replaced = False
         #: Somebody else's words were in it (`untrusted`, or the skill's own mark in
@@ -360,7 +359,6 @@ class Asker:
         self._timer = timer
         self._clock = clock
         self._states: dict[str, _State] = {}
-        self._sequence = 0
         self._lock = threading.RLock()
         self._bus: Any = None
         self._closed = False
@@ -465,8 +463,6 @@ class Asker:
             self._prune()
             while len(self._states) >= self.max_sessions:
                 self._forget(next(iter(self._states)))
-            self._sequence += 1
-            state.sequence = self._sequence
             self._states[key] = state
         if patience is not None:
             self._follow_bus()
@@ -484,19 +480,22 @@ class Asker:
         with self._lock:
             state.sent = True
             current = self._states.get(key)
+            if sent is None:
+                # Nothing was said: a question sent meanwhile keeps its place.
+                if current is state:
+                    self._forget(key)
+                return sent
             if current is not state:
-                # Another question was stored while this one was sent. If it was sent
-                # first, the room heard this one last, and this one stands.
+                # Another question was stored while this one was sent. If that one has
+                # finished sending, this one reached the room last, and it stands.
                 if not (state.replaced and current is not None and current.sent
-                        and current.sequence > state.sequence and not self._closed):
+                        and not self._closed):
                     return sent
                 state.heard = state.heard or current.heard
                 self._forget(key)
                 state.replaced = False
                 self._states[key] = state
-            if sent is None:
-                self._forget(key)
-            elif (patience is not None
+            if (patience is not None
                   and (patience.everywhere or answer_window(state.message) is not None)):
                 remind = patience.reminder is not None and not state.reminded
                 if remind or patience.lapse is not None:
