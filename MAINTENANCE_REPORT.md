@@ -1,3 +1,13 @@
+## 2026-12-08 — 0.44.0, shared helpers and the connection gate
+
+Release of what #89 and #90 merged under "Unreleased": the shared helpers (`outside_text`, `own_lines`, `place`, `turn`, `joining`, `cadence`, `spoken`, `settings_store`, `cards`) and the connection gate with the rest of the repeats (`principal`, `direct_http`, `second_chance`, `schedule`, `request_location`), and the change to `service_auth` (below and in the changelog). The version is raised in `version.py`, `pyproject.toml`, `uv.lock` (the package's own entry only), the README and reference install pins, and QUICK_FACTS. No skill uses the new modules yet.
+
+One correction in this release: the docstring of `direct_http.post_json` and its reference entry said that finding the host's address was the one step `max_seconds` cannot cut short. The connection is watched only once it is open, so opening it and the TLS handshake are not cut short either. A local probe (a server that sends a TLS record header and then one byte every half second) gave up only at the connect part of `timeout`: 3.0 s with `max_seconds=2` and the default `timeout`, 8.0 s with `timeout=(8, 70)`. Both now say so. Not done: watching the connection during the handshake, and tests for the time bound over HTTPS and for the timer being cancelled once a request ends.
+
+Verification: the whole suite, `-n 4`, gives 4822 passed, 81 skipped on Python 3.11, 3.13 and 3.14 with the lock file's dependencies. ruff is clean. `scripts/check-installed-package.py` passes on the wheel and sdist built from this branch (four generated skills). The record tests that need Redis and PostgreSQL were skipped locally. Not run on a hub, a device or a recogniser, and no skill was run against it.
+
+AI use: Claude Opus 5.5 (`claude-opus-5-5`) made the version change, the changelog entry and the docstring correction, and ran the checks above. The owner approved the release; the merge, tag and publication are the owner's.
+
 ## 2026-12-07 — the connection gate and the rest of the repeats
 
 On `feat/owned-state-principal`, first on top of `feat/shared-skill-helpers`, then merged with `main` after #89 was squash-merged and 0.43.1 released: new modules `schedule`, `principal`, `second_chance`, `request_location` and `direct_http`, with tests and reference entries, and a change to `service_auth` (below). No version bump, and no skill adopts them.

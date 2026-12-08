@@ -123,10 +123,13 @@ def post_json(url: str, payload: Any, *, headers: Mapping[str, str] | None = Non
     or one that is not JSON, and `requests.RequestException` as `requests` does.
     `timeout` limits each wait; `max_seconds` the whole request, so a server that
     sends a byte at a time, in its headers or its body, is given up on
-    (`requests.Timeout`): when the time is up the connection is shut. Finding the
-    host's address is the one step it cannot cut short. `max_bytes=None` is the
-    usual limit, not no limit, and so is a `max_seconds` that is not a positive
-    number.
+    (`requests.Timeout`): when the time is up the connection is shut. It cannot cut
+    short what comes before the connection is watched: finding the host's address,
+    opening the connection (to each address tried) and, for https, the TLS
+    handshake. Only `timeout`'s connect part bounds the last two, so a server that
+    drips its handshake holds the request that long, past `max_seconds` if it is
+    shorter. `max_bytes=None` is the usual limit, not no limit, and so is a
+    `max_seconds` that is not a positive number.
 
     The reply is asked for, and taken, uncompressed (`Accept-Encoding: identity`):
     a reply with another `Content-Encoding` is refused before its body is read, as
