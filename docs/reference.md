@@ -656,6 +656,62 @@ tell which screen asked. For a bus message you emit yourself, set
 `destination=[tap.peer]` and a `source` that is not that peer (`Tap.peer` is the
 screen the hub named, empty when it named none).
 
+## Helpers the skills share
+
+Things several skills had each written, in modules of their own: import them from the module (`from thalovant_skillkit.place import timezone_of`). They are new, so a skill that uses one needs the release that has it as its minimum.
+
+### Outside text that is long or structured: `outside_text`
+
+`safety.speakable` cleans one line of at most 2400 characters. These use it for the rest. As there, the second argument is the limit and the language is named (`lang=`). An address that only two pieces side by side, or a tidied sentence (`www..host`), would spell is removed too.
+
+- `speakable_long(value, limit=None, *, lang=None, lines=False)`: the whole of a longer text, cleaned in pieces. `limit` bounds what was written, and a cut ends with an ellipsis. A cut falls between words: a number, an address or a code too long for the limit is left out rather than shortened, so a value that is one such token comes out as the ellipsis alone. Without a limit, nothing past 100,000 characters is read, and no more than that is said (a sign said in words makes a text longer). A limit that is no number (a language tag passed in its place) is taken as the default, as `safety.speakable` does. `lines=True` keeps line breaks and indentation. HTML comments are removed first, and a comment that is not closed (written so, or with its end past the length bound) takes the rest of the text with it, also when written as `&lt;!--`; and so is any tag that the lines or pieces would otherwise cut in two. A written backslash-n is a break unless a small letter follows it (`C:\new` stays).
+- `clean_data(value, limit=500, *, lang=None, words=None, lines=False, depth=8)`: every string of a JSON-like value. A key that cleaning would change is left out with its value, so `"<b>title</b>"` cannot take the place of `"title"`; of two keys that read the same (`1` and `"1"`), the first is kept. With `words={...}`, only what is under those keys is cleaned (a string, or all of a list or dictionary there); the others are left exactly as the server sent them. One key given as a string is a `TypeError`.
+- `matching_view(text)`: invisible characters out, then NFKC, for a skill's own checks. Not for speaking. Reads 100,000 characters.
+- `dialog_safe(value, limit=2400, *, lang=None, lines=False)`: a cleaned value without `( ) [ ] { } |`, which OVOS's dialog renderer expands. A `str` subclass of a skill's own is cleaned like any text. What is not text, and an `ssml.Speech`, is returned as it is. A limit that is no number is taken as 2400.
+
+None of them redacts secrets.
+
+### A skill's own lines: `own_lines`
+
+Padatious cannot read a slotted line in Japanese, Chinese or Thai, or where a case ending is written onto the name. `restate(utterance, lang, locale_dir)`, `match`, `restate_message`, `match_message`, `as_intent(message, found)`, `phrasings`, `gated(lang)` and `wordless(lang)` read the sentence against the skill's own `.intent` lines and `.blacklist` files. `locale_dir` is the skill's. Where words are written without spaces, a space a recogniser put between two of their letters is ignored, and one beside a Latin name is kept ("播放 Bohemian Rhapsody" gives `Bohemian Rhapsody`). Turkish and Azerbaijani capitals fold as those languages write them ("IŞIĞINI" is "ışığını"). A line with more than four slots, and a sentence over 500 characters, are not read. Of two lines that spell out as much, the first (by file name, then line) wins.
+
+### Where the speaker is: `place`
+
+`timezone_of(message_or_context, *, setting=None, env="THALOVANT_DEFAULT_TIMEZONE")` returns a `ZoneInfo` and never raises. The order:
+
+1. `context.timezone`, then `context.tz`;
+2. the time zone of the best attached location, the browser's first (`locations_of`). Only the best one: when it names no zone, a location below it is somewhere else and is not asked. Then `session.timezone` or `session.tz`;
+3. `setting`, the skill's operator setting, then the environment variable;
+4. the hub's configured location. `ovos-bus-client` writes it into every session it starts, so an attached location that is the hub's own (the same point, no other zone) counts here, not at step 2;
+5. UTC.
+
+The location `ovos-config` ships (Lawrence, Kansas) counts as no location at every step, whatever zone it names (`is_packaged_location`): a hub that changed only its time zone is still at the placeholder's point. A zone set there that is not the placeholder's own is still read: a satellite's at step 2 (its owner set only the time zone, and the coordinates stayed Lawrence's), the hub's at step 4. `location_of(source, *, setting=None)` gives the best location itself, or None, in the same order (the hub's own after `setting`). There is no lookup from coordinates to a zone, so when the best location names no zone, `location_of` gives that location and `timezone_of` goes on down the list: to the session's zone, `setting`, the environment variable, and else the hub's zone, which may be another place's; `hub_location()` the hub's. Its `setting` is a location dictionary; a zone name there is passed over with a warning. A request's location is the client's own word: use it for a forecast or a clock, never to decide who is asking.
+
+A skill that moves to `place` can answer differently than before, so check these when adopting it. This table is from the skills as they stood in December 2026.
+
+| Skill | What it does today that `place` does not |
+|---|---|
+| fart (quiet hours) | Its `quiet_hours_timezone` setting wins over the request; `place` puts the request first. Reads `message.data["location"]`. Ignores `context.timezone`, browser locations and `THALOVANT_DEFAULT_TIMEZONE`. Counts the packaged placeholder as a location. With nothing known it uses the host's own zone, not UTC. |
+| on-this-day | An attached location ranks above `context.timezone`. Reads `message.data` for `location`, `browser_location`, `client_location`, `timezone` and `tz`. Takes only the first attached location, even one without a zone. Counts the packaged placeholder, from a request or from the hub. Accepts `gmt` and `etc/utc` in any case. Orders locations as date-time does. |
+| date-time | An attached location ranks above `context.timezone`. Reads `message.data`, `data["session"]` included. Ranks `hivemind.client.location` above a session's browser location, and `client_location` and `client.location` above `context.location`; `place` has them the other way. Takes a zone from a location's city name, and a city name where a zone name is expected. |
+
+Pass `message.data` in yourself where a client sends it there.
+
+### Turns: `turn`
+
+- `session_id(message_or_context, *, default=None)`: `context["session"]["session_id"]`, never `site_id` or `source`.
+- `first_utterance(message, accepts)`: the first transcription the predicate takes. Use it in both `can_answer` and the handler, so a claimed turn is not dropped.
+
+`ask.Asker.session_key` reads the same field for the Asker's own bookkeeping and answers `"default"` where there is none; `session_id` answers `default`, None unless you pass one.
+
+### Small things
+
+- `joining.list_text(items, lang, *, style="and")`: "A, B and C" or, with `style="or"`, "A, B or C", with CLDR's patterns. American English has the serial comma. One string is a `TypeError`, not a list of its letters.
+- `cadence.repeat_cadence(utterance, aliases, lang)`: the canonical name of the repetition the sentence says, from the skill's `(canonical, alias)` pairs, or `""`. Capitals fold as the language writes them (Turkish "HAFTALIK"), and hyphens and runs of spaces count as one space. An alias is whole words, so a table lists every form it means, plurals and case endings included. The longest alias wins and a shorter one is not read inside it. Where words are written without spaces only the table can say where a word ends: 毎日 ("every day") is inside 毎日曜日 ("every Sunday"), so a Japanese table lists 毎日曜日 too, with a canonical name of `""` when the skill has no repetition for it.
+- `settings_store.persist_settings(skill)`: writes the settings if their file does not hold them, and answers whether it does now. Call it after changing a list or dictionary inside them, which OVOS does not notice. It compares with the file, so a write by OVOS is seen. An edit by hand that OVOS has not read back yet is not: when the file differs, what is in memory is written over it.
+- `spoken.spoken_int(value, lang, *, resources=None)` and `spoken.parser_lang(lang, resources=None)`: pass the skill's `SkillResources` so the parser reads the language the skill answers in. Accents are kept ("vinte e três" is 23); a fraction ("half", "2.5") or more than 18 digits is None.
+- `cards.clip(value, limit)` for a card field (direction controls left out; judged by code points, a cut does not fall inside a flag, emoji joined by U+200D, a letter and its accents, a consonant cluster written with a virama, or a Hangul syllable written in jamo), and `cards.try_card(build, *args, **kwargs)`, which gives None instead of raising. `display.choices` cuts its own title, so `clip` is for the fields of the other builders.
+
 ## Non-repeating choices
 
 Import `ShuffleBag` from

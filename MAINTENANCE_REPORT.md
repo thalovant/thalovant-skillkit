@@ -6,7 +6,22 @@ A second independent review of the first fixes, and CodeRabbit on #92, found tha
 
 Verification: the whole suite, `-n 4`, gives 4147 passed, 82 skipped on Python 3.11 and on 3.14 with the lock file's dependencies, and 4148 passed, 81 skipped on Python 3.12 with the hub runtimes' pins (`ovos-number-parser` 0.31.8a1, `ovos-date-parser` 0.41.6a4, `ovos-workshop` 9.10.1a1). 0.43.0 gave 3949 passed, 82 skipped. With the spec installed, its 143 vector tests pass. ruff is clean. Pop Quiz be44806 (1847 passed, 25 skipped) and Twenty Questions da260cd (2031 passed, 94 skipped) give the same result for every test with 0.43.0 and this branch under the hub pins. The record tests that need Redis and PostgreSQL were skipped locally, as on 0.43.0. Not run on a hub, a device or a recogniser.
 
-AI use: Claude wrote it. A second independent review read the first fixes; the follow-up fixes have not yet had one.
+AI use: Claude wrote it. A second independent review read the first fixes; the follow-up fixes had a third independent review, which found nothing to fix, before the release.
+
+## 2026-12-07 — helpers the skills had each written
+
+On `feat/shared-skill-helpers`, first on top of the review branch, then merged with `main` after 0.43.0 (the review branch had been squash-merged as #88): new modules `outside_text`, `own_lines`, `place`, `turn`, `joining`, `cadence`, `settings_store`, `spoken` and `cards`, with tests and reference entries. No existing module changes. No version bump, and no skill adopts them: that needs a release and runtime images that carry it.
+
+Compared with the copies on the same inputs: `own_lines` reads 53,484 sentences exactly as the five current copies do; `matching_view`, `dialog_safe` and `spoken_int` gave the same answers as theirs; `speakable_long` matched the splitter copies except where a copy rewrites a written backslash-n, an arrow or a placeholder, or removes invisible characters for its redaction. Where `place`, `cadence`, `joining` and `clip` differ from a copy, the pull request says how.
+
+Not verified: no skill has run with these, and no live hub, device or service was used.
+
+### Transparency Report
+
+- **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
+- **Actions Taken**: wrote the modules and tests on the branch and opened a pull request. Nothing was merged or released.
+- **Oversight**: the owner asked for the work; no person has reviewed the code yet.
+- **Merge with main**: Claude Opus 5.5 (`claude-opus-5-5`) merged `main` (0.43.0) into the branch: every file the branch did not add was taken as `main` has it, and this entry, the changelog's Unreleased section and the reference section were laid over `main`'s text.
 
 ## 2026-12-07 — 0.43.0, question cards
 

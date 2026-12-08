@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Helpers the skills had each written
+
+New modules, so a hub upgraded in place gets them whole. Nothing existing changes, nothing is exported from the package itself, and no skill uses them yet: that needs a release and runtime images that carry it. `docs/reference.md`, "Helpers the skills share".
+
+- **`outside_text`**: `speakable_long` (outside text of any length, in pieces cut where nothing is split, optionally keeping lines), `clean_data`, `matching_view`, `dialog_safe`. As in `safety.speakable`, the second argument is the limit and `lang` is named.
+- **`own_lines`**: reading a sentence back against a skill's own intent lines, for languages written without spaces or with case endings.
+- **`place`**: one order for the speaker's location and time zone, with the packaged OVOS location counted as none.
+- **`turn`**: `session_id`, `first_utterance`.
+- **`joining.list_text`**, **`cadence.repeat_cadence`** (whole words), **`settings_store.persist_settings`** (compares with the settings file), **`spoken.spoken_int` and `parser_lang`**, **`cards.clip` and `try_card`**.
+- After an independent review, before any release:
+  - `spoken.spoken_int` keeps accents for the parser ("vinte e três" was 20, "fünf", "pięć", "üç" and others None), folds Turkish capitals as Turkish ("ALTI" is 6), and gives None for a fraction ("half", "3/4", "2.5", which was 2) and past 18 digits.
+  - `place`: an attached location that is the hub's own, which `ovos-bus-client` writes into every session, now ranks after the operator `setting` and `THALOVANT_DEFAULT_TIMEZONE`, as documented. When the best location names no zone, a lower location's zone is not used, so `location_of` and `timezone_of` agree. The placeholder point is no location whatever zone it names; a hub that changed only its zone still has that zone read.
+  - `outside_text.clean_data` leaves out a key that cleaning would change (`"<b>title</b>"` replaced `"title"`), and cleans a dictionary under a key named in `words`. A limit that is no number falls back to the default instead of raising. Without a limit, what is said is bounded too.
+  - `own_lines`: a slot keeps the spaces inside a Latin name in Chinese or Japanese; Turkish capitals fold as Turkish; a line with more than four slots and a sentence over 500 characters are not read (one took half a minute); one phrasing given as a string is one phrasing.
+  - `cards.clip` leaves out direction controls and does not cut inside a flag, a joined emoji or an accented letter. `joining.list_text` refuses one string. `cadence`: a shorter alias is not read inside a longer one, and `""` marks a longer word that is no repetition. `persist_settings` reads a `~` path as `JsonStorage` writes it; its notes now say that a hand edit OVOS has not reloaded is written over.
+- After a second review:
+  - **Fix (security): an HTML comment whose end the length bound cut off was spoken** (`speakable_long`, and so `clean_data` and `dialog_safe`). A comment that is not closed now takes the rest of the text with it, also when written as `&lt;!--` and also without a cut. `safety.speakable` itself is unchanged.
+  - `place`: a zone set at the placeholder's point that is not the placeholder's own is read again at step 2 (a satellite whose owner set only the time zone); the first fix had dropped it.
+  - `cadence` folds capitals as the language writes them ("HAFTALIK") and counts runs of spaces and hyphens as one space.
+  - `cards.clip` keeps whole sequences of emoji joined by U+200D, consonant clusters written with a virama and Hangul syllables written in jamo.
+- Beside 0.43.0's question helpers: `turn.session_id` reads the same field as `ask.Asker.session_key`, which answers `"default"` where `session_id` answers None; `display.choices` cuts its own title, so `cards.clip` is for the other builders' fields.
 ## 0.43.1 (2026-12-08)
 
 Fixes to the question helpers of 0.43.0, from two independent reviews and the CodeRabbit reviews of #91 and #92, and one fix to the cleaner for somebody else's words. Only `ask`, `answers` and the cleaner change; nothing is removed or renamed, and no signature changes. Pop Quiz and Twenty Questions, the only skills that use them, pass their tests unchanged.
