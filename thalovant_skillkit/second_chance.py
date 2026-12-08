@@ -13,7 +13,10 @@ read from its own locale files:
      "openers": ["hey", "ok"], "negations": ["not", "no"]}
 
 The reading is for languages written in the Latin alphabet: other letters are
-treated as spaces, so a sentence in another script matches nothing.
+treated as spaces, so a sentence in another script matches nothing. Letters with
+no accent to take off are written as their base letter (Turkish "\u0131", Danish
+"\u00f8", Polish "\u0142"), so "KAPI" and "kap\u0131" read alike. A sentence of more
+than `MAX_CHARS` characters is no command, and matches nothing.
 """
 from __future__ import annotations
 
@@ -23,12 +26,18 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 MAX_WORDS = 14
+#: Longer than this is no command; reading it would cost more than it is worth.
+MAX_CHARS = 1000
+
+#: Latin letters NFKD does not take apart, as their base letters.
+_BASE = str.maketrans({"\u0131": "i", "\u00f8": "o", "\u0142": "l", "\u0111": "d",
+                       "\u00f0": "d", "\u0127": "h", "\u0167": "t", "\u00fe": "th",
+                       "\u0153": "oe", "\u00e6": "ae", "\u0138": "k", "\u014b": "ng"})
 
 
 def _fold(text: str) -> str:
     text = unicodedata.normalize("NFKD", str(text).casefold())
-    text = "".join(char for char in text if not unicodedata.combining(char))
-    text = text.replace("œ", "oe").replace("æ", "ae")
+    text = "".join(char for char in text if not unicodedata.combining(char)).translate(_BASE)
     return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
 
 
@@ -90,7 +99,7 @@ class Phrases:
     def canonical(self, text: str, lang: str | None, wake_words: Iterable[str] = ()) -> str:
         """The content words of `text`, in order, or "" when there are none."""
         key = self.language(lang)
-        if key is None:
+        if key is None or len(str(text)) > MAX_CHARS:
             return ""
         lexicon = self._lexicons[key]
         folded = _fold(text)

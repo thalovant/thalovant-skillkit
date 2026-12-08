@@ -318,3 +318,176 @@ def test_a_negation_of_several_words_needs_all_of_them_together():
     known = Phrases({"en": lexicon})
     assert not known.negated("do open it, not later", "en")
     assert not known.negated("undo nothing", "en")
+
+
+
+# -- a self-check after #89 went in ------------------------------------------------------------
+
+
+class Clock:
+    """`time.monotonic` that moves on by `step` seconds each time it is read."""
+
+    def __init__(self, step):
+        self.now, self.step = 0.0, step
+
+    def __call__(self):
+        self.now += self.step
+        return self.now
+
+
+class Drip(io.RawIOBase):
+    """A server that sends one byte per receive, for ever."""
+
+    def __init__(self):
+        super().__init__()
+        self.taken = 0
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        self.taken += 1
+        buffer[0:1] = b" "
+        return 1
+
+
+def _dripping(monkeypatch, raw):
+    def send(adapter, request, **kwargs):
+        response = requests.Response()
+        response.status_code, response.raw = 200, raw
+        response.request, response.url = request, request.url
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+
+
+def test_a_server_that_drips_is_given_up_on_as_a_whole(monkeypatch):
+    from urllib3.response import HTTPResponse
+
+    drip = Drip()
+    _dripping(monkeypatch, HTTPResponse(body=io.BufferedReader(drip, 1), preload_content=False,
+                                        status=200))
+    monkeypatch.setattr(direct_http.time, "monotonic", Clock(step=1.0))
+    with pytest.raises(requests.Timeout):
+        direct_http.post_json("http://service.invalid/", {}, max_bytes=10_000)
+    assert drip.taken < 200  # stopped by the clock, long before the byte limit
+
+
+def test_the_whole_limit_also_holds_for_a_reply_read_in_chunks(monkeypatch):
+    _dripping(monkeypatch, io.BytesIO(b" " * 100_000))
+    monkeypatch.setattr(direct_http.time, "monotonic", Clock(step=40.0))
+    with pytest.raises(requests.Timeout):
+        direct_http.post_json("http://service.invalid/", {}, max_bytes=200_000)
+
+
+@pytest.mark.parametrize("limit", [None, 0, -1, float("nan"), float("inf"), True, "60"])
+def test_a_time_limit_that_is_no_positive_number_is_the_usual_one(monkeypatch, limit):
+    _dripping(monkeypatch, io.BytesIO(b'{"ok": true}'))
+    clock = Clock(step=direct_http.MAX_SECONDS / 4)
+    monkeypatch.setattr(direct_http.time, "monotonic", clock)
+    assert direct_http.post_json("http://service.invalid/", {}, max_seconds=limit) == {"ok": True}
+    _dripping(monkeypatch, io.BytesIO(b'{"ok": true}'))
+    clock.now, clock.step = 0.0, direct_http.MAX_SECONDS + 1
+    with pytest.raises(requests.Timeout):
+        direct_http.post_json("http://service.invalid/", {}, max_seconds=limit)
+
+
+def test_a_reply_within_the_limits_is_read_through_urllib3(monkeypatch):
+    from urllib3.response import HTTPResponse
+
+    body = json.dumps({"words": ["x" * 100] * 400}).encode()
+    _dripping(monkeypatch, HTTPResponse(body=io.BytesIO(body), preload_content=False, status=200))
+    assert direct_http.post_json("http://service.invalid/", {})["words"][0] == "x" * 100
+
+
+@pytest.fixture()
+def turkish():
+    lexicon = Lexicon.from_mapping({"function_words": ["bir"], "polite": ["lütfen"],
+                                    "openers": [], "negations": ["değil", "yapma"]})
+    found = Phrases({"tr": lexicon})
+    found.add("door", "tr", ["kapıyı aç"])
+    found.add("light", "tr", ["ışığı kapat"])
+    return found
+
+
+@pytest.mark.parametrize("said,expected", [
+    ("KAPIYI AÇ", "door"), ("kapıyı aç lütfen", "door"),
+    ("IŞIĞI KAPAT", "light"), ("ışığı kapat", "light"),
+])
+def test_turkish_dotless_i_and_its_capital_read_alike(turkish, said, expected):
+    assert turkish.match(said, "tr-TR")[0] == expected
+
+
+@pytest.mark.parametrize("word,base", [
+    ("øl", "ol"), ("włącz", "wlacz"), ("đi", "di"), ("œuvre", "oeuvre"),
+])
+def test_letters_without_an_accent_to_take_off_are_their_base_letters(word, base):
+    lexicon = Lexicon.from_mapping({"function_words": [], "polite": [], "openers": [],
+                                    "negations": []})
+    phrases = Phrases({"xx": lexicon})
+    assert phrases.canonical(word, "xx") == base
+
+
+def test_a_very_long_sentence_is_no_command(turkish):
+    from thalovant_skillkit import second_chance
+
+    said = "lütfen " * 200 + "kapıyı aç"
+    assert len(said) > second_chance.MAX_CHARS
+    assert turkish.match(said, "tr") is None and turkish.canonical(said, "tr") == ""
+    assert turkish.match("lütfen " * 100 + "kapıyı aç", "tr")[0] == "door"
+
+
+
+@pytest.fixture()
+def small():
+    lexicon = Lexicon.from_mapping({"function_words": ["the", "my"], "polite": ["please"],
+                                    "openers": ["so", "hey"], "negations": ["not", "don't"]})
+    found = Phrases({"en": lexicon})
+    found.add("sort", "en", ["sort my list"])
+    found.add("heyday", "en", ["heyday playlist"])
+    found.add("play", "en", ["play {song}", "play music"])
+    return found
+
+
+def test_an_opener_or_a_wake_word_is_a_whole_word(small):
+    assert small.match("sort the list", "en")[0] == "sort"
+    assert small.match("so sort the list", "en")[0] == "sort"
+    assert small.match("t the list", "en") is None  # "so" is not taken off "sort"
+    assert small.match("heyday playlist", "en", wake_words=["hey"])[0] == "heyday"
+    assert small.match("hey heyday playlist", "en", wake_words=["hey"])[0] == "heyday"
+
+
+def test_a_phrase_with_a_slot_is_never_matched(small):
+    assert small.match("play song", "en") is None
+    assert small.match("play music", "en")[0] == "play"
+
+
+def test_the_context_location_comes_before_the_data():
+    here, there = {"city": "here"}, {"city": "there"}
+    assert request_location({"location": here}, {"location": there}) == here
+    assert request_location({"client": {"location": here}}, {"location": there}) == here
+    assert request_location({}, {"location": there}) == there
+
+
+def test_a_redirect_is_refused_even_when_its_status_is_accepted(answer):
+    answer(status=302, headers={"Location": "http://elsewhere.invalid/"}, body=b"{}")
+    with pytest.raises(ValueError, match="302"):
+        direct_http.post_json("http://service.invalid/", {}, accept=(200, 302))
+
+
+@pytest.mark.parametrize("said, lang", [
+    ("\u64ad\u653e\u97f3\u4e50", "zh"), ("\u64ad\u653e", "zh"),
+    ("\u97f3\u697d\u3092\u518d\u751f", "ja"), ("\u4eca\u65e5\u306f", "ja"), ("", "zh")])
+def test_a_sentence_without_latin_letters_matches_nothing(said, lang):
+    lexicon = Lexicon.from_mapping({"function_words": ["the"], "polite": [], "openers": [],
+                                    "negations": ["not"]})
+    found = Phrases({"zh": lexicon, "ja": lexicon})
+    found.add("zh", "zh", ["\u64ad\u653e\u97f3\u4e50"])
+    found.add("ja", "ja", ["\u97f3\u697d\u3092\u518d\u751f"])
+    assert found.match(said, lang) is None
+
+
+def test_full_width_latin_letters_are_read_as_latin(small):
+    said = "\uff53\uff4f\uff52\uff54 \uff4d\uff59 \uff4c\uff49\uff53\uff54"
+    assert small.match(said, "en")[0] == "sort"
+

@@ -8,6 +8,8 @@ Corrected: this entry first said that alarm, reminder, timer and stopwatch lose 
 
 After an independent review (which says this branch needs fixes before it is merged): `direct_http` no longer reads the body of a refused or redirected reply and takes the kit's service token off other hosts; `save()` is False while a database that is set up takes nothing; negations of several words are seen; `principal` refuses a peer field that begins or ends with `:`. **Still open in `owned_state`, and not patched**: a change or deletion not yet sent is lost or undone by a restart during an outage, deleted items can return, and the kept marker and stale settings can write old items back. It needs unsent changes and deletions to be persisted; do not adopt it before that.
 
+A check after the merge with `main`, along the lines of #89's reviews: `direct_http` had no bound on the whole request (`timeout` bounds each wait, so a server sending a byte at a time held the skill for as long as it liked) and now gives up after `max_seconds`; `second_chance` dropped Turkish ı and other letters with no accent to take off, so "çalış" and "calis" read differently, and stripped openers from a sentence of any length in quadratic time: both fixed. Untrusted text: `principal` and `request_location` pass on no text of the message beyond the fields asked for, and `direct_http` reads no refused body. A sentence in Chinese or Japanese matches nothing in `second_chance`, as documented. Each fix has a test that fails without it, and a mutation pass over the six modules left three mutants alive that change no result: `match` without its word cap (`add` already refuses longer phrases), `else` for `elif entries` in `schedule` (the only way there), and a pin of `True` let through to the comparison (it never equals a connection id, which is digits).
+
 The City service was not added to `service_auth.SERVICES`: nothing read says it accepts the runtime's service token (service-auth does not list it, and its deployment example is not applied).
 
 Not verified: no skill has run with these, and no live hub, device or service was used. `principal` and `owned_state`'s merge need a review by someone who did not write them.
@@ -17,7 +19,7 @@ Not verified: no skill has run with these, and no live hub, device or service wa
 - **AI Model**: Claude Sonnet 5.5 (`claude-sonnet-5-5`).
 - **Actions Taken**: wrote the modules and tests on the branch and opened a pull request. Nothing was merged or released.
 - **Oversight**: the owner asked for the work; no person has reviewed the code yet.
-- **Merge with main**: Claude Opus 5.5 (`claude-opus-5-5`) merged `main` into the branch: every file the branch did not add is taken as `main` has it.
+- **Merge with main**: Claude Opus 5.5 (`claude-opus-5-5`) merged `main` into the branch: every file the branch did not add is taken as `main` has it. It also made the check above and its fixes.
 
 ## 2026-12-08 — 0.43.1, fixes to the question helpers
 

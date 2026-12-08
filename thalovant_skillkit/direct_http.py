@@ -8,15 +8,20 @@ follow redirects.
 from __future__ import annotations
 
 import json
+import math
+import time
 from collections.abc import Collection, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
 import requests
+from urllib3.response import HTTPResponse
 
 from . import service_auth
 
 MAX_REPLY_BYTES = 512 * 1024
+#: The longest one POST may take as a whole, its reply included.
+MAX_SECONDS = 90.0
 
 
 def _session() -> requests.Session:
@@ -30,14 +35,18 @@ def post_json(url: str, payload: Any, *, headers: Mapping[str, str] | None = Non
               timeout: float | tuple[float, float] = (3, 70),
               max_bytes: int | None = MAX_REPLY_BYTES,
               accept: Collection[int] = (200,),
-              send_token_to: str | None = None) -> Any:
+              send_token_to: str | None = None,
+              max_seconds: float = MAX_SECONDS) -> Any:
     """The decoded JSON reply of one POST to `url`.
 
     Raises `ValueError` for a URL that is not plain http or https, a status not in
     `accept` (a redirect is one: it is never followed), a reply over `max_bytes`
     or one that is not JSON, and `requests.RequestException` as `requests` does.
-    `timeout` limits each wait, not the whole reply. `max_bytes=None` is the usual
-    limit, not no limit.
+    `timeout` limits each wait; `max_seconds` the whole request, so a server that
+    sends a byte at a time is given up on (`requests.Timeout`). A reply's bytes
+    are looked at as they arrive, so the last wait may run one read `timeout`
+    past it. `max_bytes=None` is the usual limit, not no limit, and so is a
+    `max_seconds` that is not a positive number.
 
     `headers` are sent as given, and nothing is added, with one exception: an
     `Authorization` holding the kit's service token is taken out unless `url` is one
@@ -47,6 +56,10 @@ def post_json(url: str, payload: Any, *, headers: Mapping[str, str] | None = Non
     """
     if max_bytes is None:
         max_bytes = MAX_REPLY_BYTES
+    if (isinstance(max_seconds, bool) or not isinstance(max_seconds, (int, float))
+            or not math.isfinite(max_seconds) or max_seconds <= 0):
+        max_seconds = MAX_SECONDS
+    started = time.monotonic()
     if not isinstance(url, str):
         raise ValueError("not a plain http or https URL")
     parts = urlsplit(url)
@@ -67,7 +80,17 @@ def post_json(url: str, payload: Any, *, headers: Mapping[str, str] | None = Non
         with session.post(url, json=payload, headers=sent, timeout=timeout, stream=True,
                           allow_redirects=False, hooks={"response": [refuse]}) as response:
             body = bytearray()
-            for chunk in response.iter_content(16384):
+            # `read1` returns what one receive gave, so the clock is looked at while a
+            # server drips; `iter_content` waits for a whole chunk. urllib3's own reply only.
+            raw = response.raw
+            read1 = raw.read1 if isinstance(raw, HTTPResponse) and hasattr(raw, "read1") else None
+            chunks = None if read1 else response.iter_content(16384)
+            while True:
+                if time.monotonic() - started > max_seconds:
+                    raise requests.Timeout("the service took longer than the limit")
+                chunk = read1(16384, decode_content=True) if read1 else next(chunks, b"")
+                if not chunk:
+                    break
                 body.extend(chunk)
                 if len(body) > max_bytes:
                     raise ValueError("the reply is longer than the limit")
