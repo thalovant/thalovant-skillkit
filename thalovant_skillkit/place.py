@@ -4,15 +4,20 @@ Seven skills answered this seven ways, so in one house an alarm, a routine and
 "what time is it" could disagree. This is one order:
 
 1. a time zone the request names itself (`context.timezone`, `context.tz`);
-2. a location attached to the request, the browser's first, then the context's,
-   the session's, the client's and HiveMind's (then a session's bare time zone);
+2. the best location attached to the request, the browser's first, then the
+   context's, the session's, the client's and HiveMind's. Only the best one: when
+   it names no zone, the locations below it are somewhere else and are not asked.
+   Then a session's bare time zone;
 3. what the operator set for the skill, then `THALOVANT_DEFAULT_TIMEZONE`;
-4. the location the hub is configured with;
+4. the location the hub is configured with. `ovos-bus-client` writes it into every
+   session it starts, so a request location that is the hub's own (same point, no
+   other zone) counts here, not at step 2;
 5. UTC.
 
 At every step the location `ovos-config` ships for a hub that never set one
-(Lawrence, Kansas, on Chicago time) counts as no location: it is the same on every
-installation, so it says nothing about where anybody is.
+(Lawrence, Kansas) counts as no location, whatever its zone: it is the same point on
+every installation, so it says nothing about where anybody is. A hub that changed only
+its time zone still has that zone read at step 4.
 
 A location from a request is what a client said about itself. It is fine for
 choosing a time zone or a forecast, and says nothing about who is asking.
@@ -130,23 +135,26 @@ def _packaged() -> dict | None:
     return dict(packaged) if isinstance(packaged, dict) else None
 
 
+def _same_point(one: dict, other: dict) -> bool:
+    here, there = _point(one), _point(other)
+    # To the third decimal: a client may round what it was handed.
+    return None not in here and None not in there and all(
+        math.isclose(a, b, abs_tol=1e-3) for a, b in zip(here, there, strict=True))
+
+
+def _zone_name(location: dict) -> str:
+    return next((code for key in _ZONE_KEYS if (code := _zone_code(location.get(key)))), "")
+
+
 def is_packaged_location(location: Any) -> bool:
     """Whether `location` is `ovos-config`'s placeholder, as mycroft.conf writes it
     (city, coordinate, timezone) or as a session carries it (lat, lon, tz): the
-    same point on the map, and no other zone than its own."""
+    same point on the map, whatever zone it names. A hub that changed only its
+    time zone is still in Lawrence, Kansas; `timezone_of` reads that zone all the same."""
     packaged = _packaged()
     if not packaged or not isinstance(location, dict):
         return False
-    if location == packaged:
-        return True
-    here, there = _point(location), _point(packaged)
-    # To the third decimal: a client may round what it was handed.
-    if None in here or None in there or not all(
-            math.isclose(a, b, abs_tol=1e-3) for a, b in zip(here, there, strict=True)):
-        return False
-    named = next((code for key in _ZONE_KEYS if (code := _zone_code(location.get(key)))), "")
-    own = next((code for key in _ZONE_KEYS if (code := _zone_code(packaged.get(key)))), "")
-    return not named or named.casefold() == own.casefold()
+    return location == packaged or _same_point(location, packaged)
 
 
 def _real(location: Any) -> bool:
@@ -160,28 +168,62 @@ def locations_of(source: Any) -> list[dict]:
     return [value for path in _LOCATION_PATHS if _real(value := _dig(context, path))]
 
 
-def hub_location() -> dict | None:
-    """The location the hub is configured with, or None: none, unreadable, or only
-    the packaged placeholder."""
+def _configured() -> dict | None:
     try:
         from ovos_config.config import Configuration
 
         location = Configuration().get("location")
     except Exception:  # noqa: BLE001 - no configuration is no location
         return None
+    return location if isinstance(location, dict) and location else None
+
+
+def hub_location() -> dict | None:
+    """The location the hub is configured with, or None: none, unreadable, or only
+    the packaged placeholder."""
+    location = _configured()
     return location if _real(location) else None
+
+
+def _hub_zone() -> ZoneInfo | None:
+    """The zone the hub is configured with, also at the placeholder's point when it is
+    not the placeholder's own zone (a hub that changed only its time zone)."""
+    location = _configured()
+    zone = _zone_of_location(location)
+    if zone is None or not is_packaged_location(location):
+        return zone
+    own = _zone_name(_packaged() or {})
+    return None if _zone_name(location).casefold() == own.casefold() else zone
+
+
+def _requests_own(locations: list[dict]) -> list[dict]:
+    """The locations that are not the hub's own, which `ovos-bus-client` writes into
+    every session: the same point, and no other zone."""
+    hub = hub_location()
+    if hub is None:
+        return locations
+
+    def the_hubs(location: dict) -> bool:
+        if location == hub:
+            return True
+        named, own = _zone_name(location), _zone_name(hub)
+        return _same_point(location, hub) and not (named and own
+                                                   and named.casefold() != own.casefold())
+
+    return [location for location in locations if not the_hubs(location)]
 
 
 def location_of(source: Any, *, setting: Any = None) -> dict | None:
     """The request's best location, else `setting` (the skill's own, already as a
     location dictionary), else the hub's. None when only the placeholder is left.
+    A request location that is the hub's own counts as the hub's, after `setting`.
 
     A zone name is not a location: it is passed over with a warning, and goes to
     `timezone_of(setting=)`."""
     if isinstance(setting, str) and setting.strip():
         LOG.warning("location_of(setting=) takes a location dictionary and passes over a "
                     "string; a time zone name goes to timezone_of(setting=)")
-    attached = locations_of(source)
+    attached = _requests_own(locations_of(source))
     if attached:
         return attached[0]
     return setting if _real(setting) else hub_location()
@@ -200,8 +242,10 @@ def timezone_of(source: Any, *, setting: Any = None,
         zone = _zone(context.get(key))
         if zone is not None:
             return zone
-    for location in locations_of(context):
-        zone = _zone_of_location(location)
+    attached = _requests_own(locations_of(context))
+    if attached:
+        # Only the best location: one below it is somewhere else, so its zone is not this one's.
+        zone = _zone_of_location(attached[0])
         if zone is not None:
             return zone
     for key in ("timezone", "tz"):
@@ -212,5 +256,5 @@ def timezone_of(source: Any, *, setting: Any = None,
     if zone is None and env:
         zone = _zone(os.environ.get(env))
     if zone is None:
-        zone = _zone_of_location(hub_location())
+        zone = _hub_zone()
     return zone if zone is not None else ZoneInfo("UTC")

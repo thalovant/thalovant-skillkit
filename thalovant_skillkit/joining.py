@@ -17,8 +17,11 @@ def list_text(items: Iterable[object], lang: str | None, *,
 
     Empty items and None are left out. A language Babel does not know is joined
     with commas alone, which is understood everywhere; a word from another
-    language is not.
+    language is not. One string is a `TypeError`, not a list of its letters.
     """
+    if isinstance(items, (str, bytes)):
+        raise TypeError("items is a list of things to name, such as ['milk', 'eggs'], "
+                        "not one string")
     pattern = _STYLES[style]  # a wrong style is a mistake in the code, and says so
     said = [text for item in items if item is not None and (text := str(item)).strip()]
     if len(said) < 2:

@@ -316,7 +316,8 @@ def test_the_placeholder_is_no_location_however_it_is_written(hub):
                     {"latitude": "38.971669", "longitude": "-95.23525", "tz": "america/chicago"}):
         assert place.is_packaged_location(written), written
         assert place.locations_of({"location": written}) == []
-    assert not place.is_packaged_location({"lat": 38.9717, "lon": -95.2353, "tz": "Europe/Paris"})
+    # The same point with another zone is still Lawrence: a hub that changed only its zone.
+    assert place.is_packaged_location({"lat": 38.9717, "lon": -95.2353, "tz": "Europe/Paris"})
     assert not place.is_packaged_location({"lat": 41.9, "lon": -87.6, "tz": "America/Chicago"})
     # A zone the request names is not a location: somebody really is in Chicago.
     assert _zone({"timezone": "America/Chicago"}) == "America/Chicago"
@@ -487,7 +488,7 @@ def test_a_store_that_writes_nothing_and_says_nothing_is_not_a_success(tmp_path,
 
 @pytest.mark.parametrize("value,lang,expected", [
     ("7", "en-US", 7), (" 12 ", "en-US", 12), ("seven", "en-US", 7), ("vingt et un", "fr-FR", 21),
-    ("zero", "en-US", 0), ("2.5", "en-US", 2), ("the", "en-US", None), ("", "en-US", None),
+    ("zero", "en-US", 0), ("2.5", "en-US", None), ("the", "en-US", None), ("", "en-US", None),
     ("seven", "tlh", None), ("9" * 6000, "en-US", None), (None, "en-US", None),
     (True, "en-US", None),
 ])
@@ -578,3 +579,300 @@ def test_a_zone_name_given_as_a_location_is_said_to_be_one(caplog):
     for nothing in (None, "", {}):
         place.location_of({}, setting=nothing)
     assert not caplog.records
+
+
+# -- an independent review of the helpers (PR #89) ---------------------------------------------
+#
+# For each finding a test here failed on 05ac468. The others make the mutants the review
+# found surviving fail.
+
+
+@pytest.mark.parametrize("value,lang,expected", [
+    ("vinte e três", "pt-PT", 23), ("três", "pt-PT", 3),
+    ("fünf", "de-DE", 5), ("zwölf", "de-DE", 12), ("fünfzehn", "de-DE", 15), ("FÜNF", "de-DE", 5),
+    ("pięć", "pl-PL", 5), ("dziewięć", "pl-PL", 9), ("pět", "cs-CZ", 5), ("dvě", "cs-CZ", 2),
+    ("üç", "tr-TR", 3), ("dört", "tr-TR", 4), ("ALTI", "tr-TR", 6), ("BİR", "tr-TR", 1),
+    ("öt", "hu-HU", 5), ("négy", "hu-HU", 4), ("två", "sv-SE", 2), ("douăzeci", "ro-RO", 20),
+    ("vingt et un", "fr-FR", 21), ("veintidós", "es-ES", 22), ("seven", "en-US", 7),
+])
+def test_a_number_is_read_with_its_accents(value, lang, expected):
+    """Folding the accents away first gave 20 for "vinte e três" and None for the rest."""
+    assert spoken.spoken_int(value, lang) == expected
+
+
+@pytest.mark.parametrize("value", ["half", "3/4", "a half", "9" * 4000, "1" * 19, "2.5"])
+def test_what_is_no_whole_number_is_none(value):
+    assert spoken.spoken_int(value, "en-US") is None
+
+
+def test_a_number_in_other_digits_and_the_largest_read():
+    assert spoken.spoken_int("٧", "ar-SA") == 7
+    assert spoken.spoken_int("9" * spoken.MAX_DIGITS, "en-US") == 10 ** spoken.MAX_DIGITS - 1
+
+
+@pytest.fixture()
+def montreal(hub):
+    hub["location"] = {"city": {"name": "Montréal"},
+                       "coordinate": {"latitude": 45.5, "longitude": -73.57},
+                       "timezone": {"code": "America/Montreal"}}
+    return hub
+
+
+def test_the_hubs_own_location_in_a_session_comes_after_the_setting(montreal, monkeypatch):
+    """ovos-bus-client writes the hub's location into every session it starts."""
+    stamped = {"session": {"location": {"lat": 45.5, "lon": -73.57, "tz": "America/Montreal",
+                                        "timezone": {"code": "America/Montreal"}}}}
+    assert _zone(stamped, setting="Europe/Paris") == "Europe/Paris"
+    assert _zone(stamped) == "America/Montreal"
+    monkeypatch.setenv(place.DEFAULT_TIMEZONE_ENV, "Australia/Perth")
+    assert _zone(stamped) == "Australia/Perth"
+    home = {"city": "Home", "timezone": "Europe/Paris"}
+    assert place.location_of(stamped, setting=home) == home
+    assert place.location_of(stamped) == montreal["location"]
+    # Somewhere else, or the same point on another zone, is the request's own.
+    away = {"session": {"location": {"lat": 48.85, "lon": 2.35, "tz": "Europe/Paris"}}}
+    assert _zone(away, setting="Asia/Tokyo") == "Europe/Paris"
+    other = {"session": {"location": {"lat": 45.5, "lon": -73.57, "tz": "America/Toronto"}}}
+    assert _zone(other, setting="Asia/Tokyo") == "America/Toronto"
+
+
+def test_a_best_location_without_a_zone_is_not_given_a_lower_ones(hub):
+    context = {"browser_location": {"lat": 35.68, "lon": 139.69},
+               "session": {"location": {"lat": 48.85, "lon": 2.35, "tz": "Europe/Paris"}}}
+    assert place.location_of(context) == context["browser_location"]
+    assert _zone(context) == "UTC"
+    assert _zone(context, setting="Asia/Tokyo") == "Asia/Tokyo"
+    context["session"]["timezone"] = "Asia/Tokyo"
+    assert _zone(context) == "Asia/Tokyo"
+
+
+def test_a_hub_that_changed_only_its_zone_is_still_no_place(hub):
+    point = {"latitude": 38.971669, "longitude": -95.23525}
+    hub["location"] = {"city": {"name": "Lawrence"}, "coordinate": point,
+                       "timezone": {"code": "Europe/Paris"}}
+    stamped = {"session": {"location": {"lat": 38.971669, "lon": -95.23525, "tz": "Europe/Paris"}}}
+    assert place.is_packaged_location(stamped["session"]["location"])
+    assert place.location_of(stamped) is None and place.hub_location() is None
+    assert place.locations_of(stamped) == []
+    assert _zone(stamped) == "Europe/Paris" and _zone({}) == "Europe/Paris"
+    assert _zone({}, setting="Asia/Tokyo") == "Asia/Tokyo"
+
+
+def test_the_placeholder_is_one_point_not_a_region(hub):
+    assert not place.is_packaged_location({"lat": 38.981669, "lon": -95.23525})
+    assert not place.is_packaged_location({"lat": 38.971669, "lon": -95.22525})
+    assert place.is_packaged_location({"lat": 38.9721, "lon": -95.2349})
+
+
+def test_a_long_zone_name_is_not_even_looked_up(hub):
+    place._known.cache_clear()
+    assert _zone({}) == "UTC"
+    looked_up = place._known.cache_info().currsize
+    assert _zone({"timezone": "Europe/" + "x" * 60}) == "UTC"
+    assert place._known.cache_info().currsize == looked_up
+
+
+@pytest.mark.parametrize("data,expected", [
+    ({"title": "Real headline", "<b>title</b>": "Injected"}, {"title": "Real headline"}),
+    ({"<b>title</b>": "Injected", "title": "Real headline"}, {"title": "Real headline"}),
+    ({"url": "x", "www.evil.com url": "y"}, {"url": "x"}),
+    ({1: "a", "1": "b"}, {"1": "a"}),
+    ({"user_name": "a", "data[0]": "b", "@type": "c"},
+     {"user_name": "a", "data[0]": "b", "@type": "c"}),
+])
+def test_a_key_that_cleaning_changes_cannot_replace_another(data, expected):
+    assert outside_text.clean_data(data) == expected
+
+
+def test_a_dictionary_under_a_named_key_is_cleaned_whole():
+    data = {"t": {"a": "<b>x</b> www.evil.com", "<i>k</i>": "v", "n": [{"m": "<b>y</b>"}]},
+            "u": "<b>raw</b>"}
+    assert outside_text.clean_data(data, words={"t"}) == {
+        "t": {"a": "x", "n": [{"m": "y"}]}, "u": "<b>raw</b>"}
+
+
+@pytest.mark.parametrize("limit", ["en-US", float("inf"), float("nan"), object(), True])
+def test_a_limit_that_is_no_number_is_the_default(limit):
+    text = "hello (a|b) world " * 300
+    assert outside_text.dialog_safe(text, limit) == outside_text.dialog_safe(text)
+    assert outside_text.speakable_long(text, limit) == outside_text.speakable_long(text)
+    assert outside_text.clean_data({"k": text}, limit) == outside_text.clean_data({"k": text})
+
+
+def test_what_is_said_is_bounded_too_without_a_limit():
+    said = outside_text.speakable_long("5<6" * 33000)
+    assert len(said) <= outside_text.MAX_LONG_TEXT and said.endswith("…")
+    said = outside_text.speakable_long("5<6\n" * 25000, lines=True)
+    assert len(said) <= outside_text.MAX_LONG_TEXT and said.endswith("…")
+
+
+def test_the_cleaner_is_handed_at_most_the_bound(monkeypatch):
+    handed = []
+    one_line = outside_text._one_line
+    monkeypatch.setattr(outside_text, "_one_line",
+                        lambda text, lang: handed.append(len(text)) or one_line(text, lang))
+    said = outside_text.speakable_long("word " * 40000)
+    assert handed and max(handed) <= outside_text.MAX_LONG_TEXT
+    assert said.endswith("…")
+
+
+def test_a_comment_is_taken_out_before_anything_else_reads_the_text():
+    said = outside_text.speakable_long(
+        "--&lt;!--1 < 2 <b>word  SECRET  > <a href='u'><!----> SECRET --><b>")
+    assert "SECRET" not in said
+
+
+@pytest.fixture()
+def spaced(tmp_path: Path) -> Path:
+    def write(lang: str, name: str, text: str) -> None:
+        folder = tmp_path / lang
+        folder.mkdir(exist_ok=True)
+        (folder / name).write_text(text, encoding="utf-8")
+
+    write("zh-CN", "play.intent", "播放 {song}\n")
+    write("zh-CN", "news.intent", "播放 BBC 新闻\n播放 {station} 新闻\n")
+    write("ja-JP", "four.intent", "{a}の{b}の{c}の{d}です\n")
+    write("ja-JP", "six.intent", "{a}の{b}の{c}の{d}の{e}の{f}\n")
+    write("ja-JP", "a_first.intent", "{place} の天気\n")
+    write("ja-JP", "b_second.intent", "{city} の天気\n")
+    write("tr-TR", "light.intent", "{room} ışığını aç lütfen\n")
+    write("tr-TR", "weather.intent", "{city} hava durumu nasıl\n")
+    write("tr-TR", "device.intent", "{device} aç\n")
+    write("ko-KR", "weather.intent", "{city} 의 날씨\n")
+    write("fi-FI", "weather.intent", "mik\u00e4 on {city} s\u00e4\u00e4\n")
+    write("ja-JP", "long.intent", "{x} " + "の天気" * 170 + "\n")
+    return tmp_path
+
+
+def test_a_slot_keeps_the_spaces_inside_a_latin_name(spaced):
+    found = own_lines.restate("播放 Bohemian Rhapsody", "zh-CN", spaced)
+    assert found.slots == {"song": "Bohemian Rhapsody"}
+    found = own_lines.restate("播放Let It Be", "zh-CN", spaced)
+    assert found.slots == {"song": "Let It Be"}
+    found = own_lines.restate("播放 周 杰伦", "zh-CN", spaced)
+    assert found.slots == {"song": "周杰伦"}
+    found = own_lines.restate("播放CNN新闻", "zh-CN", spaced)
+    assert (found.intent, found.slots) == ("news", {"station": "CNN"})
+    found = own_lines.restate("播放 CNN 新闻", "zh-CN", spaced)
+    assert (found.intent, found.slots) == ("news", {"station": "CNN"})
+
+
+def test_a_slot_holds_at_most_its_bound(spaced):
+    assert own_lines.restate("播放" + "很" * 31, "zh-CN", spaced) is not None
+    assert own_lines.restate("播放" + "很" * 40, "zh-CN", spaced) is None
+
+
+def test_many_slots_or_a_long_sentence_cost_little(spaced):
+    started = time.monotonic()
+    assert own_lines.restate("の" * 2000, "ja-JP", spaced) is None
+    assert own_lines.restate("の" * 499 + "x", "ja-JP", spaced) is None
+    assert time.monotonic() - started < 2
+    found = own_lines.restate("あのいのうのえです", "ja-JP", spaced)
+    assert found.slots == {"a": "あ", "b": "い", "c": "う", "d": "え"}
+    assert own_lines.restate(
+        "あのいのうのえのおのか", "ja-JP", spaced) is None
+    assert own_lines.restate("東京" + " " * 600 + "の天気", "ja-JP", spaced)
+    assert own_lines.restate("東" * 501 + "の天気", "ja-JP", spaced) is None
+
+
+def test_a_sentence_past_the_bound_is_not_read_even_when_a_line_says_it(spaced):
+    said = "東京" + "の天気" * 170
+    assert len(said) > own_lines.SAID_MAX
+    assert own_lines.restate(said, "ja-JP", spaced) is None
+
+
+def test_of_two_lines_that_say_as_much_the_first_wins(spaced):
+    assert own_lines.match("東京の天気", "ja-JP", spaced) == (
+        "a_first", {"place": "東京"})
+
+
+def test_turkish_capitals_read_as_turkish(spaced):
+    found = own_lines.restate("SALONUN IŞIĞINI AÇ LÜTFEN", "tr-TR", spaced)
+    assert (found.intent, found.slots) == ("light", {"room": "SALONUN"})
+    found = own_lines.restate("İstanbul hava durumu nasıl", "tr-TR", spaced)
+    assert found.slots == {"city": "İstanbul"}
+    found = own_lines.restate("ISPARTA HAVA DURUMU NASIL", "tr-TR", spaced)
+    assert found.slots == {"city": "ISPARTA"}
+
+
+def test_a_dotted_capital_i_keeps_the_name_as_written_elsewhere_too(spaced):
+    found = own_lines.restate("mik\u00e4 on \u0130stanbulin s\u00e4\u00e4", "fi-FI", spaced)
+    assert found.slots == {"city": "\u0130stanbulin"}
+
+
+def test_a_name_whose_folding_changes_its_length_is_read_folded(spaced):
+    found = own_lines.restate("Straße hava durumu nasıl", "tr-TR", spaced)
+    assert found.slots == {"city": "strasse"}
+
+
+def test_a_one_word_line_is_left_to_padatious(spaced):
+    """"{device} aç" read here would take "saat kaç" ("what time is it")."""
+    assert own_lines.restate("saat kaç", "tr-TR", spaced) is None
+    assert own_lines.restate("lamba aç", "tr-TR", spaced) is None
+
+
+def test_korean_case_ending_on_the_name(spaced):
+    found = own_lines.restate("서울의 날씨", "ko-KR", spaced)
+    assert found.slots == {"city": "서울"}
+    found = own_lines.restate("서울 의 날씨", "ko-KR", spaced)
+    assert found.slots == {"city": "서울"}
+
+
+def test_one_phrasing_given_as_a_string_is_one_phrasing():
+    message = SimpleNamespace(data={"utterance": "a", "utterances": "hello there"})
+    assert own_lines.phrasings(message) == ["a", "hello there"]
+    assert own_lines.phrasings(SimpleNamespace(data={"utterances": 7})) == []
+
+
+@pytest.mark.parametrize("value,limit,expected", [
+    ("alpha beta gamma delta", 14, "alpha beta…"),
+    ("alpha, beta", 8, "alpha…"),
+    ("\U0001f1e8\U0001f1e6\U0001f1eb\U0001f1f7\U0001f1e9\U0001f1ea", 4,
+     "\U0001f1e8\U0001f1e6…"),
+    ("\U0001f1e8\U0001f1e6\U0001f1eb\U0001f1f7", 2, "…"),
+    ("x\U0001f1e8\U0001f1e6\U0001f1eb\U0001f1f7", 3, "x…"),
+    ("\U0001f468\u200d\U0001f469\u200d\U0001f467 family", 3, "\U0001f468…"),
+    ("abc\u200d\u200ddef", 5, "abc…"),
+    ("\U0001f44d\U0001f3fd" * 3, 4, "\U0001f44d\U0001f3fd…"),
+    ("e\u0301e\u0301e\u0301", 4, "e\u0301…"),
+    ("#\ufe0f\u20e3#\ufe0f\u20e3", 3, "…"),
+    ("a\u202eevil text here", 6, "aevil…"),
+    ("\u2067short\u2069", 10, "short"),
+])
+def test_clip_keeps_whole_characters_and_no_direction_control(value, limit, expected):
+    assert cards.clip(value, limit) == expected
+
+
+def test_one_string_is_not_a_list_of_its_letters():
+    with pytest.raises(TypeError):
+        joining.list_text("AB", "en-US")
+    with pytest.raises(TypeError):
+        joining.list_text(b"AB", "en-US")
+
+
+def test_the_longest_alias_wins_and_no_ending_is_added():
+    table = [("daily", "every day"), ("weekdays", "every day except weekends")]
+    assert cadence.repeat_cadence("every day except weekends", table, "en-US") == "weekdays"
+    assert cadence.repeat_cadence("tous les week-ends", [("weekends", "week-end")], "fr-FR") == ""
+    assert cadence.repeat_cadence("every weeks", [("weekly", "every week")], "en-US") == ""
+
+
+def test_without_spaces_a_longer_word_of_the_table_is_not_read_as_a_shorter_one():
+    said = "毎日曜日に起こして"  # wake me every Sunday
+    table = [("daily", "毎日"), ("weekly", "毎日曜日")]
+    assert cadence.repeat_cadence(said, table, "ja-JP") == "weekly"
+    blocked = [("daily", "毎日"), ("", "毎日曜日")]
+    assert cadence.repeat_cadence(said, blocked, "ja-JP") == ""
+    both = "毎日曜日と毎日"
+    assert cadence.repeat_cadence(both, blocked, "ja-JP") == "daily"
+
+
+def test_a_settings_path_under_the_home_directory_is_read(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    stored = JsonStorage("~/settings.json")
+    stored["timers"] = []
+    skill = SimpleNamespace(settings=stored)
+    assert settings_store.persist_settings(skill)
+    assert json.loads((tmp_path / "settings.json").read_text()) == {"timers": []}
+    monkeypatch.setattr(stored, "store", lambda: pytest.fail("written again"))
+    assert settings_store.persist_settings(skill)
