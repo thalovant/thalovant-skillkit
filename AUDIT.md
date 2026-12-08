@@ -1,3 +1,12 @@
+## 2026-12-07 — questions and answers (0.43.0), known limits
+
+- `answers.near_miss` ([answers.py](thalovant_skillkit/answers.py)) leaves other skills' requests alone by a list of their words (`not_an_answer`). The list cannot be complete: a short request that sounds like a choice and holds none of those words is taken once. Examples that pass: [test_answers.py](test/test_answers.py).
+- `ask.speech_seconds` ([ask.py](thalovant_skillkit/ask.py)) is an estimate, not measured against audio; a slow voice or queued playback can bring a reminder early.
+- A utterance heard by the bus handler ends the reminders ([test_ask.py](test/test_ask.py)); `FakeBus` is not a threaded bus, so the ordering between that handler and `converse` on a live hub is not tested.
+- Reminders are timers in the skill process and are lost on restart.
+- Measured on 2026-12-07: up to 700 intent sentences per language from the other fleet skills (en, fr, de, es, it, ja), each against two quiz-like choice sets: `near_miss` claimed 3 distinct sentences in 16,800 tries, all sound-alikes ("marcador" for "Mario", "pups" for "Pulp"), and `choice_index` none.
+- The English and French lines in `shared_dialog/*/dialog/ask.*.dialog` have had no second reader.
+
 ## 2026-12-02 — ovos-date-parser 0.29.0 imported private names that ovos-number-parser removed
 
 Fixed by the floor in [pyproject.toml](pyproject.toml) (`ovos-date-parser>=0.41.6a4`); [test_moments.py](test/test_moments.py) passes with `ovos-number-parser` 0.32.0a3. Left open: 0.41.6a4 is an alpha, and `pip install ovos-date-parser` alone still picks 0.29.0 for anyone not using this package.
