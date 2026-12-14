@@ -2,18 +2,32 @@
 
 ## Unreleased
 
-Fixes from a sweep of the CodeRabbit threads left open on #88 to #94 (2026-12-07 to 2026-12-14).
-
-- **`outside_text.speakable_long` no longer cuts a number from its multiplier.** "価格は 10 万円です" with a limit of 8 gave "価格は 10…", which reads as ten instead of 100,000; a gap between a number and 十, 百, 千, 万, 萬, 亿, 億 or 兆 is now no place to cut, as a gap between digit groups already was.
-- **`speakable_long` reads nothing past `MAX_LONG_TEXT` characters.** `_shortened` scanned the whole of a run with no break (4,000,000 letters took about 0.6 s here, against 2 ms now); it now looks at the window and the character after it, so a token that crosses the window is judged by what of it is inside. Output is unchanged.
-- **`place` reads the placeholder location from the `mycroft.conf` inside `ovos-config`,** not from `ovos_config.locations.DEFAULT_CONFIG`, which follows `OVOS_DEFAULT_CONFIG`. The satellite installer points that variable at a file holding the real location, so the real location was taken for the placeholder and dropped.
-
 - **`knowledge.ask_service` has one total deadline per lookup, with or without a notice.** The deadline is 60 seconds (`MAX_LOOKUP_SECONDS`), or a longer number the caller gave, up to an hour. It covers connecting, an HTTPS proxy's tunnel, the TLS handshake, the headers and the body.
   - Before, a lookup with a notice could outlive it while the headers came a byte at a time, or through an HTTPS proxy. A lookup without a notice had no total deadline at all.
   - Every connection the lookup opens is handed to a timer as soon as its socket exists, and shut when the time is up. No socket wait is longer than the time left. A late 401 retry or redirect is not sent.
   - A lookup without a notice that runs out raises `requests.Timeout`, where it could wait for as long as a server dripped bytes.
   - Not covered: resolving the host's address, and a SOCKS proxy.
   - Found by CodeRabbit on #88.
+
+## 0.45.0 (2026-12-14)
+
+### Changed for existing callers
+
+- **`own_lines` slot values keep their punctuation, in every language.** `restate`, `match`, `restate_message`, `match_message` and `as_intent` read each slot's value back from what was said. They no longer read it from the folded view the lines are matched on. "10:30" stays "10:30" instead of "10 30", or "1030" in Chinese and Japanese. "22.5", "AC/DC", "C++" and "Guns N' Roses" are kept too.
+  - A name whose folding changes its length keeps its case and letters: "Straße", not "strasse".
+  - Unchanged: runs of spaces become one; where words are written without spaces, a space between two such letters is dropped ("周 杰伦" gives "周杰伦"); punctuation around the slot is not part of it.
+  - Which line matches is unchanged: the lines are read on the same view as before, and a test checks that the new trace builds that view exactly.
+  - `restate_message` takes the values from a later phrasing when the same line reads the same words there with more punctuation. ovos-core sends the normalised sentence first.
+  - Who is affected: a skill that calls the kit's `own_lines` and compares a slot value with a stripped form. No skill calls it today: coming-soon, date-time, home, news, on-this-day and weather each keep their own copy of the module.
+  - Found by CodeRabbit on #89.
+
+### Fixed
+
+Fixes from a sweep of the CodeRabbit threads left open on #88 to #94 (2026-12-07 to 2026-12-14).
+
+- **`outside_text.speakable_long` no longer cuts a number from its multiplier.** "価格は 10 万円です" with a limit of 8 gave "価格は 10…", which reads as ten instead of 100,000; a gap between a number and 十, 百, 千, 万, 萬, 亿, 億 or 兆 is now no place to cut, as a gap between digit groups already was.
+- **`speakable_long` reads nothing past `MAX_LONG_TEXT` characters.** `_shortened` scanned the whole of a run with no break (4,000,000 letters took about 0.6 s here, against 2 ms now); it now looks at the window and the character after it, so a token that crosses the window is judged by what of it is inside. Output is unchanged.
+- **`place` reads the placeholder location from the `mycroft.conf` inside `ovos-config`,** not from `ovos_config.locations.DEFAULT_CONFIG`, which follows `OVOS_DEFAULT_CONFIG`. The satellite installer points that variable at a file holding the real location, so the real location was taken for the placeholder and dropped.
 
 ## 0.44.0 (2026-12-08)
 
