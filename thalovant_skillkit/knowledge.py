@@ -26,6 +26,10 @@ from pathlib import Path
 from typing import TypeVar
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.connection import HTTPConnection, HTTPSConnection
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.poolmanager import ProxyManager
 
 from .locale import SkillResources
 from .safety import speakable
@@ -415,6 +419,143 @@ def _transport_timeout(timeout: object) -> object:
     return timeout
 
 
+class _Deadline:
+    """The one total time a lookup has: connecting, a proxy's tunnel, the TLS handshake,
+    the status line and headers, and the body.
+
+    Every connection the lookup opens is handed over as soon as its socket exists, as a
+    duplicate of it. When the time is up the duplicates are shut down, which ends the
+    TCP connection under every layer at once (a TLS socket, TLS inside a proxy's TLS), so
+    a read blocked anywhere returns, whoever is reading. A socket timeout cannot do this:
+    it starts again with every byte. Looking up the host's address is the one wait it
+    cannot cut short; the connect itself is bounded by the time left.
+    """
+
+    def __init__(self, seconds: float):
+        self._at = time.monotonic() + seconds
+        self._lock = threading.Lock()
+        self._sockets: list[socket.socket] = []
+        self._closed = False
+        self._session: requests.Session | None = None
+        #: Set once the time is up: a reader stops and no redirect or retry is sent.
+        self.stopped = threading.Event()
+        self._timer = threading.Timer(seconds, self.expire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    @property
+    def expired(self) -> bool:
+        return self.stopped.is_set()
+
+    def left(self) -> float:
+        return max(0.0, self._at - time.monotonic())
+
+    def watch(self, sock: socket.socket) -> None:
+        try:
+            twin = sock.dup()
+        except (OSError, AttributeError):
+            return
+        with self._lock:
+            if self._closed:
+                twin.close()
+                return
+            self._sockets.append(twin)
+        if self.expired:
+            _shut(twin)
+
+    def expire(self) -> None:
+        self.stopped.set()
+        with self._lock:
+            sockets = list(self._sockets)
+        for sock in sockets:
+            _shut(sock)
+
+    def session(self) -> requests.Session:
+        if self._session is None:
+            self._session = _watched_session(self)
+        return self._session
+
+    def close(self) -> None:
+        """The lookup is over: no timer, and the duplicates and the session are closed."""
+        self._timer.cancel()
+        with self._lock:
+            self._closed = True
+            sockets, self._sockets = self._sockets, []
+            session, self._session = self._session, None
+        for sock in sockets:
+            with contextlib.suppress(OSError):
+                sock.close()
+        if session is not None:
+            with contextlib.suppress(Exception):
+                session.close()
+
+
+def _shut(sock: socket.socket) -> None:
+    with contextlib.suppress(OSError):
+        sock.shutdown(socket.SHUT_RDWR)
+
+
+def _watched_session(deadline: _Deadline) -> requests.Session:
+    """A session whose every connection, direct or through a proxy, is handed to `deadline`
+    as soon as its socket is made: before a proxy's tunnel and before the TLS handshake."""
+
+    class Plain(HTTPConnection):
+        def _new_conn(self):
+            sock = super()._new_conn()
+            deadline.watch(sock)
+            return sock
+
+    class Secure(HTTPSConnection):
+        def _new_conn(self):
+            sock = super()._new_conn()
+            deadline.watch(sock)
+            return sock
+
+    class PlainPool(HTTPConnectionPool):
+        ConnectionCls = Plain
+
+    class SecurePool(HTTPSConnectionPool):
+        ConnectionCls = Secure
+
+    pools = {"http": PlainPool, "https": SecurePool}
+
+    class Adapter(HTTPAdapter):
+        def init_poolmanager(self, *args, **kwargs) -> None:
+            super().init_poolmanager(*args, **kwargs)
+            self.poolmanager.pool_classes_by_scheme = pools
+
+        def proxy_manager_for(self, proxy, **proxy_kwargs):
+            known = proxy in self.proxy_manager
+            manager = super().proxy_manager_for(proxy, **proxy_kwargs)
+            # A SOCKS proxy has pools of its own; it keeps them, and the socket timeout.
+            if not known and type(manager) is ProxyManager:
+                manager.pool_classes_by_scheme = pools
+            return manager
+
+    session = requests.Session()
+    adapter = Adapter()
+    session.mount("http://", adapter)
+    session.mount("https://", adapter)
+    return session
+
+
+def _within(timeout: object, left: float) -> object:
+    """`timeout` with no part longer than the `left` seconds of the lookup."""
+    left = max(left, 0.001)
+    if isinstance(timeout, int | float) and not isinstance(timeout, bool):
+        return min(timeout, left)
+    if isinstance(timeout, tuple):
+        return tuple(min(part, left) if isinstance(part, int | float) else part
+                     for part in timeout)
+    return timeout
+
+
+def _real_requests() -> bool:
+    """Whether the post about to be made is `requests`' own: a skill's test may patch
+    `requests.post` or `Session.request`, and is then called as it always was."""
+    return requests.post is requests.api.post and requests.Session.request is _SESSION_REQUEST
+
+
 def _keep_error_body(response) -> None:
     """Read a refusal's body, bounded, before the reply is closed: a caller may read it."""
     if _from_requests(response) and (response.status_code or 0) >= 400:
@@ -455,22 +596,35 @@ def ask_service(*, service_url: str, request_payload: dict, headers: dict[str, s
     url = f"{service_url.rstrip('/')}/v1/knowledge/answer"
     headers = with_service_token(url, headers)
     notice = _CURRENT.get()
+    deadline = _Deadline(_longest(timeout))
     if notice is None:
-        response = _post(url, request_payload, headers, timeout, stream=True)
         try:
-            _keep_error_body(response)
-            response.raise_for_status()
-            return _document(_reply_json(response))
+            response = _post(url, request_payload, headers, timeout, stop=deadline.stopped,
+                             deadline=deadline, stream=True)
+            try:
+                _keep_error_body(response)
+                response.raise_for_status()
+                return _document(_reply_json(response, deadline.stopped))
+            finally:
+                if _from_requests(response):
+                    response.close()
+        except requests.HTTPError:
+            raise
+        except Exception as error:
+            if deadline.expired and not isinstance(error, requests.Timeout):
+                # The connection was shut under the read: say what happened.
+                raise requests.Timeout("the knowledge service took too long") from error
+            raise
         finally:
-            if _from_requests(response):
-                response.close()
+            deadline.close()
     events: queue.Queue = queue.Queue()
     stop = threading.Event()
     held: list = []  # the replies being read, for waking a read that nobody waits for
     worker = threading.Thread(
         target=contextvars.copy_context().run,
         args=(_read_into, events, url, request_payload,
-              {**headers, "Accept": f"{NDJSON}, application/json"}, timeout, stop, held),
+              {**headers, "Accept": f"{NDJSON}, application/json"}, timeout, stop, held,
+              deadline),
         name="knowledge-stream", daemon=True)
     worker.start()
     answered = False
@@ -481,6 +635,7 @@ def ask_service(*, service_url: str, request_payload: dict, headers: dict[str, s
     finally:
         stop.set()
         if not answered and worker.is_alive():
+            deadline.expire()
             for response in list(held):
                 _interrupt(response)
 
@@ -506,7 +661,8 @@ def _interrupt(response) -> None:
 
 
 def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: dict[str, str],
-               timeout: float, stop: threading.Event, held: list) -> None:
+               timeout: float, stop: threading.Event, held: list,
+               deadline: _Deadline | None = None) -> None:
     """Read the reply on its own thread: ("source", event), then ("answer", doc) or ("raise", exc).
 
     The caller's thread is the one that speaks, so the post may block for as long as it
@@ -515,7 +671,7 @@ def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: di
     """
     try:
         response = _post(url, request_payload, headers, timeout, stop=stop, held=held,
-                         stream=True)
+                         deadline=deadline, stream=True)
         with response:
             held.append(response)
             if stop.is_set():  # the caller gave up while the headers came
@@ -541,14 +697,24 @@ def _read_into(events: queue.Queue, url: str, request_payload: dict, headers: di
                     return
                 # Any other kind is an event a later service sends and this kit does not
                 # know: it is skipped, so a new event never costs an older kit its answer.
+        if deadline is not None and deadline.expired:
+            raise requests.Timeout("the knowledge service took too long")
         events.put(("raise", ValueError(
             "the knowledge service ended its stream without an answer")))
     except BaseException as error:  # noqa: BLE001 - whatever happened is the caller's to raise
+        if (deadline is not None and deadline.expired and isinstance(error, Exception)
+                and not isinstance(error, requests.HTTPError | requests.Timeout)):
+            # The deadline shut the connection under the read: that is what happened.
+            timed_out = requests.Timeout("the knowledge service took too long")
+            timed_out.__cause__ = error
+            error = timed_out
         events.put(("raise", error))
     finally:
         # Each reply refers to its request, that to the hook, and the hook to this list.
         # The caller walks a copy of it, so emptying it here cannot disturb that.
         held.clear()
+        if deadline is not None:
+            deadline.close()
 
 
 def _bound_redirect(response, stop: threading.Event | None = None,
@@ -579,7 +745,7 @@ def _bound_redirect(response, stop: threading.Event | None = None,
 def _redirect_hooks(stop: threading.Event | None = None, held: list | None = None) -> dict:
     """The hook for the post about to be made, if that is `requests`' own: a patched
     `requests.post` or `Session.request` is called with the arguments it always had."""
-    if requests.post is requests.api.post and requests.Session.request is _SESSION_REQUEST:
+    if _real_requests():
         def bound(response, **_: object) -> None:
             _bound_redirect(response, stop, held)
 
@@ -588,19 +754,34 @@ def _redirect_hooks(stop: threading.Event | None = None, held: list | None = Non
 
 
 def _post(url: str, request_payload: dict, headers: dict[str, str], timeout: float, *,
-          stop: threading.Event | None = None, held: list | None = None, **options):
-    """One POST, and one more after a 401 if the token file now holds another token."""
+          stop: threading.Event | None = None, held: list | None = None,
+          deadline: _Deadline | None = None, **options):
+    """One POST, and one more after a 401 if the token file now holds another token.
+
+    With a `deadline`, and `requests` not patched, both go through a session whose
+    connections the deadline can shut, and no wait of either is longer than the time left.
+    """
     timeout = _transport_timeout(timeout)
     options.update(_redirect_hooks(stop, held))
-    response = requests.post(url, json=request_payload, headers=headers, timeout=timeout,
-                             **options)
+    watched = deadline is not None and _real_requests()
+
+    def send(sent: dict[str, str]):
+        if deadline is not None and deadline.expired:
+            raise requests.Timeout("the knowledge service took too long")
+        if not watched:
+            return requests.post(url, json=request_payload, headers=sent, timeout=timeout,
+                                 **options)
+        return deadline.session().post(url, json=request_payload, headers=sent,
+                                       timeout=_within(timeout, deadline.left()), **options)
+
+    response = send(headers)
     fresh = retry_headers(url, headers, getattr(response, "status_code", None))
     if fresh is None:
         return response
     close = getattr(response, "close", None)
     if callable(close):
         close()
-    return requests.post(url, json=request_payload, headers=fresh, timeout=timeout, **options)
+    return send(fresh)
 
 
 def _wait_and_tell(events: queue.Queue, notice: LookupNotice, lang: str | None,

@@ -1,3 +1,22 @@
+## 2026-12-14 — one total deadline per knowledge lookup
+
+The owner decided to fix the residual of the CodeRabbit finding on #88 ([thread](https://github.com/thalovant/thalovant-skillkit/pull/88#discussion_r4822139168)).
+
+- `knowledge._Deadline` keeps a duplicate of every socket the lookup opens. `_watched_session` makes the duplicate in the connection's `_new_conn`, before a proxy's CONNECT and the TLS handshake, for direct connections and for an HTTP(S) proxy. A timer shuts the duplicates when the time is up, which ends the TCP connection under every layer. `_within` caps every socket wait at the time left.
+- `ask_service` uses it on both paths. Without a notice, an error caused by the shut connection is raised as `requests.Timeout`. With a notice, the reader turns such an error into `requests.Timeout`, and the caller expires the deadline when it gives up. `_post` sends no retry after a late 401, and no request at all once the time is up.
+- Unchanged: a test that patches `requests.post` or `Session.request` is called as before. `MAX_LOOKUP_SECONDS` and `_longest` are as before.
+- Limits: resolving the host's address cannot be interrupted. A SOCKS proxy keeps its own pools and only the socket timeout.
+
+Tests in `test/test_blocked_lookup.py`:
+- every dripping case now runs with and without a notice;
+- `test_headers_sent_a_byte_at_a_time_end_at_the_deadline` (slow-header server);
+- `test_a_lookup_through_a_stalling_https_proxy_ends_at_the_deadline` (a CONNECT answered a byte at a time, and a tunnel that never answers the TLS handshake);
+- `test_a_lookup_without_a_notice_has_a_total_deadline_too`, `test_nothing_is_sent_once_the_lookup_is_out_of_time`, `test_no_wait_is_longer_than_the_time_left`, `test_the_timers_of_finished_lookups_do_not_linger`.
+
+Against `main`'s `knowledge.py`, 7 of the new header, proxy and no-notice tests fail. Verification: see the pull request.
+
+AI use: Claude Opus 5.5 (`claude-opus-5-5`) wrote the change, the tests and these notes. Oversight: the owner decided the fix; review in the pull request, not merged or published by the agent.
+
 ## 2026-12-08 — 0.44.0, shared helpers and the connection gate
 
 Release of what #89 and #90 merged under "Unreleased": the shared helpers (`outside_text`, `own_lines`, `place`, `turn`, `joining`, `cadence`, `spoken`, `settings_store`, `cards`) and the connection gate with the rest of the repeats (`principal`, `direct_http`, `second_chance`, `schedule`, `request_location`), and the change to `service_auth` (below and in the changelog). The version is raised in `version.py`, `pyproject.toml`, `uv.lock` (the package's own entry only), the README and reference install pins, and QUICK_FACTS. No skill uses the new modules yet.

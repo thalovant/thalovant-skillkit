@@ -1,3 +1,7 @@
+## 2026-12-14 — fixed: a knowledge lookup could outlive its deadline
+
+`knowledge.ask_service` ([knowledge.py](thalovant_skillkit/knowledge.py)) could not interrupt a reader while the reply's headers were arriving or behind an HTTPS proxy, and a lookup without a notice had no total deadline. Both paths now have one (`_Deadline`, `_watched_session`); tests in [test_blocked_lookup.py](test/test_blocked_lookup.py). Still open: resolving the host's address is not interruptible, and a SOCKS proxy keeps only the socket timeout.
+
 ## 2026-12-08 — questions and answers (0.43.1), known limits
 
 - The words of refusal that keep a misheard choice from being taken ("not", "pas") are read from each language's "no" lines ([answers.py](thalovant_skillkit/answers.py) `_refusals`), not written by a speaker of the language. A few are plain words: Spanish "frio", Portuguese "nada", French "perdu", Arabic "ما", Swahili "la" and "si", Aragonese "cosa". Such a word does not refuse a choice that holds it or a word close to it ("A sangre fría", "Nadal"), but a misheard answer that holds one the choice does not is asked again instead of taken. Only words of two letters or more count; in Chinese and Japanese only a refusal at the start of the reply counts.

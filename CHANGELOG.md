@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **`knowledge.ask_service` has one total deadline per lookup, with or without a notice.** The deadline is 60 seconds (`MAX_LOOKUP_SECONDS`), or a longer number the caller gave, up to an hour. It covers connecting, an HTTPS proxy's tunnel, the TLS handshake, the headers and the body.
+  - Before, a lookup with a notice could outlive it while the headers came a byte at a time, or through an HTTPS proxy. A lookup without a notice had no total deadline at all.
+  - Every connection the lookup opens is handed to a timer as soon as its socket exists, and shut when the time is up. No socket wait is longer than the time left. A late 401 retry or redirect is not sent.
+  - A lookup without a notice that runs out raises `requests.Timeout`, where it could wait for as long as a server dripped bytes.
+  - Not covered: resolving the host's address, and a SOCKS proxy.
+  - Found by CodeRabbit on #88.
+
 ## 0.44.0 (2026-12-08)
 
 Shared helpers that the skills had each written, and the connection gate four of them copied, from #89 and #90 and the independent reviews of each. Only new modules are added and one existing module, `service_auth`, changes; nothing existing is removed or renamed, and no signature changes. The new modules are not yet used by any skill: a skill can require them only once the runtime images carry 0.44.0.
