@@ -17,6 +17,20 @@ Against `main`'s `knowledge.py`, 7 of the new header, proxy and no-notice tests 
 
 AI use: Claude Opus 5.5 (`claude-opus-5-5`) wrote the change, the tests and these notes. Oversight: the owner decided the fix; review in the pull request, not merged or published by the agent.
 
+## 2026-12-14 — CodeRabbit sweep of #88 to #94: three follow-ups fixed
+
+A sweep of every CodeRabbit comment on this week's pull requests (#88, #89, #91, #92, #94). Of 60 threads, 54 were fixed in their pull request or by the next one (#91's twelve by #92), and these were still open on `main`:
+
+- Fixed: a number cut from its multiplier ("10 万"), `_inside_a_number` in `thalovant_skillkit/outside_text.py` ([#89 thread](https://github.com/thalovant/thalovant-skillkit/pull/89#discussion_r4835039094)).
+- Fixed: `_shortened` read past the window ([#89 thread](https://github.com/thalovant/thalovant-skillkit/pull/89#discussion_r4835039112)); the rule chosen for a token crossing the window is to judge it by its part inside the window plus one character, so a run of letters is still cut and never read whole.
+- Fixed: `place._packaged()` followed `OVOS_DEFAULT_CONFIG` ([#89 thread](https://github.com/thalovant/thalovant-skillkit/pull/89#discussion_r4835039128)).
+- Left open, for the owner: slot values lose their punctuation (`10:30` becomes `10 30`, `own_lines.restate`; [#89 thread](https://github.com/thalovant/thalovant-skillkit/pull/89#discussion_r4835039120)). Mapping the capture back to the original input changes `message.data` for every skill that uses own lines, in every language, so it needs its own change. And a lookup with a notice can still outlive its deadline while the reply's headers arrive or behind an HTTPS proxy, and one without a notice has no total deadline (`knowledge.py`; [#88 thread](https://github.com/thalovant/thalovant-skillkit/pull/88#discussion_r4822139168)); every blocked read is still bounded by `_transport_timeout`.
+- Not taken (as recorded in #92): silencing a question for its own triggering utterance ([#91 thread](https://github.com/thalovant/thalovant-skillkit/pull/91#discussion_r4834185421)), see AUDIT.md (0.43.1 known limits).
+
+Tests: `test_a_number_is_not_cut_from_its_multiplier`, `test_a_huge_run_without_a_break_is_not_read_past_the_window` and `test_the_placeholder_is_read_from_the_package_not_the_overridden_default` in `test/test_shared_helpers.py`. Verification: see the pull request.
+
+AI use: Claude Opus 5.5 (`claude-opus-5-5`) checked each thread against `main` with probes, wrote the three fixes, the tests and these notes. Oversight: the owner asked for the sweep; review in the pull request, not merged by the agent.
+
 ## 2026-12-08 — 0.44.0, shared helpers and the connection gate
 
 Release of what #89 and #90 merged under "Unreleased": the shared helpers (`outside_text`, `own_lines`, `place`, `turn`, `joining`, `cadence`, `spoken`, `settings_store`, `cards`) and the connection gate with the rest of the repeats (`principal`, `direct_http`, `second_chance`, `schedule`, `request_location`), and the change to `service_auth` (below and in the changelog). The version is raised in `version.py`, `pyproject.toml`, `uv.lock` (the package's own entry only), the README and reference install pins, and QUICK_FACTS. No skill uses the new modules yet.
@@ -461,7 +475,6 @@ AI model Claude Opus 5.5 (`claude-opus-5-5`) in Claude Code made the change, the
 - The entry below had 26 tests, a green suite and a stale 0.18.0 remark; corrected.
 - **Verification:** `test/test_display.py` 32 passed, the whole suite 691 passed with `[testing]`, `ruff check` clean; CI on the push is the proof for 3.10/3.12/3.14.
 - **Transparency Report:** AI model Claude Fable 5.1 (`claude-fable-5-1`) in Claude Code applied the three fixes and resolved the threads. No human review before the push.
-
 
 ## 2026-11-04 display cards for a satellite with a screen
 

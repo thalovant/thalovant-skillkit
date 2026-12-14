@@ -618,7 +618,9 @@ def ask_service(*, service_url: str, request_payload: dict, headers: dict[str, s
         finally:
             deadline.close()
     events: queue.Queue = queue.Queue()
-    stop = threading.Event()
+    # One flag for "nobody waits any more", whether the caller gave up first or the
+    # deadline's timer did: a redirect read as the timer fires is then never followed.
+    stop = deadline.stopped
     held: list = []  # the replies being read, for waking a read that nobody waits for
     worker = threading.Thread(
         target=contextvars.copy_context().run,

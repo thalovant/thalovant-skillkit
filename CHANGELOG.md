@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+Fixes from a sweep of the CodeRabbit threads left open on #88 to #94 (2026-12-07 to 2026-12-14).
+
+- **`outside_text.speakable_long` no longer cuts a number from its multiplier.** "価格は 10 万円です" with a limit of 8 gave "価格は 10…", which reads as ten instead of 100,000; a gap between a number and 十, 百, 千, 万, 萬, 亿, 億 or 兆 is now no place to cut, as a gap between digit groups already was.
+- **`speakable_long` reads nothing past `MAX_LONG_TEXT` characters.** `_shortened` scanned the whole of a run with no break (4,000,000 letters took about 0.6 s here, against 2 ms now); it now looks at the window and the character after it, so a token that crosses the window is judged by what of it is inside. Output is unchanged.
+- **`place` reads the placeholder location from the `mycroft.conf` inside `ovos-config`,** not from `ovos_config.locations.DEFAULT_CONFIG`, which follows `OVOS_DEFAULT_CONFIG`. The satellite installer points that variable at a file holding the real location, so the real location was taken for the placeholder and dropped.
+
 - **`knowledge.ask_service` has one total deadline per lookup, with or without a notice.** The deadline is 60 seconds (`MAX_LOOKUP_SECONDS`), or a longer number the caller gave, up to an hour. It covers connecting, an HTTPS proxy's tunnel, the TLS handshake, the headers and the body.
   - Before, a lookup with a notice could outlive it while the headers came a byte at a time, or through an HTTPS proxy. A lookup without a notice had no total deadline at all.
   - Every connection the lookup opens is handed to a timer as soon as its socket exists, and shut when the time is up. No socket wait is longer than the time left. A late 401 retry or redirect is not sent.
@@ -86,7 +92,6 @@ Fixes to the question helpers of 0.43.0, from two independent reviews and the Co
 
 - The connector spec's shared speech vectors still run only where the spec is installed, and are skipped otherwise, as before. The one case where the kit is stricter than the spec (an address with a noncharacter between its parts) is listed in the test with the kit's answer.
 - The new tests run under the lock file's dependencies and under the hub runtimes' pins (`ovos-number-parser` 0.31.8a1, `ovos-date-parser` 0.41.6a4).
-
 
 ## 0.43.0
 
