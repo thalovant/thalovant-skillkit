@@ -673,7 +673,7 @@ None of them redacts secrets.
 
 ### A skill's own lines: `own_lines`
 
-Padatious cannot read a slotted line in Japanese, Chinese or Thai, or where a case ending is written onto the name. `restate(utterance, lang, locale_dir)`, `match`, `restate_message`, `match_message`, `as_intent(message, found)`, `phrasings`, `gated(lang)` and `wordless(lang)` read the sentence against the skill's own `.intent` lines and `.blacklist` files. `locale_dir` is the skill's. Where words are written without spaces, a space a recogniser put between two of their letters is ignored, and one beside a Latin name is kept ("播放 Bohemian Rhapsody" gives `Bohemian Rhapsody`). Turkish and Azerbaijani capitals fold as those languages write them ("IŞIĞINI" is "ışığını"). A line with more than four slots, and a sentence over 500 characters, are not read. Of two lines that spell out as much, the first (by file name, then line) wins.
+Padatious cannot read a slotted line in Japanese, Chinese or Thai, or where a case ending is written onto the name. `restate(utterance, lang, locale_dir)`, `match`, `restate_message`, `match_message`, `as_intent(message, found)`, `phrasings`, `gated(lang)` and `wordless(lang)` read the sentence against the skill's own `.intent` lines and `.blacklist` files. `locale_dir` is the skill's. Where words are written without spaces, a space a recogniser put between two of their letters is ignored, and one beside a Latin name is kept ("播放 Bohemian Rhapsody" gives `Bohemian Rhapsody`). Turkish and Azerbaijani capitals fold as those languages write them ("IŞIĞINI" is "ışığını"). The lines are matched on a folded view without punctuation, but each slot's value is read back from what was said: its case, its letters ("Straße") and the punctuation inside it ("10:30", "22.5", "AC/DC") are kept, runs of spaces become one, and punctuation around the slot ("“晴天”") is left out (since 0.45.0; before, "10:30" came back as "10 30", or "1030" in Chinese and Japanese). `restate_message` takes the values from a later phrasing that the same line reads with the same words but more punctuation, as ovos-core sends the normalised sentence first. A line with more than four slots, and a sentence over 500 characters, are not read. Of two lines that spell out as much, the first (by file name, then line) wins.
 
 ### Where the speaker is: `place`
 
@@ -940,7 +940,7 @@ without the words; nothing is flagged for you. `FakeBus` does not dispatch, so a
 test of `ask.Asker` calls `asker.heard(message)` itself and passes `timer=` to
 fire reminders by hand.
 
-Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.44.0"`;
+Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.45.0"`;
 this selects the OVOScope prerelease test stack. The old `[skill]` and `[fleet]`
 extras are empty compatibility
 names: their dependencies are already included in the base install.

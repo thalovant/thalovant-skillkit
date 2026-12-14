@@ -1,3 +1,16 @@
+## 2026-12-14 — 0.45.0, `own_lines` slot values keep their punctuation
+
+The owner decided to fix the CodeRabbit finding left open on #89 ([thread](https://github.com/thalovant/thalovant-skillkit/pull/89#discussion_r4835039120)): a slot read from the folded view lost its punctuation ("10:30" gave "10 30", "1030" in Chinese and Japanese).
+
+- `own_lines._traced` builds the view `words` and `_squeezed` build, a character at a time, and records for each character the span of the NFKC input it came from; `_as_written` reads a slot back from that span. `restate` uses it for every slot. The old case-kept view (`plain`) is gone, and with it the fallback to the folded value when folding changed the length ("Straße" gave "strasse").
+- `restate_message` prefers a later phrasing the same line reads with the same words and more punctuation.
+- Skills checked (read only, `main` of each): coming-soon, date-time, home, news, on-this-day and weather match their own lines with their own copy of `own_lines`, and timer reads its lines itself; none imports the kit's module, so none changes with this release. Of their slot readers, weather strips `?.!,` and folds the location, news folds the provider name (`fold_words`), coming-soon matches `subject` with its own patterns, on-this-day reads the utterance, and date-time and home only ask whether a line matched; none compares a value with a stripped form, so adopting this module would not break them.
+- Version 0.45.0 in `version.py`, `pyproject.toml`, `uv.lock` (the package's own entry), README and reference install pins, QUICK_FACTS. Not published.
+
+Tests in `test/test_shared_helpers.py`: `test_a_slot_keeps_its_punctuation_in_every_language` (zh-CN, zh-TW, ja, ko, th, tr, az, hu, fi, et, eu), `test_punctuation_inside_a_name_is_kept_and_around_it_is_not`, `test_the_view_the_lines_match_is_unchanged`, `test_a_later_phrasing_with_the_punctuation_gives_the_value`; `test_a_name_whose_folding_changes_its_length_is_read_as_written` replaces the "strasse" test. Verification: see the pull request.
+
+AI use: Claude Opus 5.5 (`claude-opus-5-5`) wrote the change, the tests, the version bump and these notes, and read the skills. Oversight: the owner decided the fix; review in the pull request, not merged or published by the agent.
+
 ## 2026-12-08 — 0.44.0, shared helpers and the connection gate
 
 Release of what #89 and #90 merged under "Unreleased": the shared helpers (`outside_text`, `own_lines`, `place`, `turn`, `joining`, `cadence`, `spoken`, `settings_store`, `cards`) and the connection gate with the rest of the repeats (`principal`, `direct_http`, `second_chance`, `schedule`, `request_location`), and the change to `service_auth` (below and in the changelog). The version is raised in `version.py`, `pyproject.toml`, `uv.lock` (the package's own entry only), the README and reference install pins, and QUICK_FACTS. No skill uses the new modules yet.

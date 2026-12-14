@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.45.0 (2026-12-14)
+
+### Changed for existing callers
+
+- **`own_lines` slot values keep their punctuation, in every language.** `restate`, `match`, `restate_message`, `match_message` and `as_intent` read each slot's value back from what was said. They no longer read it from the folded view the lines are matched on. "10:30" stays "10:30" instead of "10 30", or "1030" in Chinese and Japanese. "22.5", "AC/DC", "C++" and "Guns N' Roses" are kept too.
+  - A name whose folding changes its length keeps its case and letters: "Straße", not "strasse".
+  - Unchanged: runs of spaces become one; where words are written without spaces, a space between two such letters is dropped ("周 杰伦" gives "周杰伦"); punctuation around the slot is not part of it.
+  - Which line matches is unchanged: the lines are read on the same view as before, and a test checks that the new trace builds that view exactly.
+  - `restate_message` takes the values from a later phrasing when the same line reads the same words there with more punctuation. ovos-core sends the normalised sentence first.
+  - Who is affected: a skill that calls the kit's `own_lines` and compares a slot value with a stripped form. No skill calls it today: coming-soon, date-time, home, news, on-this-day and weather each keep their own copy of the module.
+  - Found by CodeRabbit on #89.
+
 ## 0.44.0 (2026-12-08)
 
 Shared helpers that the skills had each written, and the connection gate four of them copied, from #89 and #90 and the independent reviews of each. Only new modules are added and one existing module, `service_auth`, changes; nothing existing is removed or renamed, and no signature changes. The new modules are not yet used by any skill: a skill can require them only once the runtime images carry 0.44.0.

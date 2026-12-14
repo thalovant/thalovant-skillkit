@@ -801,9 +801,91 @@ def test_a_dotted_capital_i_keeps_the_name_as_written_elsewhere_too(spaced):
     assert found.slots == {"city": "\u0130stanbulin"}
 
 
-def test_a_name_whose_folding_changes_its_length_is_read_folded(spaced):
+def test_a_name_whose_folding_changes_its_length_is_read_as_written(spaced):
+    """Before 0.45.0 such a name came back folded ("strasse"): the case-kept view
+    no longer lined up with the folded one."""
     found = own_lines.restate("Straße hava durumu nasıl", "tr-TR", spaced)
-    assert found.slots == {"city": "strasse"}
+    assert found.slots == {"city": "Straße"}
+
+
+@pytest.fixture()
+def timed(tmp_path: Path) -> Path:
+    """One line with a slot per gated language, in the language's own word order."""
+    lines = {
+        "zh-CN": "{time} 提醒我\n播放 {song}\n",
+        "zh-TW": "{time} 提醒我\n",
+        "ja-JP": "{time} に起こして\n{song} を再生\n",
+        "ko-KR": "{time} 에 깨워 줘\n",
+        "th-TH": "ปลุกฉัน ตอน {time} นะ\n",
+        "tr-TR": "{time} için alarm kur\n",
+        "az-AZ": "{time} üçün zəngli saat qur\n",
+        "hu-HU": "ébressz fel {time} órakor\n",
+        "fi-FI": "herätä minut {time} aamulla\n",
+        "et-EE": "ärata mind {time} hommikul\n",
+        "eu-ES": "esnatu nazazu {time} etan\n",
+    }
+    for lang, text in lines.items():
+        folder = tmp_path / lang
+        folder.mkdir()
+        (folder / "alarm.intent").write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize("lang,said,expected", [
+    ("zh-CN", "10:30提醒我", "10:30"),
+    ("zh-CN", "10：30提醒我", "10:30"),  # a full-width colon is NFKC's ":"
+    ("zh-TW", "22.5提醒我", "22.5"),
+    ("ja-JP", "7:45に起こして", "7:45"),
+    ("ko-KR", "10:30에 깨워 줘", "10:30"),
+    ("th-TH", "ปลุกฉันตอน 10:30 นะ", "10:30"),
+    ("tr-TR", "10:30 için alarm kur", "10:30"),
+    ("az-AZ", "10:30 üçün zəngli saat qur", "10:30"),
+    ("hu-HU", "ébressz fel 6:30 órakor", "6:30"),
+    ("fi-FI", "herätä minut 6.30 aamulla", "6.30"),
+    ("et-EE", "ärata mind 6:30 hommikul", "6:30"),
+    ("eu-ES", "esnatu nazazu 6:30 etan", "6:30"),
+])
+def test_a_slot_keeps_its_punctuation_in_every_language(timed, lang, said, expected):
+    """CodeRabbit on #89: "10:30" came back as "10 30" ("1030" in Chinese and Japanese)."""
+    found = own_lines.restate(said, lang, timed)
+    assert found is not None, said
+    assert found.slots == {"time": expected}
+    assert expected in found.sentence
+
+
+@pytest.mark.parametrize("said,expected", [
+    ("播放AC/DC", "AC/DC"),
+    ("播放 C++ 教程", "C++ 教程"),
+    ("播放 Guns N' Roses", "Guns N' Roses"),
+    ("播放 周 杰伦", "周杰伦"),
+    ("播放 “晴天”", "晴天"),  # quotes around the slot are not in it
+])
+def test_punctuation_inside_a_name_is_kept_and_around_it_is_not(timed, said, expected):
+    assert own_lines.restate(said, "zh-CN", timed).slots == {"song": expected}
+
+
+def test_the_view_the_lines_match_is_unchanged():
+    """The trace builds the same view `words` and `_squeezed` do, so no line matches differently."""
+    samples = ["10:30提醒我", "SALONUN IŞIĞINI AÇ", "Straße  hava,durumu", "播放 周 杰伦",
+               "ปลุกฉันตอน 10:30 นะ", "İstanbul’un havası", "ｱｲｳ 123", "  a -- b  ", "ﬁne", ""]
+    for lang in ("zh-CN", "ja-JP", "tr-TR", "th-TH", "ko-KR", "fi-FI", "az-AZ"):
+        for said in samples:
+            source, view, traced = own_lines._traced(said, lang)
+            expected = own_lines.words(said, lang)
+            if own_lines.wordless(lang):
+                expected = own_lines._squeezed(expected)
+            assert view == expected, (lang, said)
+            assert len(traced) == len(view)
+
+
+def test_a_later_phrasing_with_the_punctuation_gives_the_value(timed):
+    """ovos-core sends the normalised sentence first and what was said after it."""
+    message = SimpleNamespace(msg_type="x", data={"utterance": "10 30提醒我",
+                                                  "utterances": ["10 30提醒我", "10:30提醒我"]})
+    found = own_lines.restate_message(message, "zh-CN", timed)
+    assert found.slots == {"time": "10:30"}
+    turned = own_lines.as_intent(message, found)
+    assert turned.data["time"] == "10:30"
 
 
 def test_a_one_word_line_is_left_to_padatious(spaced):

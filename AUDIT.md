@@ -1,3 +1,7 @@
+## 2026-12-14 — fixed in 0.45.0: `own_lines` slot values lost their punctuation
+
+`own_lines.restate` ([own_lines.py](thalovant_skillkit/own_lines.py)) read slot values from the normalised view, so `10:30` gave `10 30` (`1030` in Chinese and Japanese). Values are now read back from the input (`_traced`, `_as_written`). Tests: `test_a_slot_keeps_its_punctuation_in_every_language` and the three after it in [test_shared_helpers.py](test/test_shared_helpers.py).
+
 ## 2026-12-08 — questions and answers (0.43.1), known limits
 
 - The words of refusal that keep a misheard choice from being taken ("not", "pas") are read from each language's "no" lines ([answers.py](thalovant_skillkit/answers.py) `_refusals`), not written by a speaker of the language. A few are plain words: Spanish "frio", Portuguese "nada", French "perdu", Arabic "ما", Swahili "la" and "si", Aragonese "cosa". Such a word does not refuse a choice that holds it or a word close to it ("A sangre fría", "Nadal"), but a misheard answer that holds one the choice does not is asked again instead of taken. Only words of two letters or more count; in Chinese and Japanese only a refusal at the start of the reply counts.
