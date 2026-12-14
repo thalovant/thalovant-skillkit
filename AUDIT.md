@@ -2,6 +2,11 @@
 
 `own_lines.restate` ([own_lines.py](thalovant_skillkit/own_lines.py)) read slot values from the normalised view, so `10:30` gave `10 30` (`1030` in Chinese and Japanese). Values are now read back from the input (`_traced`, `_as_written`). Tests: `test_a_slot_keeps_its_punctuation_in_every_language` and the three after it in [test_shared_helpers.py](test/test_shared_helpers.py).
 
+## 2026-12-14 — CodeRabbit sweep: open findings
+
+- Fixed: `outside_text._inside_a_number` let a cut part a number from its multiplier ("10 万"); `_shortened` read past its window; `place._packaged` followed `OVOS_DEFAULT_CONFIG`. Tests in [test_shared_helpers.py](test/test_shared_helpers.py).
+- Open: `knowledge.ask_service` ([knowledge.py](thalovant_skillkit/knowledge.py)) cannot interrupt a worker while the reply's headers are still arriving, nor through an HTTPS proxy; a lookup without a notice has no total deadline. Each blocked read is bounded by `_transport_timeout` (`MAX_LOOKUP_SECONDS` when the caller gave none).
+
 ## 2026-12-08 — questions and answers (0.43.1), known limits
 
 - The words of refusal that keep a misheard choice from being taken ("not", "pas") are read from each language's "no" lines ([answers.py](thalovant_skillkit/answers.py) `_refusals`), not written by a speaker of the language. A few are plain words: Spanish "frio", Portuguese "nada", French "perdu", Arabic "ما", Swahili "la" and "si", Aragonese "cosa". Such a word does not refuse a choice that holds it or a word close to it ("A sangre fría", "Nadal"), but a misheard answer that holds one the choice does not is asked again instead of taken. Only words of two letters or more count; in Chinese and Japanese only a refusal at the start of the reply counts.
@@ -189,7 +194,6 @@ Every module under `thalovant_skillkit/` was read, with the CodeRabbit threads o
 - Fixed: `_skill_root` in `thalovant_skillkit/display.py` resolved a class argument through its metaclass. Evidence: CI run 41912545035 failed `test/test_display.py::test_the_layout_is_read_beside_the_skills_module` on 3.10, 3.12 and 3.14 (the C `_abc` metaclass has no source file, `inspect.getfile` raised `TypeError`, and `CardError("cannot find the skill's directory")` came out instead of "not found"); locally the test passed only because the `abc` module's directory holds no layout. The class is now resolved when a class is passed.
 - Fixed: the module docstring's two examples called `speak_dialog` / `speak` with `display=`, which those OVOS-signature methods do not accept.
 - Open: `test_the_layout_is_read_beside_the_skills_module` asserts the failure text, not the directory searched; a test that plants a layout beside the fixture skill and reads it would prove the lookup positively.
-
 
 ## 2026-11-04 display cards
 

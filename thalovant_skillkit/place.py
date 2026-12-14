@@ -31,6 +31,7 @@ import logging
 import math
 import os
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -127,12 +128,20 @@ def _point(location: dict) -> tuple[float | None, float | None]:
 
 @lru_cache(maxsize=1)
 def _packaged() -> dict | None:
-    """The location `ovos-config` ships, read from its own default configuration."""
+    """The location `ovos-config` ships, read from the `mycroft.conf` inside the package.
+
+    Not `ovos_config.locations.DEFAULT_CONFIG`: that follows `OVOS_DEFAULT_CONFIG`, which
+    the satellite installer points at a file holding the real location, and the real
+    location would then be taken for the placeholder.
+    """
     try:
-        from ovos_config.locations import DEFAULT_CONFIG
+        import ovos_config
         from ovos_config.models import LocalConf
 
-        packaged = LocalConf(DEFAULT_CONFIG).get("location")
+        shipped = Path(ovos_config.__file__).with_name("mycroft.conf")
+        if not shipped.is_file():
+            return None
+        packaged = LocalConf(str(shipped)).get("location")
     except Exception:  # noqa: BLE001 - an ovos-config laid out differently names no placeholder
         return None
     return dict(packaged) if isinstance(packaged, dict) else None
