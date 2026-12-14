@@ -100,6 +100,53 @@ def _normalise(text: str, folded: bool, lang: str | None = None) -> str:
     return " ".join("".join(kept).split())
 
 
+def _traced(text: str, lang: str | None) -> tuple[str, str, list[tuple[int, int]]]:
+    """The input as written (NFKC), the view `restate` matches, and for each character
+    of the view the span of the input it came from.
+
+    The view is built a character at a time the way `words` and `_squeezed` build it,
+    so a slot found in the view can be read back from the input with its punctuation
+    ("10:30", "22.5", "AC/DC").
+    """
+    source = unicodedata.normalize("NFKC", text or "")
+    chars: list[str] = []
+    spans: list[tuple[int, int]] = []
+    for index, char in enumerate(source):
+        for folded in casefold(char, lang):
+            kept = (folded.isalnum() or folded.isspace()
+                    or unicodedata.category(folded).startswith("M"))
+            chars.append(folded if kept else " ")
+            spans.append((index, index + 1))
+    view: list[str] = []
+    traced: list[tuple[int, int]] = []
+    for char, span in zip(chars, spans, strict=True):
+        if char.isspace():
+            if view and view[-1] != " ":
+                view.append(" ")
+                traced.append(span)
+            continue
+        view.append(char)
+        traced.append(span)
+    if view and view[-1] == " ":
+        view.pop()
+        traced.pop()
+    joined = "".join(view)
+    if wordless(lang):
+        dropped = {found.start() for found in _BETWEEN_NO_SPACE.finditer(joined)}
+        traced = [span for at, span in enumerate(traced) if at not in dropped]
+        joined = "".join(char for at, char in enumerate(joined) if at not in dropped)
+    return source, joined, traced
+
+
+def _as_written(source: str, traced: list[tuple[int, int]], start: int, end: int,
+                lang: str | None) -> str:
+    """What the input says where the view's `start:end` stands: its own letters, case and
+    punctuation, with runs of spaces made one (and, in a language written without
+    spaces, a space a recogniser put between two such letters dropped)."""
+    value = " ".join(source[traced[start][0]:traced[end - 1][1]].split())
+    return _squeezed(value) if wordless(lang) else value
+
+
 def words(text: str, lang: str | None = None) -> str:
     """Case-folded for `lang`, punctuation as space, one space between words."""
     return _normalise(text, folded=True, lang=lang)
@@ -261,20 +308,20 @@ def restate(utterance: str, lang: str, locale_dir: Path | str) -> Restated | Non
     text = words(utterance, lang)
     if len(text) > SAID_MAX:
         return None
-    # The same text with its case kept, for the slot values, when folding
-    # did not change its length ("ß" becomes "ss").
-    plain = _normalise(utterance, folded=False)
     if wordless(lang):
-        text, plain = _squeezed(text), _squeezed(plain)
-    if len(plain) != len(text):
-        plain = text
+        text = _squeezed(text)
+    # Each slot's value is read back from what was said, so "10:30" stays "10:30" and
+    # "Straße" stays "Straße": the view the lines match has neither.
+    source, view, traced = _traced(utterance, lang)
+    if view != text:  # cannot happen today; never read a slot from a misaligned trace
+        source, traced = text, [(at, at + 1) for at in range(len(text))]
     best = None
     for intent, pattern, names, literal, sentence in _patterns(str(locale_dir), lang):
         found = pattern.fullmatch(text)
         if not found or _blacklisted(text, lang, str(locale_dir), intent):
             continue
         if best is None or literal > best[0]:
-            values = [plain[found.start(index):found.end(index)]
+            values = [_as_written(source, traced, found.start(index), found.end(index), lang)
                       for index in range(1, len(names) + 1)]
             best = (literal, intent, dict(zip(names, values, strict=True)), sentence)
     if best is None:
@@ -311,14 +358,32 @@ def phrasings(message) -> list[str]:
 
 
 def restate_message(message, lang: str, locale_dir: Path | str) -> Restated | None:
-    """`restate` for the first phrasing of `message` that one of the lines says."""
+    """`restate` for the first phrasing of `message` that one of the lines says.
+
+    A later phrasing that the same line reads with the same words in each slot, only
+    written with more of their punctuation (ovos-core may send "10 30" first and what
+    was said, "10:30", after it), gives the slot values.
+    """
     if not gated(lang):
         return None
+    best = None
     for said in phrasings(message):
         found = restate(said, lang, locale_dir)
-        if found is not None:
-            return found
-    return None
+        if found is None:
+            continue
+        if best is None:
+            best = found
+        elif (found.intent == best.intent and found.slots.keys() == best.slots.keys()
+              and all(words(found.slots[name], lang) == words(best.slots[name], lang)
+                      for name in found.slots)
+              and _marks(found.slots) > _marks(best.slots)):
+            best = found
+    return best
+
+
+def _marks(slots: dict) -> int:
+    """How many characters of the slot values are neither letters, digits nor spaces."""
+    return sum(not (char.isalnum() or char.isspace()) for value in slots.values() for char in value)
 
 
 def match_message(message, lang: str, locale_dir: Path | str) -> tuple[str, dict] | None:
