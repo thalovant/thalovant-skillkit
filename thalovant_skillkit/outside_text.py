@@ -301,19 +301,28 @@ _GAP = re.compile(r"\s+")
 _TOKEN = re.compile(r"\S*")
 
 
+#: Words that multiply the number before them: "10 万" is 100,000, so it is not cut to "10".
+_MULTIPLIERS = frozenset("\u5341\u767e\u5343\u4e07\u842c\u4ebf\u5104\u5146")
+
+
 def _inside_a_number(text: str, at: int) -> bool:
-    """Whether a cut at `at` parts the groups of a number ("1 000 000")."""
+    """Whether a cut at `at` parts the groups of a number ("1 000 000") or a number from
+    the multiplier that follows it ("10 万")."""
     head, tail = text[max(at - 8, 0):at].rstrip(), text[at:at + 8].lstrip()
-    return head[-1:].isdecimal() and tail[:1].isdecimal()
+    return head[-1:].isdecimal() and (tail[:1].isdecimal() or tail[:1] in _MULTIPLIERS)
 
 
 def _shortened(text: str, room: int) -> str:
     """At most `room` characters of `text`, ending where nothing is parted: at a space,
     between two letters of a script written without spaces, or else after a mark that does
     not stand inside a number. A word of letters alone may be cut. A number, an address or
-    a code is kept whole or left out, because its first half can be another one."""
+    a code is kept whole or left out, because its first half can be another one.
+
+    Nothing past `room + 1` characters is read, so a caller may pass a text of any length:
+    a token that crosses the window is judged by the part of it inside the window."""
     if len(text) <= room:
         return text
+    text = text[:room + 1]  # the window and the character after it: never the rest
     best = 0
     for gap in _GAP.finditer(text, 0, room + 1):
         if not _inside_a_number(text, gap.start()):

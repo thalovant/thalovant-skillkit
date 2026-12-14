@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Fixes from a sweep of the CodeRabbit threads left open on #88 to #94 (2026-12-07 to 2026-12-14).
+
+- **`outside_text.speakable_long` no longer cuts a number from its multiplier.** "価格は 10 万円です" with a limit of 8 gave "価格は 10…", which reads as ten instead of 100,000; a gap between a number and 十, 百, 千, 万, 萬, 亿, 億 or 兆 is now no place to cut, as a gap between digit groups already was.
+- **`speakable_long` reads nothing past `MAX_LONG_TEXT` characters.** `_shortened` scanned the whole of a run with no break (4,000,000 letters took about 0.6 s here, against 2 ms now); it now looks at the window and the character after it, so a token that crosses the window is judged by what of it is inside. Output is unchanged.
+- **`place` reads the placeholder location from the `mycroft.conf` inside `ovos-config`,** not from `ovos_config.locations.DEFAULT_CONFIG`, which follows `OVOS_DEFAULT_CONFIG`. The satellite installer points that variable at a file holding the real location, so the real location was taken for the placeholder and dropped.
+
 ## 0.44.0 (2026-12-08)
 
 Shared helpers that the skills had each written, and the connection gate four of them copied, from #89 and #90 and the independent reviews of each. Only new modules are added and one existing module, `service_auth`, changes; nothing existing is removed or renamed, and no signature changes. The new modules are not yet used by any skill: a skill can require them only once the runtime images carry 0.44.0.

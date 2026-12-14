@@ -193,6 +193,31 @@ def test_text_with_marks_and_no_spaces_is_cut_at_one():
     assert cut == "\u2026" or cut.startswith("total:"), cut[:60]
 
 
+def test_a_number_is_not_cut_from_its_multiplier():
+    """CodeRabbit on #89: "10 万" cut to "10" turned 100,000 into ten."""
+    said = outside_text.speakable_long("価格は 10 万円です", 8, lang="ja-JP")
+    assert "10" not in said, said
+    assert outside_text._inside_a_number("10 万円", 2)
+    assert outside_text._inside_a_number("1 000", 1)
+    assert not outside_text._inside_a_number("10 円", 2)
+
+
+def test_a_huge_run_without_a_break_is_not_read_past_the_window(monkeypatch):
+    """CodeRabbit on #89: `_shortened` scanned the whole run, not the window."""
+    seen = []
+    real = outside_text._TOKEN
+
+    class Spy:
+        def match(self, text, pos=0, *rest):
+            seen.append(len(text))
+            return real.match(text, pos, *rest)
+
+    monkeypatch.setattr(outside_text, "_TOKEN", Spy())
+    said = outside_text.speakable_long("a" * 2_000_000, 100)
+    assert said == "a" * 99 + "\u2026"
+    assert seen and max(seen) <= outside_text.MAX_LONG_TEXT + 1, seen
+
+
 def test_a_long_word_may_still_be_cut_and_so_may_text_without_spaces():
     assert outside_text.speakable_long("supercalifragilistic", 10) == "supercali\u2026"
     assert outside_text.speakable_long("天气很好我们去公园吧" * 5, 12) == (
@@ -656,6 +681,21 @@ def test_a_hub_that_changed_only_its_zone_is_still_no_place(hub):
     assert place.locations_of(stamped) == []
     assert _zone(stamped) == "Europe/Paris" and _zone({}) == "Europe/Paris"
     assert _zone({}, setting="Asia/Tokyo") == "Asia/Tokyo"
+
+
+def test_the_placeholder_is_read_from_the_package_not_the_overridden_default(tmp_path, monkeypatch):
+    """CodeRabbit on #89: `OVOS_DEFAULT_CONFIG` (set by the satellite installer) holds the
+    real location; it must not be taken for the placeholder."""
+    import ovos_config.locations
+
+    tokyo = {"coordinate": {"latitude": 35.68, "longitude": 139.69},
+             "timezone": {"code": "Asia/Tokyo"}}
+    custom = tmp_path / "mycroft.conf"
+    custom.write_text(json.dumps({"location": tokyo}), encoding="utf-8")
+    monkeypatch.setattr(ovos_config.locations, "DEFAULT_CONFIG", str(custom))
+    shipped = place._packaged()
+    assert shipped and shipped["coordinate"]["latitude"] == pytest.approx(38.971669)
+    assert not place.is_packaged_location(tokyo)
 
 
 def test_the_placeholder_is_one_point_not_a_region(hub):

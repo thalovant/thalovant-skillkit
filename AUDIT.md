@@ -1,3 +1,9 @@
+## 2026-12-14 — CodeRabbit sweep: open findings
+
+- Fixed: `outside_text._inside_a_number` let a cut part a number from its multiplier ("10 万"); `_shortened` read past its window; `place._packaged` followed `OVOS_DEFAULT_CONFIG`. Tests in [test_shared_helpers.py](test/test_shared_helpers.py).
+- Open: `own_lines.restate` ([own_lines.py](thalovant_skillkit/own_lines.py)) returns slot values from the normalised text, so punctuation inside a slot becomes a space (`10:30` gives `10 30`; in Chinese and Japanese `1030`). A fix maps capture spans back to the input and changes `message.data` for every skill on own lines.
+- Open: `knowledge.ask_service` ([knowledge.py](thalovant_skillkit/knowledge.py)) cannot interrupt a worker while the reply's headers are still arriving, nor through an HTTPS proxy; a lookup without a notice has no total deadline. Each blocked read is bounded by `_transport_timeout` (`MAX_LOOKUP_SECONDS` when the caller gave none).
+
 ## 2026-12-08 — questions and answers (0.43.1), known limits
 
 - The words of refusal that keep a misheard choice from being taken ("not", "pas") are read from each language's "no" lines ([answers.py](thalovant_skillkit/answers.py) `_refusals`), not written by a speaker of the language. A few are plain words: Spanish "frio", Portuguese "nada", French "perdu", Arabic "ما", Swahili "la" and "si", Aragonese "cosa". Such a word does not refuse a choice that holds it or a word close to it ("A sangre fría", "Nadal"), but a misheard answer that holds one the choice does not is asked again instead of taken. Only words of two letters or more count; in Chinese and Japanese only a refusal at the start of the reply counts.
