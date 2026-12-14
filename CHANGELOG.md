@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **`knowledge.ask_service` has one total deadline per lookup, with or without a notice.** The deadline is 60 seconds (`MAX_LOOKUP_SECONDS`), or a longer number the caller gave, up to an hour. It covers connecting, an HTTPS proxy's tunnel, the TLS handshake, the headers and the body.
+  - Before, a lookup with a notice could outlive it while the headers came a byte at a time, or through an HTTPS proxy. A lookup without a notice had no total deadline at all.
+  - Every connection the lookup opens is handed to a timer as soon as its socket exists, and shut when the time is up. No socket wait is longer than the time left. A late 401 retry or redirect is not sent.
+  - A lookup without a notice that runs out raises `requests.Timeout`, where it could wait for as long as a server dripped bytes.
+  - Not covered: resolving the host's address, and a SOCKS proxy.
+  - Found by CodeRabbit on #88.
+
 ## 0.45.0 (2026-12-14)
 
 ### Changed for existing callers

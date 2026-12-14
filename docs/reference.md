@@ -1151,13 +1151,17 @@ raising what `requests` raises, and `ValueError` for a reply over 2 MiB, the
 body of a redirect included. A
 `timeout` of `None` (or a pair holding one) is given to `requests` as 60 seconds,
 so a service that stops sending cannot hold the call for good. That limit is for
-each read: one that sends a byte at a time can hold it far longer, and a lookup
-without a notice has no total deadline. Inside a
-`lookup_notice` the whole lookup ends after 60 seconds, or a longer number you
-gave, up to an hour (`requests.Timeout`); the thread reading the reply is then
-woken and closes it, also while the body comes a byte at a time, though not while
-the headers are still arriving, nor through an HTTPS proxy (TLS inside TLS). Such
-a lookup asks for the stream and tells the visitor what is happening:
+each read. The whole lookup, with or without a notice, has one total deadline:
+60 seconds, or a longer number you gave, up to an hour (`requests.Timeout`). It
+covers connecting, a proxy's tunnel, the TLS handshake (TLS inside a proxy's TLS
+too), the status line and headers, and the body, also when a server sends them a
+byte at a time: every connection the lookup opens is shut when the time is up,
+and no socket wait is longer than the time left. A 401 or a redirect that arrives
+after it is not followed. Two limits: looking up the host's address cannot be cut
+short, and a SOCKS proxy keeps only the socket timeout. A `requests.post` or
+`Session.request` patched by a test is called as before, without the deadline's
+session. Inside a `lookup_notice` the thread reading the reply is woken and closes
+it. Such a lookup asks for the stream and tells the visitor what is happening:
 
 | What the service says | What the visitor hears |
 |---|---|

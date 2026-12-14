@@ -1,3 +1,7 @@
+## 2026-12-14 — fixed: a knowledge lookup could outlive its deadline
+
+`knowledge.ask_service` ([knowledge.py](thalovant_skillkit/knowledge.py)) could not interrupt a reader while the reply's headers were arriving or behind an HTTPS proxy, and a lookup without a notice had no total deadline. Both paths now have one (`_Deadline`, `_watched_session`); tests in [test_blocked_lookup.py](test/test_blocked_lookup.py). Still open: resolving the host's address is not interruptible, and a SOCKS proxy keeps only the socket timeout.
+
 ## 2026-12-14 — fixed in 0.45.0: `own_lines` slot values lost their punctuation
 
 `own_lines.restate` ([own_lines.py](thalovant_skillkit/own_lines.py)) read slot values from the normalised view, so `10:30` gave `10 30` (`1030` in Chinese and Japanese). Values are now read back from the input (`_traced`, `_as_written`). Tests: `test_a_slot_keeps_its_punctuation_in_every_language` and the three after it in [test_shared_helpers.py](test/test_shared_helpers.py).
@@ -5,7 +9,6 @@
 ## 2026-12-14 — CodeRabbit sweep: open findings
 
 - Fixed: `outside_text._inside_a_number` let a cut part a number from its multiplier ("10 万"); `_shortened` read past its window; `place._packaged` followed `OVOS_DEFAULT_CONFIG`. Tests in [test_shared_helpers.py](test/test_shared_helpers.py).
-- Open: `knowledge.ask_service` ([knowledge.py](thalovant_skillkit/knowledge.py)) cannot interrupt a worker while the reply's headers are still arriving, nor through an HTTPS proxy; a lookup without a notice has no total deadline. Each blocked read is bounded by `_transport_timeout` (`MAX_LOOKUP_SECONDS` when the caller gave none).
 
 ## 2026-12-08 — questions and answers (0.43.1), known limits
 
