@@ -1372,7 +1372,7 @@ router --thalovant.connector.response {request_id, origin, response_type, ...}--
 ```
 
 ```python
-from thalovant_skillkit.connector import ANSWER, HUB_ERROR, UNROUTED, ConnectorLink
+from thalovant_skillkit.connector import ANSWER, BUSY, CLOSED, HUB_ERROR, UNROUTED, ConnectorLink
 from thalovant_skillkit.device import link_allowed
 
 def initialize(self):
@@ -1386,6 +1386,10 @@ def handle_pause(self, message):
         return self.say_key(message, outcome.answer.get("speech_key"), outcome.values())
     if outcome.kind == HUB_ERROR:                         # the router answered instead
         return self.say_hub_error(message, outcome.hub_error, outcome.delivered)
+    if outcome.kind == CLOSED:                            # the skill is being unloaded: nothing
+        return None
+    if outcome.kind == BUSY:                              # not sent: the same line as the router's busy
+        return self.say_hub_error(message, "busy", False)
     return self.say(message, "hub_unreachable" if outcome.kind == UNROUTED else "took_too_long")
 ```
 
@@ -1396,7 +1400,8 @@ the session id are added to the stamp, never put in its place. `source` becomes 
 
 **Which answer counts.** One wait per request id, and the id is 128 random bits (`new_request_id()`). An answer, or a
 `routed`, is taken only when its data names an id this link waits on, the router's stamp
-(`context["thalovant_connector"]`) names the same id, and the stamp names the session that asked. Anything else wakes
+(`context["thalovant_connector"]`, and `context["thalovant_home"]` for what `ask_home` asked) names the same id, and
+the stamp names the session that asked. Anything else wakes
 nobody: another household's answer, a stale one, one for a request that already ended, one without the stamp. So two
 households that ask the same thing at the same moment with the same session id (a client that never set one is
 `default`) each get their own answer (`test_two_households_with_the_same_session_and_the_same_request_each_get_their_own`).
@@ -1408,7 +1413,7 @@ The link keeps the table of waits and nothing else: no last request, no answer, 
 |---|---|---|
 | `ANSWER` | The home answered. `answer` holds it: `response_type` (`action_done`, `query_answer`, `error`), then `speech_key` and `placeholders`, or `speech` for Home Assistant, and `error_code` for an error of the home's own. | The key in its own dialogs, with `outcome.values()`. |
 | `HUB_ERROR` | The router answered itself (`origin: "hub"`). `hub_error` is the code, `delivered` whether the request had already gone home. | Its line for that code (below). |
-| `UNROUTED` | Nothing said `routed` and nothing answered within `ROUTED_WAIT`. The hub's router is out of reach. | That the hub cannot reach the home right now: not that the home is offline. |
+| `UNROUTED` | Nothing said `routed` and nothing answered within `ROUTED_WAIT`, or the bus client says it is not connected (then nothing is sent and nothing is waited for). The hub's router is out of reach. | That the hub cannot reach the home right now: not that the home is offline. |
 | `TIMEOUT` | It was routed and nothing came back within the skill's own wait. | That it took too long. |
 | `BUSY` | Not sent: the link already has `max_in_flight` requests waiting. | The same line as the router's `busy`. |
 | `CLOSED` | The link was closed while it waited, or before (the skill is being unloaded). | Nothing. |
@@ -1705,13 +1710,22 @@ except ImportError:  # a kit before 0.38, still loaded on a hub that upgraded in
 A skill that requires 0.38 (`thalovant-skillkit>=0.38.2` in its dependencies) imports them plainly.
 
 `connector` is 0.46, and nothing stands in for it: without the module a skill cannot ask the home. A hub
-that still holds an older kit hands the sentence back until its pod restarts on the new one:
+that still holds an older kit hands the sentence back until its pod restarts on the new one. That needs
+`pass_on`, so a kit from 0.38 on; with one older than that the skill has nothing to hand back with either.
 
 ```python
 try:
     from thalovant_skillkit.connector import ConnectorLink
 except ImportError:  # a kit without the module, still loaded on a hub that upgraded in place
-    ConnectorLink = None  # the handler then calls self.pass_on(message)
+    ConnectorLink = None
+
+def initialize(self):
+    self.home = ConnectorLink.for_skill(self) if ConnectorLink else None
+
+def handle_pause(self, message):
+    if self.home is None or not link_allowed(message.context, "sonos"):
+        return self.pass_on(message)
+    ...
 ```
 
 #### The guard for `lang` (0.41)

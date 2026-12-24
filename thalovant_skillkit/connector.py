@@ -181,7 +181,7 @@ OTHER_HUB_ERROR = "other"
 #: How an exchange ended, as `Outcome.kind`.
 ANSWER = "answer"  #: the home answered (also with an error of its own)
 HUB_ERROR = "hub_error"  #: the router answered itself: nothing came back from the home
-UNROUTED = "unrouted"  #: nothing said `routed` and nothing answered: no router within reach
+UNROUTED = "unrouted"  #: nothing said `routed` (or the bus is not connected): no router in reach
 TIMEOUT = "timeout"  #: it was routed, and the skill's own wait ran out
 BUSY = "busy"  #: not sent: this link already has `max_in_flight` requests waiting
 CLOSED = "closed"  #: the link was closed (the skill is shutting down)
@@ -209,6 +209,15 @@ def session_id_of(message: Any) -> str:
     session = context_of(message).get("session")
     session_id = session.get("session_id") if isinstance(session, dict) else None
     return session_id if isinstance(session_id, str) and session_id else "default"
+
+
+def _disconnected(bus: Any) -> bool:
+    """Whether `bus` says itself that it is not connected (a bus client's `connected_event`).
+
+    A bus that says nothing about it (a test double, a wrapper) is taken as connected.
+    """
+    is_set = getattr(getattr(bus, "connected_event", None), "is_set", None)
+    return callable(is_set) and is_set() is False
 
 
 def _seconds(value: Any, name: str) -> float:
@@ -598,14 +607,19 @@ class ConnectorLink:
         started = monotonic()
         routed = False
         try:
-            try:
-                self.bus.emit(request)
-            except Exception:  # noqa: BLE001 - a bus that cannot send is a router out of reach
-                LOG.warning("could not send a %s request", label, exc_info=True)
+            if _disconnected(self.bus):
+                # A bus client that is not connected parks the sender while it waits to be
+                # connected again, longer than both waits here, and close() cannot end that.
+                LOG.warning("the bus is not connected: %s request not sent", label)
             else:
-                routed = wait.routed.wait(self.routed_wait)
-                if routed:
-                    wait.answered.wait(waited)
+                try:
+                    self.bus.emit(request)
+                except Exception:  # noqa: BLE001 - a bus that cannot send is a router out of reach
+                    LOG.warning("could not send a %s request", label, exc_info=True)
+                else:
+                    routed = wait.routed.wait(self.routed_wait)
+                    if routed:
+                        wait.answered.wait(waited)
         finally:
             with self._lock:
                 self._waits.pop(request_id, None)

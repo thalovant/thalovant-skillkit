@@ -132,6 +132,38 @@ def _request(bus, sentence, namespace="connector", **data):
     return request
 
 
+def test_a_once_handler_hears_one_message_also_when_a_handler_sends_the_same_type_again():
+    bus = DeliveringBus()
+    once = []
+
+    def again(sent):  # registered first, so it runs before the once-handler of each delivery
+        if sent.data.get("again"):
+            bus.emit(message(msg_type="example.query"))
+
+    bus.on("example.query", again)
+    bus.once("example.query", once.append)
+
+    bus.emit(message(msg_type="example.query", again=True))
+
+    # The inner delivery reached the once-handler first; the outer one had already read the
+    # list of handlers and must not call it a second time.
+    assert len(once) == 1 and not once[0].data.get("again")
+
+
+@pytest.mark.parametrize("delay", [0.0, 0.05])
+def test_a_fake_router_closed_by_what_heard_routed_answers_nothing_more(delay):
+    bus, router = _router()
+    router.delay = delay
+    bus.on("thalovant.connector.routed", lambda sent: router.close())
+
+    _request(bus, FakeRouter.stamped("pause", links={"sonos": "online"}),
+             request_id="r-1", connector="sonos", verb="pause")
+    time.sleep(delay * 3)
+
+    assert len(bus.of_type("thalovant.connector.routed")) == 1
+    assert bus.of_type("thalovant.connector.response") == []
+
+
 def test_the_fake_router_says_routed_and_answers_with_the_routers_stamp():
     bus, router = _router()
     sentence = FakeRouter.stamped("pause", device="42", links={"sonos": "online"})

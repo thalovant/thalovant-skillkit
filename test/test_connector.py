@@ -621,6 +621,25 @@ def test_a_bus_that_cannot_send_is_a_router_out_of_reach(world, caplog):
     del world.bus.emit
 
 
+def test_a_bus_that_is_not_connected_is_not_sent_to_and_nobody_waits(world, caplog):
+    # A bus client that lost its connection parks whoever sends until it is back, for longer
+    # than both waits of the link. The link reads what the client says of itself instead.
+    world.bus.connected_event = threading.Event()  # as a bus client carries it; not set
+
+    started = time.monotonic()
+    with caplog.at_level(logging.WARNING):
+        outcome = world.link.ask(said(), "sonos", "pause", KITCHEN)
+
+    assert outcome.kind == UNROUTED and outcome.answer is None
+    assert time.monotonic() - started < 0.1  # no wait for a `routed` nobody can send
+    assert world.bus.emitted == [] and world.router.requests == []
+    assert world.link.in_flight() == 0
+    assert "the bus is not connected: sonos pause request not sent" in caplog.text
+
+    world.bus.connected_event.set()  # connected again: the next request goes out
+    assert world.link.ask(said(), "sonos", "pause", KITCHEN).kind == ANSWER
+
+
 def test_a_link_built_for_a_skill_uses_its_bus_and_closes_with_it():
     bus = DeliveringBus()
     router = FakeRouter(bus)

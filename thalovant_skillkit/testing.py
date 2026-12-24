@@ -160,7 +160,11 @@ class DeliveringBus(FakeBus):
             handler(msg)
 
     def once(self, msg_type: str, handler) -> None:
+        fired = threading.Lock()  # taken by the first message and never given back
+
         def first(msg: Any) -> None:
+            if not fired.acquire(blocking=False):
+                return  # a second delivery that had already read the list of handlers
             self.remove(msg_type, first)
             handler(msg)
 
@@ -219,6 +223,7 @@ class FakeRouter:
         self.session: str | None = None
         self._arrived = threading.Condition()
         self._timers: list[threading.Timer] = []
+        self._closed = False
         self._namespaces = {ns.request: ns for ns in connector.NAMESPACES}
         self._handlers = [(ns.request, partial(self._route, ns)) for ns in connector.NAMESPACES]
         for event, handler in self._handlers:
@@ -228,9 +233,11 @@ class FakeRouter:
         """Stop listening, and drop the answers still waiting for their `delay`."""
         for event, handler in self._handlers:
             self.bus.remove(event, handler)
-        for timer in self._timers:
+        with self._arrived:
+            self._closed = True
+            timers, self._timers = self._timers, []
+        for timer in timers:
             timer.cancel()
-        self._timers = []
 
     # -- what a test reads ----------------------------------------------------------------------
 
@@ -350,13 +357,16 @@ class FakeRouter:
         answer = step if isinstance(step, dict) else None
         if answer is None:
             answer = self.answers.get(data.get("verb"), self.default)
-        if self.delay > 0:
-            timer = threading.Timer(self.delay, self.respond, (request, answer))
-            timer.daemon = True
-            self._timers.append(timer)
-            timer.start()
-        else:
-            self.respond(request, answer)
+        with self._arrived:  # the lock close() takes: no answer is started after it
+            if self._closed:
+                return  # closed by what heard `routed`: the scripted answer is dropped too
+            if self.delay > 0:
+                timer = threading.Timer(self.delay, self.respond, (request, answer))
+                timer.daemon = True
+                self._timers.append(timer)
+                timer.start()
+                return
+        self.respond(request, answer)
 
 
 def _new_message(msg_type: str, data: dict, context: dict):

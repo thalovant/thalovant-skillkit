@@ -38,4 +38,4 @@ No. Each request has its own id of 128 random bits, and an answer is taken only 
 
 ## Why is the fifth request `busy`?
 
-A handler that asks is blocked on a thread of the bus client's handler pool until its answer, and the answers are delivered by the same pool. `MAX_IN_FLIGHT` (4) keeps a thread free for them. Pass `max_in_flight=` to `ConnectorLink` on a runtime with a larger pool.
+A handler that asks is blocked on a thread of the bus client's handler pool until its answer, and the answers are delivered by the same pool. `MAX_IN_FLIGHT` (4) bounds the waits of one `ConnectorLink`, so that one skill cannot take every thread. The pool is shared by every skill of the process, and the cap is not: the links of several skills together can still fill it, and answers then wait until a wait runs out (the first limit in [AUDIT.md](AUDIT.md)). Pass `max_in_flight=` to `ConnectorLink` on a runtime with a larger pool.
