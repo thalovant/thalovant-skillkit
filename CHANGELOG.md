@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## 0.46.0 (2026-12-24)
+
+One new module, `connector`, with its test doubles, and the knowledge deadline merged since 0.45.0. Nothing existing is removed or renamed, and no signature changes.
+
+### Added
+
+- **`connector`: the one client a skill uses to ask a household's home through the hub's home router.** New module, nothing existing changes. Three skills had each written this client, with different waits. `docs/reference.md`, "`thalovant_skillkit.connector`".
+  - `ConnectorLink.ask(message, connector, verb, args)` sends `thalovant.connector.request` forwarded from the utterance and waits for the router's `routed` and then its `response`. It works for any connector id (`sonos`, `music_assistant`, `jellyfin`, `home_assistant`). `ask_home` does the same in Home Assistant's own dialect (`thalovant.home.*`): the router waits, answers and stamps the same way for both.
+  - One wait per request id (128 random bits). An answer counts only when it names that id and the router's stamp names the same id and the session that asked, so two households asking at the same moment with the same session id never read each other's answer.
+  - `Outcome.kind` tells apart the home's answer (`answer`), an error the router answered itself (`hub_error`, with `hub_error` the code and `delivered`), no router within reach (`unrouted`; also a bus client that says it is not connected, to which nothing is sent), the skill's own wait running out (`timeout`), the link's cap reached (`busy`) and a closed link (`closed`).
+  - At most `max_in_flight` requests wait at once (4): a waiting handler holds a thread of the pool that also delivers the answers. `close()` ends every wait at once; `ConnectorLink.for_skill` closes with the skill.
+  - The waits come from what the router does: `ROUTED_WAIT` 3.0 s (it says `routed` only after it has sent the request home), `ROUTER_DEADLINE` 12.0 s plus `ANSWER_MARGIN` 1.5 s (it looks for overdue requests every half second). The reason is written beside each number.
+  - `Outcome.values()` and `Outcome.speech()` return an answer's placeholders and Home Assistant's words through the kit's cleaner (`outside_text.dialog_safe`, `safety.speakable`).
+  - No new dependency. The connectors' closed verb sets live in a package the kit does not depend on: a caller that has it passes `validate=`.
+  - Not done: no skill uses the module yet, and the kit ships no sentences for the router's errors (the skills' own name their service and the thing at home).
+- **`testing.FakeRouter` and `testing.DeliveringBus`.** A scripted home router for a skill's tests (says `routed`, answers, stays silent, answers late, stamps another session, refuses a request that lost the router's stamp), `FakeRouter.stamped` for an utterance as the router stamps it, and a `FakeBus` that also delivers to its handlers. `FakeBus` itself is unchanged.
+
+### Changed for existing callers
 
 - **`knowledge.ask_service` has one total deadline per lookup, with or without a notice.** The deadline is 60 seconds (`MAX_LOOKUP_SECONDS`), or a longer number the caller gave, up to an hour. It covers connecting, an HTTPS proxy's tunnel, the TLS handshake, the headers and the body.
   - Before, a lookup with a notice could outlive it while the headers came a byte at a time, or through an HTTPS proxy. A lookup without a notice had no total deadline at all.

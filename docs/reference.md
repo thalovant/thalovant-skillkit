@@ -940,7 +940,43 @@ without the words; nothing is flagged for you. `FakeBus` does not dispatch, so a
 test of `ask.Asker` calls `asker.heard(message)` itself and passes `timer=` to
 fire reminders by hand.
 
-Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.45.0"`;
+`testing.DeliveringBus` is a `FakeBus` that also delivers: each handler registered for a message's type is called in
+the emitting thread, and `once` hears one message. `testing.FakeRouter(bus)` is the hub's home router, scripted, for a
+skill that asks a household's home with [`connector.ConnectorLink`](#thalovant_skillkitconnector-asking-the-home-through-the-router);
+it needs a bus that delivers (`DeliveringBus`, or the bus of `skill_harness` below).
+
+```python
+from thalovant_skillkit.connector import ConnectorLink
+from thalovant_skillkit.testing import DeliveringBus, FakeRouter
+
+bus = DeliveringBus()
+router = FakeRouter(bus)
+link = ConnectorLink(bus, "my-skill.thalovant", routed_wait=0.2, answer_wait=0.5)
+router.answers["pause"] = {"response_type": "action_done", "speech_key": "music_paused"}
+outcome = link.ask(FakeRouter.stamped("pause", links={"sonos": "online"}), "sonos", "pause")
+assert outcome.kind == "answer" and router.last().data["verb"] == "pause"
+```
+
+| `FakeRouter` | What it does |
+|---|---|
+| `mode = "answer"` (default) | Says `routed`, then answers: the next entry of `script`, else `answers[verb]`, else `default`, else a plain success. An answer that names no `origin` gets the dialect's own, as the router writes it. |
+| `mode = "routed"` | Says `routed`; the home never answers (the skill's own `TIMEOUT`). |
+| `mode = "silent"` | Says nothing (a hub with no router: `UNROUTED`). |
+| `mode = "hold"` | Does nothing until the test calls `routed(request)` and `respond(request, answer)`: requests that cross, an answer after the wait ended. |
+| `script` | Answers for the next requests, in order; an entry may be a mode name for that one request. |
+| `delay` | Seconds between `routed` and the answer (a late answer). |
+| `session`, `respond(..., session_id=, request_id=, stamp=False)` | Answers a skill must not take: another session's stamp, another request's id, no stamp of the router at all. |
+| `FakeRouter.hub_error(code, delivered=None)` | One of the router's own answers (`origin: "hub"`), to script or to pass to `respond`. |
+| `FakeRouter.stamped(text, *, device="7", links=None, home="unavailable", session=None, lang="en-US", **data)` | An utterance as it reaches a skill on a hub: `message(...)` with the speaking connection and the router's two stamps. Two households can share a `session`. |
+| `requests`, `last()`, `wait_for(count, timeout=5.0)` | Every request received; the last one; the requests once `count` arrived (handlers on other threads). |
+| `close()` | Stops listening and drops answers still waiting for their `delay`. |
+
+Like the router, it answers `not_available` to a request that was not forwarded from an utterance it stamped (no
+`device` under the dialect's context key, or no `peer`), and says nothing to a request without an id. It stamps the
+session of the request itself, `default` where there is none. It does not check verbs or arguments: that is the
+connector contract's job, not this double's.
+
+Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.46.0"`;
 this selects the OVOScope prerelease test stack. The old `[skill]` and `[fleet]`
 extras are empty compatibility
 names: their dependencies are already included in the base install.
@@ -1321,6 +1357,122 @@ nothing overwrites them, and a client that sends its own stamp is believed (`tes
 The stamp is an identity only where the router runs. A route with one server for the whole hub must stay off on a hub
 that is shared: say so in the skill's settings help.
 
+### `thalovant_skillkit.connector`: asking the home through the router
+
+A skill on a shared hub cannot reach a household's network. The home keeps an outbound link to the hub (a home bridge,
+or Home Assistant's own integration), and the hub's home router carries each request to the link of the household whose
+device spoke. [`connector.py`](../thalovant_skillkit/connector.py) is the skill's side of that exchange, for every
+connector id (`sonos`, `music_assistant`, `jellyfin`, `home_assistant`). It is the one copy: three skills had each
+written it, with three sets of numbers. New in 0.46.0.
+
+```
+skill  --thalovant.connector.request {request_id, connector, verb, args, lang}-->  router
+router --thalovant.connector.routed {request_id}-->                                skill
+router --thalovant.connector.response {request_id, origin, response_type, ...}-->  skill
+```
+
+```python
+from thalovant_skillkit.connector import ANSWER, BUSY, CLOSED, HUB_ERROR, UNROUTED, ConnectorLink
+from thalovant_skillkit.device import link_allowed
+
+def initialize(self):
+    self.home = ConnectorLink.for_skill(self)            # closed when the skill is unloaded
+
+def handle_pause(self, message):
+    if not link_allowed(message.context, "sonos"):       # the gate first, always
+        return self.pass_on(message)
+    outcome = self.home.ask(message, "sonos", "pause", {"target": {"name": "kitchen"}})
+    if outcome.kind == ANSWER:                            # the home answered: say its key
+        return self.say_key(message, outcome.answer.get("speech_key"), outcome.values())
+    if outcome.kind == HUB_ERROR:                         # the router answered instead
+        return self.say_hub_error(message, outcome.hub_error, outcome.delivered)
+    if outcome.kind == CLOSED:                            # the skill is being unloaded: nothing
+        return None
+    if outcome.kind == BUSY:                              # not sent: the same line as the router's busy
+        return self.say_hub_error(message, "busy", False)
+    return self.say(message, "hub_unreachable" if outcome.kind == UNROUTED else "took_too_long")
+```
+
+**The request.** `ask` forwards the utterance, so `context["peer"]`, the session and the router's own stamp travel with
+the request: the router routes on them, and refuses a request built from nothing (`not_available`). The request id and
+the session id are added to the stamp, never put in its place. `source` becomes the speaking connection and
+`destination` the router (`thalovant.connector.router`); left alone, the request would be delivered to the device.
+
+**Which answer counts.** One wait per request id, and the id is 128 random bits (`new_request_id()`). An answer, or a
+`routed`, is taken only when its data names an id this link waits on, the router's stamp
+(`context["thalovant_connector"]`, and `context["thalovant_home"]` for what `ask_home` asked) names the same id, and
+the stamp names the session that asked. Anything else wakes
+nobody: another household's answer, a stale one, one for a request that already ended, one without the stamp. So two
+households that ask the same thing at the same moment with the same session id (a client that never set one is
+`default`) each get their own answer (`test_two_households_with_the_same_session_and_the_same_request_each_get_their_own`).
+The link keeps the table of waits and nothing else: no last request, no answer, nothing keyed by a room or a device.
+
+**How it ends.** `ask` returns an `Outcome`; `kind` is one of:
+
+| `kind` | Meaning | What a skill says |
+|---|---|---|
+| `ANSWER` | The home answered. `answer` holds it: `response_type` (`action_done`, `query_answer`, `error`), then `speech_key` and `placeholders`, or `speech` for Home Assistant, and `error_code` for an error of the home's own. | The key in its own dialogs, with `outcome.values()`. |
+| `HUB_ERROR` | The router answered itself (`origin: "hub"`). `hub_error` is the code, `delivered` whether the request had already gone home. | Its line for that code (below). |
+| `UNROUTED` | Nothing said `routed` and nothing answered within `ROUTED_WAIT`, or the bus client says it is not connected (then nothing is sent and nothing is waited for). The hub's router is out of reach. | That the hub cannot reach the home right now: not that the home is offline. |
+| `TIMEOUT` | It was routed and nothing came back within the skill's own wait. | That it took too long. |
+| `BUSY` | Not sent: the link already has `max_in_flight` requests waiting. | The same line as the router's `busy`. |
+| `CLOSED` | The link was closed while it waited, or before (the skill is being unloaded). | Nothing. |
+
+After `UNROUTED`, `TIMEOUT` and `CLOSED` the request may still have been carried out at home. `hub_error` is one of:
+
+| `hub_error` | Meaning |
+|---|---|
+| `not_linked` | This household has no link for this connector on this hub. |
+| `agent_unavailable` | Linked, but the link is down, or it dropped while the request waited. With `outcome.delivered` the request had been sent home first: a verb that changes something may have worked, so say "I can't tell if that worked", not "offline". |
+| `busy` | Too many requests for this household just now. |
+| `not_available` | This device cannot use a household link, or the request lost the router's stamp. |
+| `invalid_request` | The router's own check refused the request. |
+| `unsupported` | The hub does not know this connector or verb. |
+| `timeout` | The home did not answer within the router's deadline. |
+| `other` (`OTHER_HUB_ERROR`) | A code this kit does not list (a newer router). |
+
+A home's own error that uses the same word (`timeout` from a server at home, `unsupported` from a bridge) is an
+`ANSWER` with `answer["error_code"]`: a different sentence. The kit ships no sentences for these codes: the ones the
+skills say name their own service and the thing at home (a bridge, or Home Assistant's integration), so each skill
+keeps its own.
+
+**The words in an answer are somebody else's.** `outcome.values(lang=lang)` returns the answer's `placeholders` ready
+for a dialog line: text through `outside_text.dialog_safe` (the kit's cleaner, and no mark a dialog line reads as its
+own), whole numbers kept, everything else and whatever cleans to nothing left out. `outcome.speech(limit=600, lang=lang)`
+returns Home Assistant's own words through `safety.speakable`; say them with `speak_to(..., untrusted=True)`. Names in
+an answer's `items` (a list of rooms or players) go through `speakable` in the skill.
+
+**The numbers** are the router's behaviour, not a preference; the reason is written beside each in the source.
+
+| Name | Value | Why |
+|---|---|---|
+| `ROUTED_WAIT` | 3.0 s | The router says `routed` only after it has checked who is asking and has sent the request home. With every check answered from memory that took under a millisecond when measured; a one-second wait allows for little else, and giving up too early says "the hub is out of reach" for a request that is on its way. A skill asks only after the gate, so a longer wait is only spent when the router stopped a moment ago. |
+| `ROUTER_DEADLINE` | 12.0 s | What the router gives the home before it answers `timeout` itself: every connector today, and its default for Home Assistant's dialect. |
+| `ANSWER_MARGIN` | 1.5 s | Waited beyond the deadline so the router gives up first and its `timeout` is heard. It looks for overdue requests every half second (its `timeout` came up to 0.48 s late when measured) and other work in the same pass delays it more. |
+| `MAX_IN_FLIGHT` | 4 | A handler that asks holds a thread of the bus client's handler pool until its answer, and answers are delivered by that pool: `min(32, CPUs + 4)` threads, shared by every skill of the process. |
+
+`ConnectorLink(bus, skill_id, *, routed_wait=3.0, answer_wait=13.5, max_in_flight=4, validate=None)`. A connector whose
+deadline is not 12 s is asked with `answer_wait=<its deadline> + ANSWER_MARGIN`; `ask(..., answer_wait=4.0)` shortens
+one request (a probe whose silence is not an error). A wait that is not a positive, finite number is a `ValueError`.
+
+| Name | What it does |
+|---|---|
+| `ConnectorLink.for_skill(skill, **options)` | The link on the skill's bus under its id, closed when the skill is unloaded (it wraps the skill's `default_shutdown`, as `ask.Asker` does). Call it in `initialize`. |
+| `link.ask(message, connector, verb, args=None, *, lang=None, text=None, answer_wait=None, request_id=None)` | One request in the generic dialect. `lang` is the utterance's own when not given; `text` is the speaker's words, for a connector that reads them; `request_id` is one the caller made with `new_request_id()` to log it first (anything else is a `ValueError`). Never raises for what the bus or the home does. |
+| `link.ask_home(message, said=None, *, lang=None, conversation_id=None, action=None, answer_wait=None, request_id=None)` | One request in Home Assistant's own dialect (`thalovant.home.*`, stamp under `thalovant_home`): `{request_id, utterance, lang, conversation_id?, action?}`. `said` is the utterance's own words when not given; `action` is sent as the caller built it. Same waits, same rule for answers, same `Outcome`. |
+| `link.close()` | Stops listening and ends every request still waiting as `CLOSED`, at once. A request asked afterwards is `CLOSED` and not sent. |
+| `link.in_flight()`, `link.closed` | How many requests wait now; whether the link was closed. |
+| `validate=` | `validate(connector, verb, args)` runs before a generic request is built: it returns the arguments to send and raises to refuse, and then nothing is put on the bus. For a caller that has the connectors' closed verb sets, which this kit does not depend on. |
+| `CONNECTOR`, `HOME`, `NAMESPACES` | The two dialects as `Namespace(name, request, routed, response, router, stamp)`. |
+| `session_id_of(message)` | The session id the router echoes for a turn; `default` when the message carries none. |
+
+Both dialects are asked here because the router waits, answers and stamps the same way for both. What differs stays
+with the skill: which route a media skill prefers when a household has both a bridge and Home Assistant, and what a
+verb's arguments may be.
+
+Tests: [`test_connector.py`](../test/test_connector.py). A skill's own tests use `testing.FakeRouter` ([Test
+helpers](#test-helpers)).
+
 ### `thalovant_skillkit.safety`: words to say, servers to dial
 
 | Name | Returns |
@@ -1556,6 +1708,25 @@ except ImportError:  # a kit before 0.38, still loaded on a hub that upgraded in
 ```
 
 A skill that requires 0.38 (`thalovant-skillkit>=0.38.2` in its dependencies) imports them plainly.
+
+`connector` is 0.46, and nothing stands in for it: without the module a skill cannot ask the home. A hub
+that still holds an older kit hands the sentence back until its pod restarts on the new one. That needs
+`pass_on`, so a kit from 0.38 on; with one older than that the skill has nothing to hand back with either.
+
+```python
+try:
+    from thalovant_skillkit.connector import ConnectorLink
+except ImportError:  # a kit without the module, still loaded on a hub that upgraded in place
+    ConnectorLink = None
+
+def initialize(self):
+    self.home = ConnectorLink.for_skill(self) if ConnectorLink else None
+
+def handle_pause(self, message):
+    if self.home is None or not link_allowed(message.context, "sonos"):
+        return self.pass_on(message)
+    ...
+```
 
 #### The guard for `lang` (0.41)
 
