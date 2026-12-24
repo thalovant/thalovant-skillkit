@@ -19,3 +19,23 @@ A broad music intent may decline a request that belongs to another skill. `Thalo
 ## Does this disable the music skill or change routing priority?
 
 No. The existing access check and the copied session's per-turn blacklist remain the same. No global skill setting or intent order changes.
+
+## How does a skill on a shared hub reach a household's Sonos, Jellyfin, Music Assistant or Home Assistant?
+
+It asks the hub's home router with `connector.ConnectorLink` ([connector.py](thalovant_skillkit/connector.py)): `link.ask(message, "sonos", "pause", args)` puts `thalovant.connector.request` on the bus, forwarded from the utterance, and waits for `thalovant.connector.routed` and `thalovant.connector.response`. Check `device.link_allowed(message.context, "sonos")` first and hand the sentence back when it says no. `ask_home` does the same in Home Assistant's own dialect (`thalovant.home.*`). See [docs/reference.md](docs/reference.md#thalovant_skillkitconnector-asking-the-home-through-the-router). The module is new in 0.46.0.
+
+## Can one household hear another household's answer?
+
+No. Each request has its own id of 128 random bits, and an answer is taken only when it names that id and the router's stamp names the same id and the session that asked. Two households that ask the same thing at the same moment with the same session id each get their own: `test_two_households_with_the_same_session_and_the_same_request_each_get_their_own` in [test_connector.py](test/test_connector.py). The link keeps nothing about a household between requests.
+
+## What is the difference between `hub_error` "timeout", `TIMEOUT` and `UNROUTED`?
+
+`hub_error == "timeout"` is the router's own answer: the home did not answer within the router's 12 seconds. `Outcome.kind == TIMEOUT` is the skill's own wait running out (13.5 seconds after `routed`) with no word from the router. `UNROUTED` means nothing said `routed` within 3 seconds: the hub's router is out of reach, which is not the household's link being down. After any of the three the request may still have been carried out.
+
+## Why does `ask` come back `unrouted` or `not_available` in my test?
+
+`FakeRouter` needs a bus that delivers: `testing.DeliveringBus` or the bus of `skill_harness`; `testing.FakeBus` only records, so nothing answers and the outcome is `unrouted`. `not_available` means the request was not forwarded from an utterance the router stamped: build the utterance with `FakeRouter.stamped(...)`. The real router refuses such a request the same way.
+
+## Why is the fifth request `busy`?
+
+A handler that asks is blocked on a thread of the bus client's handler pool until its answer, and the answers are delivered by the same pool. `MAX_IN_FLIGHT` (4) keeps a thread free for them. Pass `max_in_flight=` to `ConnectorLink` on a runtime with a larger pool.

@@ -34,7 +34,8 @@ optional shared state; `records` keeps a person's records one at a time under
 that person, in Redis or PostgreSQL. `device` says who is speaking and what their household has
 linked, from the hub's router stamp only (0.37; the one gate since 0.38); `safety` makes somebody
 else's words speakable and refuses a server URL that would leak a token or reach this machine;
-`handback` gives a sentence back to the other skills, silently, once (0.38). `checks` and
+`handback` gives a sentence back to the other skills, silently, once (0.38); `connector` asks a
+household's own service at home through the hub's home router, one answer per question. `checks` and
 `artifacts` validate source contracts and built archives.
 ovos-workshop and the fleet-check dependencies are included in the base install;
 the old `[skill]` and `[fleet]` extras remain empty compatibility names. Install

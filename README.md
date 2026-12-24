@@ -27,7 +27,7 @@ already exist:
 ```bash
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install --pre "thalovant-skillkit==0.45.0"
+python -m pip install --pre "thalovant-skillkit==0.46.0"
 thalovant-skillkit new garden-watering
 cd thalovant-skill-garden-watering
 python -m pip install --pre -e ".[test]" build
@@ -35,7 +35,7 @@ thalovant-skillkit check
 python -m pytest -q
 ```
 
-This example pins SkillKit 0.45.0. `--pre` allows the current OVOS prerelease
+This example pins SkillKit 0.46.0. `--pre` allows the current OVOS prerelease
 stack; see the [reference](docs/reference.md#tested-ovos-environments) for legacy
 Workshop 8 compatibility.
 
@@ -124,6 +124,13 @@ household has that link (a route through the household's bridge needs nobody lis
 Neither has a way to read `context["peer"]`, `site_id` or any other word a client writes, a stamp without a `device` id
 names nobody, and an id is never compared with a name. On a hub that does not load the home router nothing writes the
 stamp, so a client could forge it: keep the one-server route off a shared hub.
+
+**Asking the home.** `thalovant_skillkit.connector.ConnectorLink` is the one client for a household's own service at
+home, reached through the hub's home router: `link.ask(message, "sonos", "pause", args)` forwards the utterance, waits
+for the router and returns an `Outcome` that tells the home's answer from an error the router answered itself, a router
+out of reach and the skill's own wait running out. An answer counts only when it names the request's own id and the
+router's stamp names the session that asked, so two households never read each other's answer. Gate with
+`link_allowed` first; test with `testing.FakeRouter`. New in 0.46 (see the reference for a hub that still holds an older kit).
 
 **Words that are somebody else's.** `thalovant_skillkit.safety.speakable` is the one cleaner for text a skill did not
 write (a title, a player's name, an answer a home relayed): entities read, tags and every angle bracket gone,
