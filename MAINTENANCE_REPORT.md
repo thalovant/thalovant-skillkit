@@ -100,6 +100,46 @@ Not verified: nothing was run on a hub or said by a voice. The Hindi, Bengali, K
 - **Actions Taken**: read the 24 threads and the code each names; tried every claim on `main`; wrote the eight changes to the cleaner, their tests, the stricter fuzz oracle, the comparison of old against new, and these notes; opened the pull request.
 - **Oversight**: reviewed by the session lead before merge. The agent did not merge, tag, publish, or answer any review thread.
 
+## 2026-12-25 — 0.46.1, second round: seven threads on #99, #75, #65 and #64
+
+Seven review threads were still open after the sweep above: two new CodeRabbit remarks on #99 (0.46.1 itself, merged and not released), one on #75, one on #65, and the three CodeQL alerts from #64. Each was tried on `main` at faee96dd before anything changed.
+
+| Pull request | Where | Finding | Result |
+|---|---|---|---|
+| #99 | `connector.py` | A send that stays inside the bus after `routed`, or after the answer, is not counted: one more thread per request | Fixed here. |
+| #99 | `ask.py` | An utterance that came before a newer question is forgotten, and the older question, put back, gets a reminder | Fixed here. |
+| #75 | `handback.py` | Without a core in the process, a modern workshop replays on the spec topic and a legacy-only core gets nothing | Already fixed before #75 was merged (bbd4b61c): `test_standalone_skills_keep_the_legacy_contract`. |
+| #65 | `test_ssml_phoonnx.py` | The helper for known phoonnx defects skips on any wrong reading | Fixed here. |
+| #64 | `ssml.py`, `test_ssml_matrix.py`, `test_ssml_phoonnx.py` | CodeQL, "overly permissive regular expression range" (alerts 1, 2 and 3) | The range was meant. Rewritten so that it says so; the same characters match. Not dismissed. |
+
+What changed:
+
+- [connector.py](thalovant_skillkit/connector.py): a link counts every thread it has inside the bus's `emit` (`_senders`), from before the thread starts (`_take_sender`) until `emit` returns (`_sender_returned`), whatever the router said meanwhile. There are never more than `max_in_flight`. When all are inside the bus, a request waits for one to come back within its `routed_wait`, and is otherwise `unrouted` and not sent; after one request waited in vain the next are told at once (`_starved`), until a send comes back. The count of 0.46.1 (`_held`: a send still inside when `routed_wait` ran out, after which nothing more is sent) is unchanged.
+  - Measured on faee96dd with `testing.DeliveringBus`, `testing.FakeRouter` and a listener of the request registered after the router that does not return: 20 requests left 20 threads inside the bus, with `max_in_flight` at 1 and at 4, with the router saying `routed` only and with the router answering. On this branch: 1 and 4 threads, and 1 and 4 requests sent.
+  - Considered and not done: counting such a send as held, so that nothing more is sent at once. On a bus that delivers in the emitting thread the answer wakes the handler while its own sender is still on its way out of `emit`, so the next request would be refused for no reason. And the bus did deliver to the router: up to the cap, requests are still carried out.
+  - Considered and not done: a full `routed_wait` once a sender is free. The handler's bound would go from 16.5 s to 19.5 s. The time waited for a sender is taken off `routed_wait` instead ([AUDIT.md](AUDIT.md)).
+- [ask.py](thalovant_skillkit/ask.py): `Asker.heard` keeps the place of an utterance that arrived before the question it finds (`_State.missed`). A newer question carries it on, and a question put back over a newer one is silenced when it was asked before that utterance. The newer question is left alone, as in 0.46.1.
+- [ssml.py](thalovant_skillkit/ssml.py): `_XML_ILLEGAL` is written as the complement of XML 1.0's `Char` rule, in a raw string. CodeQL's rule (`py/overly-large-range`, read in its source) flags a range of ten or more ASCII characters with a bound that is no letter or digit, unless it starts at a space or at U+0000 or is written with escapes; the range from U+000E to U+001F was such a range, and it was meant. The old and the new pattern were run over every code point: the same 2,079 match. The two test files had their own copy for the control characters (29 code points); it is one pattern now, in [ssml_matrix.py](test/ssml_matrix.py), written the same way.
+- [test_ssml_phoonnx.py](test/test_ssml_phoonnx.py): `_skip_until_fixed` takes the one wrong reading it knows and skips on that reading only; any other reading has to be the right one. The three readings were taken from phoonnx 1.96.2a2 itself: "It is half past seven p.m..", "9 pm", and "sept heures et demi du soir" with ovos-date-parser 0.45.2a2. With ovos-date-parser 9.0.0a1 and 22.0.3a1 the French one is read right, so that test now runs as a test.
+
+Tests:
+
+- [test_connector.py](test/test_connector.py): six new tests and one tightened (76 in all, every line and branch of `connector.py`: 308 statements, 100 branches). On the connector.py of faee96dd, `test_a_send_the_bus_holds_after_routed_starts_no_thread_per_request`, `test_a_send_the_bus_holds_after_the_answer_starts_no_thread_per_request`, `test_sends_held_after_their_answer_stay_within_the_cap`, `test_a_request_waits_for_a_sender_that_is_on_its_way_back`, `test_close_ends_a_request_that_waits_for_a_sender` and `test_no_thread_to_send_on_is_a_router_out_of_reach` fail. `test_requests_one_after_the_other_never_meet_their_own_sender` passes on both: it is there for the fix, which must not refuse a request whose sender is on its way out.
+- [test_ask.py](test/test_ask.py): three new tests. On the ask.py of faee96dd, `test_an_utterance_that_came_before_a_newer_question_still_silences_the_older_one_put_back` and `test_an_utterance_kept_for_an_older_question_outlives_a_question_in_between` fail; `test_an_utterance_that_came_before_both_questions_silences_neither` passes on both and keeps the fix from silencing too much.
+- [test_ssml_matrix.py](test/test_ssml_matrix.py): `test_the_characters_left_out_of_markup_are_exactly_the_ones_xml_cannot_carry` tries every code point against both patterns. It passes on the old pattern too, as it must: nothing was to change.
+- [test_ssml_phoonnx.py](test/test_ssml_phoonnx.py): `test_only_the_known_wrong_reading_skips`. With the helper of faee96dd it does not pass: the third case, a new wrong reading, skips. Run with phoonnx 1.96.2a2 in a virtualenv of its own: 304 passed, 2 skipped (the English full stop and the bare hour). The four end-to-end tests errored there, as they do on faee96dd: that machine has voice files and no espeak backend. CI has no voice file and skips them.
+- Whole suite on Python 3.13.11, four workers: 4968 passed, 83 skipped (the live Redis and PostgreSQL runs, the optional OVOS stack, the phoonnx file, the connector spec's vectors, and the test on the bus client's own class); `ruff check thalovant_skillkit test scripts` clean. `test_connector.py` and `test_ask.py` also pass with ovos-bus-client 2.12.7a3 (169 passed), where the test on the bus client's own class runs; with the 1.5.0 the base install brings it skips.
+
+Not verified: nothing was run on a hub, a device or a live bus. The case of a send held after `routed` needs a bus that runs listeners inside `emit`; it was produced with `testing.DeliveringBus` only. CodeQL was not run here: whether alerts 1 to 3 close is seen once the scan has run on `main`.
+
+Left open, in [AUDIT.md](AUDIT.md): an utterance that arrives while a session has no question is not kept for a question that was still being sent; a process without a core cannot know that its receiver is spec-only.
+
+### Transparency Report
+
+- **AI Model**: Claude Fable 5.2 (`claude-fable-5-2`).
+- **Actions Taken**: read the seven threads and the code each names; reproduced each on `main`; wrote the changes to `connector.py`, `ask.py` and `ssml.py`, their tests, the probes and these notes; opened the pull request. No thread was answered or resolved, no alert dismissed, nothing merged, tagged or published.
+- **Oversight**: reviewed by the session lead before merge.
+
 ## 2026-12-24 — 0.46.0, `connector`: the one client for the hub's home router
 
 The owner asked for the hub-side client of the home router to exist once, in the kit. It existed three times: in the library the Media and Music Assistant skills share, inside the Home skill, and in the Sonos skill, which wrote its own because a public skill cannot depend on that library. The three disagreed on how long to wait.

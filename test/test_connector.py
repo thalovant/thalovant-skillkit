@@ -772,6 +772,7 @@ def test_no_thread_to_send_on_is_a_router_out_of_reach(world, caplog, monkeypatc
 
     assert outcome.kind == UNROUTED and time.monotonic() - started < 0.1
     assert world.bus.emitted == [] and world.link._held == 0 and world.link.in_flight() == 0
+    assert world.link._senders == 0  # the thread that never started is not counted as sending
     assert "could not send a sonos pause request" in caplog.text
 
 
@@ -813,6 +814,155 @@ def test_a_bus_client_that_drops_under_the_send_does_not_hold_the_handler(monkey
         time.sleep(0.01)
     assert link._held == 0 and 0.8 < time.monotonic() - started < 4.0  # the client gave up
     link.close()
+
+
+class LaterListener:
+    """A listener of the request that was registered after the router: it runs once the router
+    has said `routed` (or has answered), and keeps the bus's `emit` from returning until the
+    test lets go."""
+
+    def __init__(self, world: World) -> None:
+        """Listen on `world`'s bus, behind its router, and hold every send from now on."""
+        self.world = world
+        self.release = threading.Event()
+        self.before = set(threading.enumerate())
+        world.bus.on(CONNECTOR.request, self)
+
+    def __call__(self, _request) -> None:
+        """Hold the thread that sends until `let_go`."""
+        self.release.wait(10)
+
+    def senders(self) -> list[threading.Thread]:
+        """The link's sender threads that are alive now and were not before this listener."""
+        return [thread for thread in threading.enumerate()
+                if thread.name == "connector-send" and thread not in self.before]
+
+    def let_go(self, seconds: float = 5.0) -> None:
+        """Let every held send return, and wait until the link has seen them all come back."""
+        self.release.set()
+        for thread in self.senders():
+            thread.join(seconds)
+        assert self.senders() == [] and self.world.link._senders == 0
+        self.world.bus.remove(CONNECTOR.request, self)
+
+
+def test_a_send_the_bus_holds_after_routed_starts_no_thread_per_request(caplog):
+    """CodeRabbit on #99: a send was counted only while nothing had said `routed`. With a later
+    listener of the request holding `emit` after the router's `routed`, every further request
+    started one more sender thread that never came back, whatever `max_in_flight` said."""
+    world = World(max_in_flight=1, routed_wait=0.5)
+    world.router.mode = "routed"
+    later = LaterListener(world)
+
+    assert world.link.ask(said(device=ZOE), "sonos", "pause").kind == TIMEOUT  # it was routed
+    assert len(later.senders()) == 1  # and its send is not back
+
+    with caplog.at_level(logging.WARNING, logger="thalovant_skillkit.connector"):
+        first = world.link.ask(said(device=MAEL), "sonos", "pause")  # waits for the sender
+        started = time.monotonic()
+        more = [world.link.ask(said(device=MAEL), "sonos", "pause") for _ in range(20)]
+        elapsed = time.monotonic() - started
+
+    assert {outcome.kind for outcome in (first, *more)} == {UNROUTED}
+    assert elapsed < 2.0, elapsed  # told at once: twenty waits for a sender take ten seconds
+    assert len(later.senders()) == 1 and len(world.router.requests) == 1  # nothing more was sent
+    assert "no thread to send on, 1 still inside the bus: sonos pause request" in caplog.text
+    assert world.link.in_flight() == 0
+    later.let_go()  # the listener returns: the sender is back, and the link sends again
+    world.router.mode = "answer"
+    assert world.link.ask(said(device=MAEL), "sonos", "pause").kind == ANSWER
+    world.close()
+
+
+def test_a_send_the_bus_holds_after_the_answer_starts_no_thread_per_request():
+    """The same when the router answers before the later listener runs: the answer is the
+    handler's at once, and the send that has not come back still counts."""
+    world = World(max_in_flight=1, routed_wait=0.5)
+    later = LaterListener(world)
+
+    assert world.link.ask(said(device=ZOE), "sonos", "pause").kind == ANSWER  # not held for it
+    assert len(later.senders()) == 1
+
+    refused = [world.link.ask(said(device=MAEL), "sonos", "pause") for _ in range(5)]
+
+    assert {outcome.kind for outcome in refused} == {UNROUTED}
+    assert len(later.senders()) == 1 and len(world.router.requests) == 1
+    later.let_go()
+    assert world.link.ask(said(device=MAEL), "sonos", "pause").kind == ANSWER
+    world.close()
+
+
+def test_sends_held_after_their_answer_stay_within_the_cap():
+    """With the default cap, four requests are answered while their sends are still inside the
+    bus; the fifth finds no thread to send on, and no fifth thread is started."""
+    world = World(routed_wait=0.5)
+    later = LaterListener(world)
+
+    answered = [world.link.ask(said(device=str(300 + n)), "sonos", "pause") for n in range(6)]
+
+    kinds = [outcome.kind for outcome in answered]
+    assert kinds == [ANSWER] * MAX_IN_FLIGHT + [UNROUTED] * 2
+    assert len(later.senders()) == world.link._senders == MAX_IN_FLIGHT
+    assert len(world.router.requests) == MAX_IN_FLIGHT and world.link._held == 0
+    later.let_go()
+    assert world.link.ask(said(), "sonos", "pause").kind == ANSWER
+    world.close()
+
+
+def test_a_request_waits_for_a_sender_that_is_on_its_way_back():
+    """A send that is slow to come back is not a refusal: the next request waits for it within
+    its own `routed_wait`, and is sent when it is back."""
+    world = World(max_in_flight=1, routed_wait=5.0)
+    later = LaterListener(world)
+    assert world.link.ask(said(device=ZOE), "sonos", "pause").kind == ANSWER
+
+    worker, box = world.ask_in_thread(said(device=MAEL), "sonos", "pause")
+    deadline = time.monotonic() + 2.0
+    while world.link.in_flight() == 0 and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert world.link.in_flight() == 1 and len(world.router.requests) == 1  # waiting, not sent
+    started = time.monotonic()
+    later.release.set()  # the first send comes back
+    worker.join(2)
+
+    assert not worker.is_alive() and time.monotonic() - started < 1.0  # not its five seconds
+    assert box["outcome"].kind == ANSWER and len(world.router.requests) == 2
+    later.let_go()
+    world.close()
+
+
+def test_requests_one_after_the_other_never_meet_their_own_sender():
+    """On a bus that delivers in the emitting thread the answer wakes the handler while the
+    sender is still on its way out of `emit`. With a cap of one, the next request waits that
+    moment out: none is refused."""
+    world = World(max_in_flight=1)
+
+    kinds = {world.link.ask(said(), "sonos", "pause").kind for _ in range(200)}
+
+    assert kinds == {ANSWER} and len(world.router.requests) == 200
+    world.close()
+
+
+def test_close_ends_a_request_that_waits_for_a_sender(caplog):
+    world = World(max_in_flight=1, routed_wait=5.0)
+    later = LaterListener(world)
+    assert world.link.ask(said(device=ZOE), "sonos", "pause").kind == ANSWER
+    worker, box = world.ask_in_thread(said(device=MAEL), "sonos", "pause")
+    deadline = time.monotonic() + 2.0
+    while world.link.in_flight() == 0 and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert world.link.in_flight() == 1
+    started = time.monotonic()
+
+    with caplog.at_level(logging.WARNING, logger="thalovant_skillkit.connector"):
+        world.link.close()
+        worker.join(2)
+
+    assert not worker.is_alive() and time.monotonic() - started < 1.0
+    assert box["outcome"].kind == CLOSED and len(world.router.requests) == 1
+    assert "request not sent" not in caplog.text  # closed, not a bus that holds
+    later.let_go()
+    world.router.close()
 
 
 def test_a_link_built_for_a_skill_uses_its_bus_and_closes_with_it():

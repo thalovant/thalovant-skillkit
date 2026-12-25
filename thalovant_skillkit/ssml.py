@@ -167,7 +167,10 @@ _BOUNDARY = "\x00"
 # Characters XML 1.0 cannot carry at all, not even as an entity: a NUL or a stray escape
 # byte in a value from a service would make the whole line "not well-formed" and cost the
 # reply its markup. They are said as nothing, which is what a voice would do with them.
-_XML_ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+# Written as XML writes its own rule, by what a document may hold (`Char`: tab, line feed,
+# carriage return, U+0020 to U+D7FF, U+E000 to U+FFFD, U+10000 to U+10FFFF): everything else
+# goes, which is the other control characters, the surrogates, U+FFFE and U+FFFF.
+_XML_ILLEGAL = re.compile(r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
 
 def escape(value: Any) -> str:
