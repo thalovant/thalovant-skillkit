@@ -176,6 +176,41 @@ def test_anything_heard_a_stop_a_new_question_or_shutdown_ends_the_reminders(set
     assert len(skill.said()) == count
 
 
+def test_an_utterance_that_arrived_before_a_question_does_not_silence_it(setup):
+    """CodeRabbit on #91: the bus handler of an utterance can still be waiting for the asker's
+    lock when the handler that utterance led to asks. It then silenced the new question, which
+    got no reminder. Only an utterance that arrives after a question was asked silences it."""
+    skill, timers, asker = setup
+    asker.ask(turn(), "First?", patience=PATIENT)
+    lock, waiting, me = asker._lock, threading.Event(), threading.get_ident()
+
+    class Watched:
+        """The asker's lock, which says when another thread comes to wait for it."""
+
+        def __enter__(self):
+            if threading.get_ident() != me:
+                waiting.set()
+            return lock.__enter__()
+
+        def __exit__(self, *raised):
+            return lock.__exit__(*raised)
+
+    asker._lock = Watched()
+    with lock:  # something holds the asker (a reminder being sent to another room)
+        late = threading.Thread(target=asker.heard, args=(turn(),), daemon=True)
+        late.start()  # the utterance arrives, and its handler waits for the lock
+        assert waiting.wait(2)
+        asker.ask(turn(), "Ready?", patience=PATIENT)  # the question that utterance led to
+    late.join(2)
+    assert not late.is_alive()
+
+    (pending,) = timers.live()
+    timers.fire()
+    assert [m.data["utterance"] for m in skill.said()] == ["First?", "Ready?", "Take your time."]
+    asker.heard(turn())  # anything heard afterwards still ends the reminders
+    assert timers.live() == []
+
+
 def test_heard_keeps_the_question_for_a_near_miss(setup):
     _, _, asker = setup
     asker.ask(turn(), "Ready?", patience=PATIENT)

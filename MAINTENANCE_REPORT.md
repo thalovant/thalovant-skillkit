@@ -1,3 +1,52 @@
+## 2026-12-25 — 0.46.1, the CodeRabbit threads left open on merged pull requests
+
+The owner asked to fix the CodeRabbit comments. 22 review threads were unresolved on merged pull requests (#85, #89, #91, #95, #98). Each was read against `main` at 0.46.0 and tried with a probe before anything changed. Seven still held and are fixed here; fifteen had been fixed by a later pull request without the thread being closed.
+
+| Pull request | Where | Finding | Result |
+|---|---|---|---|
+| #98 | `connector.py` | A send can block before the waits start, and `close()` cannot end it | Fixed here. 0.46.0 had fixed the case of a client that says it is not connected. |
+| #95 | `CHANGELOG.md` | "Output is unchanged" for the bounded read | Fixed here: the sentence, and the output it was wrong about. |
+| #95 | `test_shared_helpers.py` | The packaged-location test can pass on a remembered answer | Fixed here. |
+| #95 | `outside_text.py` | "value 1 000" cut to "value 1" | Fixed here. |
+| #89 | `outside_text.py` | "10 万" still cut with a limit of 7 | Fixed here. |
+| #89 | `outside_text.py` | A code that begins with letters is cut | Fixed here. |
+| #91 | `ask.py` | `heard` silences the question its own utterance led to | Fixed here for a hub's bus. Not for a bus that delivers in the emitting thread ([SUGGESTIONS.md](SUGGESTIONS.md)). |
+| #91 | `answer_words/fr-CA` | "absolument non" read as yes | Already fixed in 0.43.1 (#92): `test_a_french_yes_followed_by_non_is_no_yes`. |
+| #91 | `answer_words/sl-SI` | "zagotovo prosim" read as repeat | Already fixed in 0.43.1: `test_a_yes_with_a_courtesy_after_it_is_a_yes_not_a_repeat`. |
+| #91 | `answers.py` | `kinds` given as an iterator | Already fixed in 0.43.1: `test_kinds_may_be_an_iterator`. |
+| #91 | `answers.py` | "play Inception" taken as a choice | Already fixed in 0.43.1: `test_a_request_or_a_refusal_around_a_choice_is_no_answer`. |
+| #91 | `answers.py` | A language without words reads a choice's text | Already fixed in 0.43.1: `test_a_language_without_words_does_not_read_a_choice_by_its_text_either`. |
+| #91 | `answers.py` | "the fourth" with five choices | Already fixed in 0.43.1: `test_the_fourth_is_the_fourth_of_five_and_the_last_is_not`. |
+| #91 | `answers.py` | A phrase said exactly is a near miss | Already fixed in 0.43.1: `test_a_phrase_said_as_it_is_is_no_near_miss`. |
+| #91 | `ask.py` | Pauses of SSML in a plain string are not counted | Already fixed in 0.43.1: `test_the_wait_counts_a_pause_written_in_a_plain_string`. |
+| #91 | `ask.py` | Two questions at once leave the wrong one pending | Already fixed in 0.43.1: `test_two_questions_at_once_leave_pending_on_the_one_the_room_heard_last`. |
+| #91 | `ask.py` | A replaced timer's callback still speaks | Already fixed in 0.43.1: `test_a_timer_replaced_while_its_callback_waited_says_nothing`. |
+| #91 | `ask.py` | A reminder shows an untrusted card raw | Already fixed in 0.43.1: `test_a_reminder_shows_an_untrusted_card_cleaned_and_marked`, `test_a_reask_shows_an_untrusted_card_cleaned_and_marked`. |
+| #89 | `place.py` | `_packaged` follows `OVOS_DEFAULT_CONFIG` | Already fixed in 0.45.0 (#95). |
+| #85 | `CHANGELOG.md` | "above" for an entry that is below | Already fixed by #86. |
+| #85 | `MAINTENANCE_REPORT.md` | Says the sdist carries the changelog | Already fixed by #86. |
+| #85 | `MAINTENANCE_REPORT.md` | Records a merge that had not happened | Already fixed by #86, and the merge has happened since. |
+
+What changed:
+
+- [connector.py](thalovant_skillkit/connector.py): `ConnectorLink._exchange` hands the request to the bus on a thread of the link's own (`_send`) and starts the handler's waits at that moment. A send the bus still holds when `routed_wait` runs out is counted (`_held`), and the link sends nothing more until it comes back. No signature, default or wait changed.
+  - Measured on 0.46.0 with the client's own class (ovos-bus-client 2.11.29a1, connection never opened, lost between the link's check and the send): the handler was held 20.0 s, and `close()` returned while it stayed blocked. With the change, and `routed_wait` set to 0.2 s: `unrouted` after 0.2 s, and `close()` ends it at once.
+  - Considered and not done: taking the time of the send off `routed_wait`. A client that reconnects after five seconds sends the request then, and a wait already used up would answer `unrouted` for a request that is on its way.
+- [ask.py](thalovant_skillkit/ask.py): `Asker.heard` notes its place in the order of arrival before it waits for the lock (`_arrived`), and silences a question only when the question was stored before that. The 2026-12-14 sweep had left this thread with "the only way to tell is the words"; the order of arrival needs no words, and covers the case a hub can produce.
+- [outside_text.py](thalovant_skillkit/outside_text.py): `_shortened` reads `_LOOK_AHEAD` (64) characters past its window, and `speakable_long` hands it at most `MAX_LONG_TEXT + 1` characters, so the published bound on what is read stands. Against the cut of before 0.45.0, with today's multiplier rule, 200,000 made-up texts gave the same result whenever both read the same stretch.
+- [test_shared_helpers.py](test/test_shared_helpers.py): the packaged-location test clears `_packaged`'s memory before and after. With the loader of before 0.45.0 and a remembered answer, the test as merged passed; with the memory cleared it fails, as it should.
+- Version 0.46.1 in `version.py`, `pyproject.toml`, `uv.lock` (the package's own entry), the README and reference install pins and QUICK_FACTS. Not tagged, not published.
+
+Tests: 11 new or changed tests fail on the 0.46.0 sources and pass here. In [test_connector.py](test/test_connector.py) seven new ones (70 in all, every line and branch of `connector.py`: 280 statements, 90 branches), one of them a check that a handler which raises after `routed` still ends the wait at once, as before. In [test_ask.py](test/test_ask.py) one. In [test_shared_helpers.py](test/test_shared_helpers.py) three new and one tightened. Whole suite on Python 3.13.11, four workers: 4987 passed, 54 skipped (the live Redis and PostgreSQL runs, the voice file); `ruff check thalovant_skillkit test scripts` clean.
+
+Not verified: nothing was run on a hub, a device or a live bus. The bus client's 20 seconds were measured on its class without a connection, and the test that uses that class skips on a client that does not have its two waits (`CONNECT_WAIT_S`, `SEND_RECONNECT_TIMEOUT_S`). No skill was run against this version.
+
+### Transparency Report
+
+- **AI Model**: Claude Fable 5.2 (`claude-fable-5-2`).
+- **Actions Taken**: read the 22 threads and the code each names; probed every claim on `main`; wrote the four changes, their tests, the measurements and these notes; bumped the version; opened the pull request.
+- **Oversight**: the owner asked for the fixes. Review is in the pull request; the agent did not merge, tag, publish, or answer any review thread.
+
 ## 2026-12-24 — 0.46.0, `connector`: the one client for the hub's home router
 
 The owner asked for the hub-side client of the home router to exist once, in the kit. It existed three times: in the library the Media and Music Assistant skills share, inside the Home skill, and in the Sonos skill, which wrote its own because a public skill cannot depend on that library. The three disagreed on how long to wait.

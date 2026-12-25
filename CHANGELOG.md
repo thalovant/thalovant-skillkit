@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.46.1 (2026-12-25)
+
+Fixes from a sweep of the 22 CodeRabbit threads still open on merged pull requests (#85, #89, #91, #95, #98). Fifteen were already fixed, by #86, by #92 (0.43.1) and by #95 (0.45.0); the seven others are below. Nothing is removed or renamed, and no signature, default or wait changes.
+
+### Changed for existing callers
+
+- **`outside_text.speakable_long` again leaves out a number or a code that a cut would part.** 0.45.0 made the cut read its window and one character more, so the rest of a number or a token was not seen.
+  - "value 1 000" with a limit of 8 gave "value 1…", one for a thousand. "価格は 10 万円です" with a limit of 7 gave "価格は 10…", ten for 100,000. "The code is ABCDEFGHIJK1 ok" with a limit of 20 gave "The code is ABCDEFG…". They give "value…", "価格は…" and "The code is…" again, as before 0.45.0.
+  - A word with a mark inside it that does not fit ("can't", "porte-monnaie") is left out again, where 0.45.0 cut it: "I can't believe it" with a limit of 6 is "I…", not "I can…".
+  - The cut now looks 64 characters past its place (`_LOOK_AHEAD`), and still never past the 100,000 characters, and the one after them, that `speakable_long` reads.
+  - Unchanged: a word of letters alone is still cut ("supercali…"), and a text of ordinary sentences is cut at the same space.
+  - Not covered: a token that is letters for 64 characters past the cut is taken for a word, whatever follows it.
+  - Who is affected: a caller of `speakable_long`, `clean_data` or `dialog_safe` (and `connector.Outcome.values`, which uses it) whose text is longer than its limit and has no space in the last two fifths before the cut. The kit's records name no skill that uses these modules yet.
+  - Found by CodeRabbit on #89 and #95.
+- **`connector.ConnectorLink` hands a request to the bus on a thread of its own.** Outcomes and waits are the same on a bus that sends at once. On a bus that delivers in the emitting thread (`testing.DeliveringBus`), the router's handlers now run on that thread, not on the one that called `ask`. No skill uses the module yet. The reason is the first fix below.
+
+### Fixed
+
+- **`connector`: a bus that holds a send no longer holds the handler.** `ask` and `ask_home` called the bus's `emit` before either wait started. The bus client the kit locks parks a sender for 20 seconds when its connection is lost (10 s, then 10 s more, then it drops the message), and `close()` could not end that.
+  - 0.46.0 already sent nothing to a client that said it was not connected. A connection lost between that check and the send still held the handler: 20.0 s when measured, with `close()` returning and the handler staying blocked.
+  - Now the handler waits `routed_wait` (3 s) from the moment the request is handed over, whatever the bus does with it, and `close()` ends the wait at once: 0.2 s and 0.000 s in the same measurement, with `routed_wait` at 0.2 s.
+  - While the bus still holds a send whose wait ran out, the link sends nothing more and answers `unrouted` at once, so no thread is parked per request.
+  - Not covered: the request the bus holds is not taken back. A client that reconnects within its own wait sends it then, after the skill was told `unrouted`. `Outcome` already says that such a request may have been carried out.
+  - Found by CodeRabbit on #98.
+- **`ask.Asker`: an utterance no longer silences the question it led to.** The bus handler that ends reminders (`heard`) could still be waiting for the asker's lock when the skill's handler for the same utterance asked a question. It then silenced that new question, which got no reminder. `heard` now notes when it was called, before it waits, and silences only what was asked before that.
+  - Not covered: a bus that delivers in the emitting thread (`testing.DeliveringBus`) calls `heard` after the handler has returned, so a question asked from a handler on such a bus is still silenced once the asker follows the bus. A hub's bus client runs handlers on a pool, in the order the messages came.
+  - Found by CodeRabbit on #91.
+- **The test of `place`'s packaged location reads it afresh.** `_packaged` remembers its answer for the life of the process, so the test passed with the loader of before 0.45.0 whenever an earlier test had read the location. It clears that memory first. Found by CodeRabbit on #95.
+- **The 0.45.0 entry below said "Output is unchanged" for the bounded read of `speakable_long`.** It was not: see the first change above.
+
 ## 0.46.0 (2026-12-24)
 
 One new module, `connector`, with its test doubles, and the knowledge deadline merged since 0.45.0. Nothing existing is removed or renamed, and no signature changes.
@@ -43,7 +73,7 @@ One new module, `connector`, with its test doubles, and the knowledge deadline m
 Fixes from a sweep of the CodeRabbit threads left open on #88 to #94 (2026-12-07 to 2026-12-14).
 
 - **`outside_text.speakable_long` no longer cuts a number from its multiplier.** "価格は 10 万円です" with a limit of 8 gave "価格は 10…", which reads as ten instead of 100,000; a gap between a number and 十, 百, 千, 万, 萬, 亿, 億 or 兆 is now no place to cut, as a gap between digit groups already was.
-- **`speakable_long` reads nothing past `MAX_LONG_TEXT` characters.** `_shortened` scanned the whole of a run with no break (4,000,000 letters took about 0.6 s here, against 2 ms now); it now looks at the window and the character after it, so a token that crosses the window is judged by what of it is inside. Output is unchanged.
+- **`speakable_long` reads nothing past `MAX_LONG_TEXT` characters.** `_shortened` scanned the whole of a run with no break (4,000,000 letters took about 0.6 s here, against 2 ms now); it now looks at the window and the character after it, so a token that crosses the window is judged by what of it is inside. Output did change, which this entry denied until 0.46.1: a number or a code whose rest lay past the window was cut ("value 1 000" with a limit of 8 gave "value 1…"). 0.46.1 looks 64 characters further and leaves such a token out again.
 - **`place` reads the placeholder location from the `mycroft.conf` inside `ovos-config`,** not from `ovos_config.locations.DEFAULT_CONFIG`, which follows `OVOS_DEFAULT_CONFIG`. The satellite installer points that variable at a file holding the real location, so the real location was taken for the placeholder and dropped.
 
 ## 0.44.0 (2026-12-08)

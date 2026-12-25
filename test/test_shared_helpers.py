@@ -215,7 +215,43 @@ def test_a_huge_run_without_a_break_is_not_read_past_the_window(monkeypatch):
     monkeypatch.setattr(outside_text, "_TOKEN", Spy())
     said = outside_text.speakable_long("a" * 2_000_000, 100)
     assert said == "a" * 99 + "\u2026"
-    assert seen and max(seen) <= outside_text.MAX_LONG_TEXT + 1, seen
+    assert seen and max(seen) <= 2400 + 1 + outside_text._LOOK_AHEAD, seen
+    # Without a limit the window is the ceiling itself: what is looked at past a cut never
+    # reaches beyond the `MAX_LONG_TEXT` characters, and the one after them, read before.
+    outside_text.speakable_long("a" * 2_000_000)
+    assert max(seen) == outside_text.MAX_LONG_TEXT + 1, max(seen)
+
+
+def test_a_number_is_not_cut_from_the_part_the_window_hid():
+    """CodeRabbit on #95 and #89: the window ended before the rest of a number, so the gap
+    inside it looked like a place to cut. 1 000 came out as 1, and 100,000 as ten."""
+    assert outside_text._shortened("value 1 000", 7) == "value"
+    assert outside_text.speakable_long("value 1 000", 8) == "value\u2026"
+    for limit in (7, 8):
+        assert outside_text.speakable_long("価格は 10 万円です", limit, lang="ja-JP") == (
+            "価格は\u2026"), limit
+    assert outside_text.speakable_long("value 1 000 or so", 12) == "value 1 000\u2026"
+
+
+def test_a_code_is_not_cut_where_the_window_hid_its_digits():
+    """CodeRabbit on #89: a token was judged by its part inside the window, so a code that
+    began with letters was cut like a word, and its first half read as another code."""
+    assert outside_text.speakable_long("The code is ABCDEFGHIJK1 ok", 20) == "The code is\u2026"
+    assert outside_text._shortened("a" * 2401 + "1", 2400) == ""
+    assert outside_text.speakable_long("see ABCDEFGHIJKLMNOPQRSTUVWXYZ-7 now", 12) == "see\u2026"
+    # A word of letters alone is still cut, whatever follows it.
+    assert outside_text.speakable_long("The word is ABCDEFGHIJKL ok", 20) == (
+        "The word is ABCDEFG\u2026")
+
+
+def test_what_follows_a_cut_is_read_for_a_bounded_stretch_only():
+    """A run of letters longer than the stretch is a word as far as the cut can tell: the
+    digit after it is not looked for, so that the work never grows with the text."""
+    look = outside_text._LOOK_AHEAD
+    assert outside_text._shortened("a" * (100 + look) + "1", 100) == ""
+    assert outside_text._shortened("a" * (101 + look) + "1", 100) == "a" * 100
+    # A caller that hands over nothing past the window gets the token judged by what it gave.
+    assert outside_text._shortened("a" * 101, 100) == "a" * 100
 
 
 def test_a_long_word_may_still_be_cut_and_so_may_text_without_spaces():
@@ -683,7 +719,8 @@ def test_a_hub_that_changed_only_its_zone_is_still_no_place(hub):
     assert _zone({}, setting="Asia/Tokyo") == "Asia/Tokyo"
 
 
-def test_the_placeholder_is_read_from_the_package_not_the_overridden_default(tmp_path, monkeypatch):
+def test_the_placeholder_is_read_from_the_package_not_the_overridden_default(
+        tmp_path, monkeypatch, request):
     """CodeRabbit on #89: `OVOS_DEFAULT_CONFIG` (set by the satellite installer) holds the
     real location; it must not be taken for the placeholder."""
     import ovos_config.locations
@@ -693,6 +730,10 @@ def test_the_placeholder_is_read_from_the_package_not_the_overridden_default(tmp
     custom = tmp_path / "mycroft.conf"
     custom.write_text(json.dumps({"location": tokyo}), encoding="utf-8")
     monkeypatch.setattr(ovos_config.locations, "DEFAULT_CONFIG", str(custom))
+    # `_packaged` remembers its answer for the life of the process (CodeRabbit on #95): read
+    # it afresh here, or an earlier test's answer would pass this one whatever the loader does.
+    place._packaged.cache_clear()
+    request.addfinalizer(place._packaged.cache_clear)
     shipped = place._packaged()
     assert shipped and shipped["coordinate"]["latitude"] == pytest.approx(38.971669)
     assert not place.is_packaged_location(tokyo)

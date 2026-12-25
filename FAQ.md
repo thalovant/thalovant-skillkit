@@ -34,7 +34,11 @@ No. Each request has its own id of 128 random bits, and an answer is taken only 
 
 ## Why does `ask` come back `unrouted` or `not_available` in my test?
 
-`FakeRouter` needs a bus that delivers: `testing.DeliveringBus` or the bus of `skill_harness`; `testing.FakeBus` only records, so nothing answers and the outcome is `unrouted`. `not_available` means the request was not forwarded from an utterance the router stamped: build the utterance with `FakeRouter.stamped(...)`. The real router refuses such a request the same way.
+`FakeRouter` needs a bus that delivers: `testing.DeliveringBus` or the bus of `skill_harness`; `testing.FakeBus` only records, so nothing answers and the outcome is `unrouted`. The link calls `emit` on a thread of its own (0.46.1), so a handler on `DeliveringBus` runs there, not on the thread that called `ask`. `not_available` means the request was not forwarded from an utterance the router stamped: build the utterance with `FakeRouter.stamped(...)`. The real router refuses such a request the same way.
+
+## Can a bus that lost its connection block my handler in `ask`?
+
+Not past the link's own waits. A bus client that says it is not connected is sent nothing, and the outcome is `unrouted` at once. A request is handed to the bus on a thread of the link's own, so when the connection drops at that very moment the bus client holds that thread, not your handler: the handler gets `unrouted` after `routed_wait` (3 seconds), and `close()` ends it sooner. Until the bus lets go of that request (20 seconds with the client the kit locks), every other request on the link is `unrouted` at once and is not sent. The held request may still go out if the client reconnects in that time, so do not say that nothing happened. Since 0.46.1; before, the handler was held for those 20 seconds ([AUDIT.md](AUDIT.md)).
 
 ## Why is the fifth request `busy`?
 

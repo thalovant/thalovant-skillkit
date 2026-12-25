@@ -640,6 +640,181 @@ def test_a_bus_that_is_not_connected_is_not_sent_to_and_nobody_waits(world, capl
     assert world.link.ask(said(), "sonos", "pause", KITCHEN).kind == ANSWER
 
 
+class HoldingBus(DeliveringBus):
+    """A bus whose `emit` does not return while `held` is set: what a bus client does to
+    whoever sends when its connection drops under the send."""
+
+    def __init__(self):
+        super().__init__()
+        self.held = threading.Event()
+        self.entered = threading.Event()
+        self.released = threading.Event()
+        self.sends = 0
+
+    def emit(self, msg):
+        if self.held.is_set() and msg.msg_type.endswith(".request"):
+            self.sends += 1
+            self.entered.set()
+            self.released.wait(10)
+        super().emit(msg)
+
+
+def held_world(**options):
+    world = World.__new__(World)
+    world.bus = HoldingBus()
+    world.router = FakeRouter(world.bus)
+    options.setdefault("routed_wait", 0.15)
+    options.setdefault("answer_wait", 0.3)
+    world.link = ConnectorLink(world.bus, SKILL_ID, **options)
+    world.bus.held.set()
+    return world
+
+
+def settle(world, seconds=2.0):
+    """Let the bus go, and wait until the link has seen its send come back."""
+    world.bus.held.clear()
+    world.bus.released.set()
+    deadline = time.monotonic() + seconds
+    while world.link._held and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert world.link._held == 0
+
+
+def test_a_send_the_bus_holds_does_not_hold_the_handler_past_its_wait():
+    """CodeRabbit on #98: `emit` blocked before either wait started, so a handler was held for
+    as long as the bus held the send, whatever `routed_wait` said."""
+    world = held_world()
+
+    started = time.monotonic()
+    outcome = world.link.ask(said(), "sonos", "pause", KITCHEN)
+    elapsed = time.monotonic() - started
+
+    assert outcome.kind == UNROUTED and outcome.answer is None
+    assert 0.1 < elapsed < 1.0, elapsed  # `routed_wait`, not the ten seconds the bus held it
+    assert world.link.in_flight() == 0 and world.bus.sends == 1
+    settle(world)
+    world.close()
+
+
+def test_close_ends_a_request_whose_send_the_bus_still_holds():
+    world = held_world(routed_wait=5.0, answer_wait=5.0)
+    worker, box = world.ask_in_thread(said(), "sonos", "pause")
+    assert world.bus.entered.wait(2)  # the send is inside the bus, and stays there
+    started = time.monotonic()
+
+    world.link.close()
+    worker.join(2)
+
+    assert not worker.is_alive() and time.monotonic() - started < 1.0
+    assert box["outcome"].kind == CLOSED and world.link.in_flight() == 0
+    world.bus.released.set()
+    world.router.close()
+
+
+def test_while_the_bus_holds_a_send_the_next_request_is_not_sent(caplog):
+    """A handler per request must not be parked behind a bus that is not sending: the link
+    sends nothing more until the send it already handed over has come back."""
+    world = held_world()
+    assert world.link.ask(said(device=ZOE), "sonos", "pause").kind == UNROUTED
+    assert world.link._held == 1
+
+    threads, started = threading.active_count(), time.monotonic()
+    with caplog.at_level(logging.WARNING, logger="thalovant_skillkit.connector"):
+        refused = [world.link.ask(said(device=MAEL), "sonos", "pause") for _ in range(20)]
+
+    assert {outcome.kind for outcome in refused} == {UNROUTED}
+    # At once (twenty waits for `routed` would take three seconds), and nothing was sent.
+    assert time.monotonic() - started < 1.0 and world.bus.sends == 1
+    assert "the bus still holds an earlier request: sonos pause request not sent" in caplog.text
+    assert world.link.in_flight() == 0 and threading.active_count() <= threads
+    settle(world)  # the bus lets go: the held request goes out late, and the link is usable
+    assert len(world.router.requests) == 1
+    assert world.link.ask(said(device=MAEL), "sonos", "pause").kind == ANSWER
+    world.close()
+
+
+def test_a_send_that_came_back_in_time_is_not_counted_as_held(world):
+    world.router.mode = "silent"
+    assert world.link.ask(said(), "sonos", "pause").kind == UNROUTED  # sent; nobody routed it
+    assert world.link._held == 0
+    world.router.mode = "answer"
+    assert world.link.ask(said(), "sonos", "pause").kind == ANSWER
+
+
+def test_a_handler_that_fails_after_the_router_said_routed_ends_the_wait(world):
+    """A bus that delivers in the sending thread can raise out of `emit` after `routed`: the
+    request is then unrouted at once, as it was when the handler itself sent."""
+    world.router.mode = "routed"
+
+    def fail(_message):
+        raise RuntimeError("another listener of the request failed")
+
+    world.bus.on("thalovant.connector.request", fail)
+    started = time.monotonic()
+    outcome = world.link.ask(said(), "sonos", "pause", answer_wait=5.0)
+
+    assert outcome.kind == UNROUTED and time.monotonic() - started < 1.0
+    world.bus.remove("thalovant.connector.request", fail)
+
+
+def test_no_thread_to_send_on_is_a_router_out_of_reach(world, caplog, monkeypatch):
+    class NoThread:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(connector.threading, "Thread", NoThread)
+    started = time.monotonic()
+    with caplog.at_level(logging.WARNING, logger="thalovant_skillkit.connector"):
+        outcome = world.link.ask(said(), "sonos", "pause")
+
+    assert outcome.kind == UNROUTED and time.monotonic() - started < 0.1
+    assert world.bus.emitted == [] and world.link._held == 0 and world.link.in_flight() == 0
+    assert "could not send a sonos pause request" in caplog.text
+
+
+def test_a_bus_client_that_drops_under_the_send_does_not_hold_the_handler(monkeypatch):
+    """The bus client the kit locks, itself: a connection lost between the link's check and the
+    send parks the sender for `CONNECT_WAIT_S + SEND_RECONNECT_TIMEOUT_S` (10 s each; 20.0 s
+    measured on 0.46.0) and then drops the message. Shortened here to 0.5 s each."""
+    client_module = pytest.importorskip("ovos_bus_client.client.client")
+    waits = ("CONNECT_WAIT_S", "SEND_RECONNECT_TIMEOUT_S")
+    if not all(hasattr(client_module.MessageBusClient, name) for name in waits):
+        pytest.skip("this bus client does not wait by these two numbers")
+
+    class DropsAfterTheCheck(threading.Event):
+        """Says "connected" to its first reader, the link's check, and the truth afterwards."""
+
+        def __init__(self):
+            super().__init__()
+            self.asked = 0
+
+        def is_set(self):
+            self.asked += 1
+            return True if self.asked == 1 else super().is_set()
+
+    monkeypatch.setattr(client_module.MessageBusClient, "CONNECT_WAIT_S", 0.5)
+    monkeypatch.setattr(client_module.MessageBusClient, "SEND_RECONNECT_TIMEOUT_S", 0.5)
+    client = client_module.MessageBusClient()
+    client.started_running = True  # as after run_forever(): a lost connection, not a new client
+    client.connected_event = DropsAfterTheCheck()
+    link = ConnectorLink(client, SKILL_ID, routed_wait=0.15, answer_wait=0.3)
+
+    started = time.monotonic()
+    outcome = link.ask(said(), "sonos", "pause")
+    elapsed = time.monotonic() - started
+
+    assert outcome.kind == UNROUTED and elapsed < 0.6, elapsed  # the client parks for a second
+    assert link._held == 1
+    deadline = time.monotonic() + 5.0
+    while link._held and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert link._held == 0 and 0.8 < time.monotonic() - started < 4.0  # the client gave up
+    link.close()
+
+
 def test_a_link_built_for_a_skill_uses_its_bus_and_closes_with_it():
     bus = DeliveringBus()
     router = FakeRouter(bus)
