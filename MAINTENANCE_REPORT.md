@@ -140,6 +140,27 @@ Left open, in [AUDIT.md](AUDIT.md): an utterance that arrives while a session ha
 - **Actions Taken**: read the seven threads and the code each names; reproduced each on `main`; wrote the changes to `connector.py`, `ask.py` and `ssml.py`, their tests, the probes and these notes; opened the pull request. No thread was answered or resolved, no alert dismissed, nothing merged, tagged or published.
 - **Oversight**: reviewed by the session lead before merge.
 
+## 2026-12-25 — 0.46.1, third round: three remarks on #101 itself
+
+CodeRabbit reviewed the second sweep (#101) after it was merged and left three remarks on the cleaner for outside text. Each was tried on `main` at `4d3515e2` first; all three held.
+
+| Where | Finding | Result |
+|---|---|---|
+| `_outside.py`, `_already_compared` | "≥ 5    이상" (four spaces) became "5 이상 이상": only three spaces were looked past | Fixed: the words are looked for along the value's line (`_along_the_line`). `test_words_already_written_after_a_value_are_seen_past_any_number_of_spaces`. |
+| `_outside.py`, `_already_compared` | "≥ 5 이상치" kept its sign: the beginning of a noun was taken for comparison words | Fixed: `_said_of_a_value` wants the words whole, or with a Korean particle against them. `test_the_beginning_of_a_longer_word_is_no_comparison_already_said`. |
+| `_outside.py`, `_whole_numbers` | "가격 삼십만원" cut inside the figure gave "가격 삼…" | Fixed: `_korean_figure_parted`, `_korean_digit_of_a_figure`. `test_no_cut_leaves_part_of_a_figure_written_in_korean_number_words`, `test_no_read_limit_leaves_part_of_a_figure_written_in_korean_number_words`. |
+| `outside_text.py`, `_shortened` (no remark; the same fault beside it) | `speakable_long` cut "가격은 삼십만원입니다" to "가격은 삼십…" | Fixed: `_outside.korean_figure_cut`. `test_a_cut_does_not_part_a_figure_written_in_korean_number_words`. |
+
+Also here: `test_nothing_about_a_household_stays_on_the_link` failed once in CI on #101 because a lock printed a memory address that held the digits of a test device ("202"); the test now leaves addresses out (merged with #101).
+
+Verification: the 31 new cases, 12 of which fail with `_outside.py` and `outside_text.py` of `4d3515e2` put back; `test/test_outside_cleaner.py` whole; the full suite and `ruff check thalovant_skillkit test scripts` (results in the pull request). Nothing was said by a voice or run on a hub; the Korean examples were checked against the word lists, not by a reader of Korean.
+
+### Transparency Report
+
+- **AI Model**: Claude Fable 5.2 (`claude-fable-5-2`).
+- **Actions Taken**: reproduced the three remarks, wrote the changes to `_already_compared` and `_whole_numbers`, their tests, and the entries in CHANGELOG.md and AUDIT.md.
+- **Oversight**: written and merged by the session lead after the checks passed; no second reader.
+
 ## 2026-12-24 — 0.46.0, `connector`: the one client for the hub's home router
 
 The owner asked for the hub-side client of the home router to exist once, in the kit. It existed three times: in the library the Media and Music Assistant skills share, inside the Home skill, and in the Sonos skill, which wrote its own because a public skill cannot depend on that library. The three disagreed on how long to wait.

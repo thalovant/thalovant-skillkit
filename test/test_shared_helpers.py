@@ -260,6 +260,22 @@ def test_a_long_word_may_still_be_cut_and_so_may_text_without_spaces():
         "天气很好我们去公园吧天\u2026")
 
 
+@pytest.mark.parametrize(
+    "limit, said",
+    [
+        (5, "가격은\u2026"), (6, "가격은\u2026"), (7, "가격은\u2026"),  # inside "삼십만"
+        (8, "가격은 삼십만\u2026"),                                     # the whole figure
+    ],
+)
+def test_a_cut_does_not_part_a_figure_written_in_korean_number_words(limit, said):
+    """CodeRabbit on #101: "삼십만원" is 300,000 won, "삼십" is 30 and "삼" is 3."""
+    text = "가격은 삼십만원입니다 여러분"
+    assert outside_text.speakable_long(text, limit, lang="ko-KR") == said
+    # a syllable that is also a number word, at the end of an ordinary word, stays with it
+    company = "우리 회사만 갑니다 여러분"
+    assert outside_text.speakable_long(company, 6, lang="ko-KR") == "우리 회사\u2026"
+
+
 @pytest.mark.parametrize("before", [900, 985, 986, 990, 995, 999, 1000, 2395])
 def test_two_pieces_do_not_spell_an_address_between_them(before):
     text = "\u6f22" * before + "www.\u4f8b\u5b50\u7f51\u7ad9\u6d4b\u8bd5.com" + "\u6f22" * 1500

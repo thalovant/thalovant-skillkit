@@ -318,8 +318,9 @@ def _inside_a_number(text: str, at: int) -> bool:
 def _shortened(text: str, room: int) -> str:
     """At most `room` characters of `text`, ending where nothing is parted: at a space,
     between two letters of a script written without spaces, or else after a mark that does
-    not stand inside a number. A word of letters alone may be cut. A number, an address or
-    a code is kept whole or left out, because its first half can be another one.
+    not stand inside a number. A word of letters alone may be cut, but not inside a figure
+    written in Korean number words. A number, an address or a code is kept whole or left out,
+    because its first half can be another one.
 
     Nothing past `room + 1 + _LOOK_AHEAD` characters is read, so a caller may pass a text of
     any length. What follows the window is only looked at: it says whether a gap at the end
@@ -356,7 +357,9 @@ def _shortened(text: str, room: int) -> str:
     word = word.rstrip(".,;:!?\"')\u2026")
     letters = all(unicodedata.category(char)[0] in "LM" and char not in _NUMERALS
                   for char in word)
-    return text[:room] if word and letters else text[:best]
+    if word and letters and not _outside.korean_figure_cut(text, room):  # "삼십 | 만원"
+        return text[:room]
+    return text[:best]
 
 
 def _limit(limit: object, default: int | None) -> int | None:
