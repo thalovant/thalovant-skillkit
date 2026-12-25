@@ -10,7 +10,9 @@ CodeRabbit could not read #102 before it was merged (its review limit) and does 
 | `_outside.py`, `_whole_numbers` and `korean_figure_cut` | "우리 회사만이 답입니다" lost "사만" | Fixed: number words against a word are that word's, however many. |
 | `outside_text.py`, `_shortened` | `AttributeError` with a core loaded before 0.46.1 | Fixed: `getattr`, as `_without_tags` does. `test_a_word_is_still_cut_with_a_core_loaded_before_the_korean_check`. |
 
-Verification: 10 of the new cases fail with `_outside.py` and `outside_text.py` of `f5f88189` put back; the full suite and `ruff check thalovant_skillkit test scripts` (results in the pull request). Nothing was said by a voice or run on a hub; the Korean examples are the reviewer's and were not checked by a reader of Korean.
+CodeRabbit then read this pull request (#104) and left three more, fixed in it: endings written one against the other after comparison words ("이상에서도": `_ends_after_endings`, up to `_MOST_ENDINGS`), a Latin letter with a mark before a figure ("Café삼십만원": `_latin`), and the core of 0.46.1 loaded beside this `outside_text` (its `korean_figure_cut` is used: `test_a_core_of_0_46_1_still_keeps_a_korean_figure_whole`).
+
+Verification: the new cases fail with `_outside.py` and `outside_text.py` of `f5f88189` put back (counted in the pull request); the full suite and `ruff check thalovant_skillkit test scripts` (results in the pull request). Nothing was said by a voice or run on a hub; the Korean examples are the reviewer's and were not checked by a reader of Korean.
 
 ### Transparency Report
 

@@ -2469,6 +2469,11 @@ def test_words_already_written_after_a_value_are_seen_past_any_number_of_spaces(
         ("ko", "\u2265 5 이상도 가능", "\u2265 5 이상도 가능"),
         ("ko", "\u2265 5 이상만 허용", "\u2265 5 이상만 허용"),
         ("ko", "\u2265 5 이상입니다.", "\u2265 5 이상입니다."),
+        # endings written one against the other
+        ("ko", "\u2265 5 이상에서도 가능", "\u2265 5 이상에서도 가능"),
+        ("ko", "\u2265 5 이상입니다만 괜찮습니다", "\u2265 5 이상입니다만 괜찮습니다"),
+        # an ending and then a word is still a longer word
+        ("ko", "\u2265 5 이상도치", "5 이상 이상도치"),
         ("ko", "\u2264 5 초과", "\u2264 5 초과"),
         ("eu", "\u2265 5 edo handiagoa", "\u2265 5 edo handiagoa"),
     ],
@@ -2555,6 +2560,8 @@ def test_a_figure_in_numerals_that_ends_at_the_cut_stays():
         # a mark or a Latin letter before them is no such word: the figure goes, the rest stays
         ("(삼십만원)", 3, "(\u2026"),
         ("VIP삼십만원", 5, "VIP\u2026"),
+        ("Café삼십만원", 6, "Café\u2026"),   # a Latin letter with a mark is a Latin letter
+        ("Café삼십만원", 7, "Café\u2026"),
         # with a digit in it the run is a figure wherever it is written
         ("회사5만삼천원", 6, "회사\u2026"),
         ("가격 5만삼천원", 6, "가격\u2026"),

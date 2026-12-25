@@ -359,11 +359,17 @@ def _shortened(text: str, room: int) -> str:
                   for char in word)
     if not (word and letters):
         return text[:best]
-    # A core loaded before 0.46.2 has no such check (see `_without_tags`): the word is cut then.
+    # The loaded core may be an older kit's (see `_without_tags`): 0.46.1 says whether a figure
+    # is parted and not where it begins, and a core before it says neither, so the word is cut.
     figure_start = getattr(_outside, "korean_figure_start", None)
-    figure = figure_start(text, room) if figure_start is not None else -1
-    if figure >= 0:  # "삼십 | 만원": the figure is left out, what is written before it stays
-        return text[:max(best, figure)]
+    if figure_start is not None:
+        figure = figure_start(text, room)
+        if figure >= 0:  # "삼십 | 만원": the figure is left out, what is written before it stays
+            return text[:max(best, figure)]
+        return text[:room]
+    figure_cut = getattr(_outside, "korean_figure_cut", None)
+    if figure_cut is not None and figure_cut(text, room):
+        return text[:best]
     return text[:room]
 
 

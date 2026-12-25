@@ -1122,21 +1122,31 @@ def _after_comparison_words() -> tuple[str, ...]:
     return (*_particles(), *_viewed(_AFTER_COMPARISON_WORDS))
 
 
+#: The most endings read one after the other behind Korean comparison words: "이상에서도".
+_MOST_ENDINGS = 3
+
+
+def _ends_after_endings(seen: str, at: int, endings: tuple[str, ...], left: int) -> bool:
+    """Whether `seen[at:]` ends there, at a space or at a mark, after at most `left` of
+    `endings` written one against the other ("에서도", "입니다만")."""
+    if at == len(seen) or not seen[at].isalnum():
+        return True
+    return left > 0 and any(
+        seen.startswith(ending, at)
+        and _ends_after_endings(seen, at + len(ending), endings, left - 1)
+        for ending in endings)
+
+
 def _said_of_a_value(seen: str, word: str, begins: int, last: int, row: str) -> bool:
     """Whether `word` stands in `seen` as comparison words, beginning between `begins` and
-    `last`: whole, so before the end, a space or a mark, or before a Korean particle that ends
-    there ("5 이상인"). The beginning of a longer word is none: "이상치" is a noun."""
+    `last`: whole, so before the end, a space or a mark, or before Korean particles and endings
+    that end there ("5 이상인", "5 이상에서도"). The beginning of a longer word is none: "이상치"
+    is a noun."""
+    endings = _after_comparison_words() if row == "ko" else ()
     at = seen.find(word, begins, last + len(word))
     while at >= 0:
-        after = at + len(word)
-        if after == len(seen) or not seen[after].isalnum():
+        if _ends_after_endings(seen, at + len(word), endings, _MOST_ENDINGS):
             return True
-        if row == "ko":
-            for particle in _after_comparison_words():
-                end = after + len(particle)
-                if seen.startswith(particle, after) and (end == len(seen)
-                                                         or not seen[end].isalnum()):
-                    return True
         at = seen.find(word, at + 1, last + len(word))
     return False
 
@@ -1776,6 +1786,11 @@ def _korean_digit_of_a_figure(text: str, at: int, rest: str = "") -> bool:
     return after in _KOREAN_MULTIPLIERS or (at > 0 and text[at - 1] in _KOREAN_MULTIPLIERS)
 
 
+def _latin(char: str) -> bool:
+    """Whether `char` is a letter of the Latin script, with or without a mark: "P", "é"."""
+    return char.isascii() or unicodedata.name(char, "").startswith("LATIN ")
+
+
 def _korean_figure_begins(text: str, at: int) -> int:
     """Where the figure begins that a cut before `text[at]` parts, `text[at - 1]` and `text[at]`
     being a `_korean_pair`; -1 when what stands there belongs to a word.
@@ -1789,26 +1804,31 @@ def _korean_figure_begins(text: str, at: int) -> int:
                      or _korean_digit_of_a_figure(text, start - 1)):
         start -= 1
     before = text[start - 1] if start else " "
-    if before.isalpha() and not before.isascii() \
+    if before.isalpha() and not _latin(before) \
             and not any(map(str.isdecimal, text[start:at])):
         return -1
     return start
 
 
-def korean_figure_start(text: str, at: int) -> int:
+def _korean_figure_at(text: str, at: int) -> int:
     """Where the figure written in Korean number words begins that a cut before `text[at]` would
-    part ("삼 | 십만", "삼십 | 만", "십 | 삼"), or -1 when it parts none; for a caller that cuts by
-    itself (`outside_text`). Number words written against a word are that word's ("회사만 | 이"),
-    as in `_whole_numbers`."""
+    part ("삼 | 십만", "삼십 | 만", "십 | 삼"), or -1 when it parts none. Number words written
+    against a word are that word's ("회사만 | 이"), as in `_whole_numbers`."""
     if not (0 < at < len(text) and _korean_pair(text[at - 1], text[at])):
         return -1
     return _korean_figure_begins(text, at)
 
 
+def korean_figure_start(text: str, at: int) -> int:
+    """`_korean_figure_at`, for a caller that cuts by itself (`outside_text`): where the figure
+    begins that a cut before `text[at]` would part, or -1."""
+    return _korean_figure_at(text, at)
+
+
 def korean_figure_cut(text: str, at: int) -> bool:
     """Whether a cut before `text[at]` parts a figure written in Korean number words. Kept for
     the `outside_text` of 0.46.1, which may be loaded beside this core."""
-    return korean_figure_start(text, at) >= 0
+    return _korean_figure_at(text, at) >= 0
 
 
 def _whole_numbers(kept: str, rest: str) -> str:
