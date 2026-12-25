@@ -295,6 +295,9 @@ class _State:
         self.display = display
         #: Something was heard: no reminder, though the question is remembered.
         self.heard = False
+        #: The asker's count when the question was stored (`Asker._arrived`): an utterance
+        #: counted before it led to the question, or came before it, and does not silence it.
+        self.asked = 0
         #: The one reminder this question gets was said, before a re-ask or not.
         self.reminded = False
         self.timer: Any = None
@@ -360,6 +363,10 @@ class Asker:
         self._clock = clock
         self._states: dict[str, _State] = {}
         self._lock = threading.RLock()
+        #: The order in which utterances and questions came, counted under a lock of its own
+        #: that is never held while another is taken.
+        self._count = 0
+        self._count_lock = threading.Lock()
         self._bus: Any = None
         self._closed = False
         self._close_with(skill)
@@ -463,6 +470,7 @@ class Asker:
             self._prune()
             while len(self._states) >= self.max_sessions:
                 self._forget(next(iter(self._states)))
+            state.asked = self._arrived()
             self._states[key] = state
         if patience is not None:
             self._follow_bus()
@@ -544,11 +552,16 @@ class Asker:
         """Something was heard from this session: no reminder will follow.
 
         The question is still remembered, for `may_reask`. The kit calls this
-        for every utterance on the bus.
+        for every utterance on the bus. An utterance silences the questions asked
+        before this call began, not one asked while it waited for the asker: that
+        one is the question the utterance led to.
         """
+        # Counted before the lock is taken: this handler may wait for it while the
+        # handler the same utterance led to asks the next question.
+        arrived = self._arrived()
         with self._lock:
             state = self._states.get(self.session_key(message))
-            if state is not None:
+            if state is not None and state.asked < arrived:
                 state.silence()
 
     def played(self, message: Any) -> None:
@@ -580,6 +593,12 @@ class Asker:
                 pass
 
     # -- inside ------------------------------------------------------------
+
+    def _arrived(self) -> int:
+        """The next number in the order utterances and questions come in."""
+        with self._count_lock:
+            self._count += 1
+            return self._count
 
     def _subscriptions(self) -> tuple[tuple[str, Callable], ...]:
         return (*((topic, self.heard) for topic in _topics()),

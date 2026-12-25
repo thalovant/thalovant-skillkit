@@ -181,7 +181,7 @@ OTHER_HUB_ERROR = "other"
 #: How an exchange ended, as `Outcome.kind`.
 ANSWER = "answer"  #: the home answered (also with an error of its own)
 HUB_ERROR = "hub_error"  #: the router answered itself: nothing came back from the home
-UNROUTED = "unrouted"  #: nothing said `routed` (or the bus is not connected): no router in reach
+UNROUTED = "unrouted"  #: nothing said `routed`, or the bus is not sending: no router in reach
 TIMEOUT = "timeout"  #: it was routed, and the skill's own wait ran out
 BUSY = "busy"  #: not sent: this link already has `max_in_flight` requests waiting
 CLOSED = "closed"  #: the link was closed (the skill is shutting down)
@@ -244,7 +244,8 @@ class Outcome:
     * `ANSWER`: the home answered, and `answer` holds what it said (a success, a question, or an
       error of its own: `response_type`, `speech_key`, `placeholders`, `error_code`, ...);
     * `HUB_ERROR`: the router answered instead, and `hub_error` names why;
-    * `UNROUTED`: nothing said `routed` and nothing answered: the hub's router is out of reach,
+    * `UNROUTED`: nothing said `routed` and nothing answered, or the bus is not connected or
+      still holds an earlier request (nothing is sent then): the hub's router is out of reach,
       which is not the household's link being down;
     * `TIMEOUT`: it was routed and nothing came back within the skill's own wait;
     * `BUSY`: it was not sent, because this link already has its cap of requests waiting;
@@ -320,7 +321,17 @@ class Outcome:
 class _Wait:
     """One question in flight. Nothing in it names a household, a room or a device."""
 
-    __slots__ = ("answer", "answered", "closed", "namespace", "routed", "session_id")
+    __slots__ = (
+        "answer",
+        "answered",
+        "closed",
+        "held",
+        "namespace",
+        "routed",
+        "sending",
+        "session_id",
+        "unsent",
+    )
 
     def __init__(self, namespace: Namespace, session_id: str) -> None:
         """A wait for the answer to one request of the turn `session_id`, asked in `namespace`."""
@@ -330,6 +341,12 @@ class _Wait:
         self.answered = threading.Event()
         self.answer: dict | None = None
         self.closed = False
+        #: The request is inside the bus's `emit`, which has not returned yet.
+        self.sending = False
+        #: The handler stopped waiting while the bus still held the send (counted in `_held`).
+        self.held = False
+        #: The bus refused the request: `emit` raised.
+        self.unsent = False
 
 
 class ConnectorLink:
@@ -373,6 +390,8 @@ class ConnectorLink:
         self.max_in_flight = max_in_flight
         self.validate = validate
         self._waits: dict[str, _Wait] = {}
+        #: Sends the bus still holds after their handler stopped waiting for `routed`.
+        self._held = 0
         self._lock = threading.Lock()
         self._closed = False
         self._handlers: list[tuple[str, Callable[[Any], None]]] = []
@@ -484,9 +503,12 @@ class ConnectorLink:
         """Run `verb` of `connector` for the household whose device said `message`.
 
         Blocks the calling handler for at most `routed_wait` seconds until the router says
-        `routed` (or answers), then for at most `answer_wait` seconds more. Never raises for
-        what the bus or the home does; raises `ValueError` for a request that cannot be built,
-        and whatever `validate` raises.
+        `routed` (or answers), then for at most `answer_wait` seconds more. The request is
+        handed to the bus on a thread of its own, so a bus that holds the send (a client whose
+        connection dropped) holds that thread and not the handler; while it does, the link
+        sends nothing more and answers `UNROUTED` at once. Never raises for what the bus or
+        the home does; raises `ValueError` for a request that cannot be built, and whatever
+        `validate` raises.
 
         * `connector`, `verb`, `args`: what to ask, as the connector's contract names them
           (`"sonos"`, `"music_assistant"`, `"jellyfin"`, `"home_assistant"`, ...);
@@ -572,6 +594,27 @@ class ConnectorLink:
         request.context = context
         return request, session_id
 
+    def _send(self, request: Any, wait: _Wait, label: str) -> None:
+        """Put `request` on the bus, on the thread `_exchange` started for it.
+
+        A bus client that lost its connection parks whoever calls `emit` until it is connected
+        again (20 seconds with the client the kit locks) and nothing can end that step, so it
+        is not taken on the handler's thread: the handler's two waits start when the request is
+        handed over, and `close()` ends them whatever the bus is doing with the send.
+        """
+        try:
+            self.bus.emit(request)
+        except Exception:  # noqa: BLE001 - a bus that cannot send is a router out of reach
+            LOG.warning("could not send a %s request", label, exc_info=True)
+            wait.unsent = True
+            wait.routed.set()  # nobody will say `routed`, or answer: end both waits now
+            wait.answered.set()
+        finally:
+            with self._lock:
+                wait.sending = False
+                if wait.held:
+                    self._held -= 1
+
     def _exchange(
         self,
         namespace: Namespace,
@@ -593,6 +636,7 @@ class ConnectorLink:
         waited = self.answer_wait if answer_wait is None else _seconds(answer_wait, "answer_wait")
         request, session_id = self._request(namespace, message, payload, request_id)
         wait = _Wait(namespace, session_id)
+        holding = False
         with self._lock:
             if request_id in self._waits:
                 raise ValueError("this request id is already waiting for its answer")
@@ -601,6 +645,7 @@ class ConnectorLink:
                 refused = BUSY
             if refused is None:
                 self._waits[request_id] = wait  # in place before the request is on the bus
+                holding = self._held > 0
         if refused is not None:
             LOG.info("%s request %s: %s, not sent", label, request_id, refused)
             return Outcome(refused, request_id)
@@ -609,12 +654,23 @@ class ConnectorLink:
         try:
             if _disconnected(self.bus):
                 # A bus client that is not connected parks the sender while it waits to be
-                # connected again, longer than both waits here, and close() cannot end that.
+                # connected again, and may send the request once it is: nothing is handed to it.
                 LOG.warning("the bus is not connected: %s request not sent", label)
+            elif holding:
+                # A send of this link has been inside the bus for longer than `routed_wait`:
+                # another one would park another thread behind it.
+                LOG.warning("the bus still holds an earlier request: %s request not sent", label)
             else:
+                wait.sending = True
                 try:
-                    self.bus.emit(request)
-                except Exception:  # noqa: BLE001 - a bus that cannot send is a router out of reach
+                    threading.Thread(
+                        target=self._send,
+                        args=(request, wait, label),
+                        name="connector-send",
+                        daemon=True,
+                    ).start()
+                except RuntimeError:  # no thread to send on: nothing reached the bus
+                    wait.sending = False
                     LOG.warning("could not send a %s request", label, exc_info=True)
                 else:
                     routed = wait.routed.wait(self.routed_wait)
@@ -624,6 +680,14 @@ class ConnectorLink:
             with self._lock:
                 self._waits.pop(request_id, None)
                 answer, closed = wait.answer, wait.closed
+                unsent = wait.unsent
+                routed = routed and not unsent
+                if wait.sending and not (routed or unsent or closed) and answer is None:
+                    # The wait is over and the bus has not taken the request yet. It may
+                    # still send it; until it lets go, this link hands it nothing more.
+                    wait.held = True
+                    self._held += 1
+                    LOG.warning("the bus still holds the %s request %s", label, request_id)
         if answer is not None:
             outcome = Outcome(
                 HUB_ERROR if answer.get("origin") == "hub" else ANSWER, request_id, answer

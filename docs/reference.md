@@ -664,7 +664,7 @@ Things several skills had each written, in modules of their own: import them fro
 
 `safety.speakable` cleans one line of at most 2400 characters. These use it for the rest. As there, the second argument is the limit and the language is named (`lang=`). An address that only two pieces side by side, or a tidied sentence (`www..host`), would spell is removed too.
 
-- `speakable_long(value, limit=None, *, lang=None, lines=False)`: the whole of a longer text, cleaned in pieces. `limit` bounds what was written, and a cut ends with an ellipsis. A cut falls between words: a number, an address or a code too long for the limit is left out rather than shortened, so a value that is one such token comes out as the ellipsis alone. Without a limit, nothing past 100,000 characters is read, and no more than that is said (a sign said in words makes a text longer). A limit that is no number (a language tag passed in its place) is taken as the default, as `safety.speakable` does. `lines=True` keeps line breaks and indentation. HTML comments are removed first, and a comment that is not closed (written so, or with its end past the length bound) takes the rest of the text with it, also when written as `&lt;!--`; and so is any tag that the lines or pieces would otherwise cut in two. A written backslash-n is a break unless a small letter follows it (`C:\new` stays).
+- `speakable_long(value, limit=None, *, lang=None, lines=False)`: the whole of a longer text, cleaned in pieces. `limit` bounds what was written, and a cut ends with an ellipsis. A cut falls between words: a number, an address or a code too long for the limit is left out rather than shortened, so a value that is one such token comes out as the ellipsis alone. To tell a word from a code, and a gap inside a number ("1 000", "10 万") from a gap between words, the cut looks 64 characters past its place and no further: a token that is letters for all of them is cut like a word. Without a limit, nothing past 100,000 characters is read, and no more than that is said (a sign said in words makes a text longer). A limit that is no number (a language tag passed in its place) is taken as the default, as `safety.speakable` does. `lines=True` keeps line breaks and indentation. HTML comments are removed first, and a comment that is not closed (written so, or with its end past the length bound) takes the rest of the text with it, also when written as `&lt;!--`; and so is any tag that the lines or pieces would otherwise cut in two. A written backslash-n is a break unless a small letter follows it (`C:\new` stays).
 - `clean_data(value, limit=500, *, lang=None, words=None, lines=False, depth=8)`: every string of a JSON-like value. A key that cleaning would change is left out with its value, so `"<b>title</b>"` cannot take the place of `"title"`; of two keys that read the same (`1` and `"1"`), the first is kept. With `words={...}`, only what is under those keys is cleaned (a string, or all of a list or dictionary there); the others are left exactly as the server sent them. One key given as a string is a `TypeError`.
 - `matching_view(text)`: invisible characters out, then NFKC, for a skill's own checks. Not for speaking. Reads 100,000 characters.
 - `dialog_safe(value, limit=2400, *, lang=None, lines=False)`: a cleaned value without `( ) [ ] { } |`, which OVOS's dialog renderer expands. A `str` subclass of a skill's own is cleaned like any text. What is not text, and an `ssml.Speech`, is returned as it is. A limit that is no number is taken as 2400.
@@ -836,7 +836,7 @@ Reminders end on any utterance from the session (the kit follows `recognizer_loo
 
 A card asked with `untrusted=True`, or with `meta={"thalovant_untrusted": True}`, is kept as it was sent, cleaned (with the mark alone, the first send shows the card as the skill built it: clean it first), and a reminder or a re-ask that shows it again carries `thalovant_untrusted`, whatever its own words are.
 
-The question is sent outside the asker's lock, so a skill whose `speak_to` takes the skill's own lock does not deadlock against another of its threads that holds that lock and calls the asker. A reminder is still sent while the asker holds its lock: a skill whose `speak_to` waits for a lock must not hold that lock while it calls `ask`, `reask`, `heard` or `pending` from another thread, or a reminder due at that moment waits for it and it waits for the reminder. When questions for one session are asked at once, the asker keeps the one whose sending finished last (with its patience; one that said nothing changes nothing), which is the one the device most likely heard last; handlers start in the order messages arrive but are not guaranteed to finish in it.
+The question is sent outside the asker's lock, so a skill whose `speak_to` takes the skill's own lock does not deadlock against another of its threads that holds that lock and calls the asker. A reminder is still sent while the asker holds its lock: a skill whose `speak_to` waits for a lock must not hold that lock while it calls `ask`, `reask`, `heard` or `pending` from another thread, or a reminder due at that moment waits for it and it waits for the reminder. When questions for one session are asked at once, the asker keeps the one whose sending finished last (with its patience; one that said nothing changes nothing), which is the one the device most likely heard last; handlers start in the order messages arrive but are not guaranteed to finish in it. For the same reason `heard` silences only a question asked before `heard` was called (0.46.1): the bus handler of an utterance may still be waiting for the asker when the skill's handler for that utterance asks, and that question keeps its reminder. A bus that calls handlers inside `emit` (`testing.DeliveringBus`) calls `heard` after that handler has returned, and the question is silenced there.
 
 ### Reading the reply
 
@@ -976,7 +976,7 @@ Like the router, it answers `not_available` to a request that was not forwarded 
 session of the request itself, `default` where there is none. It does not check verbs or arguments: that is the
 connector contract's job, not this double's.
 
-Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.46.0"`;
+Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.46.1"`;
 this selects the OVOScope prerelease test stack. The old `[skill]` and `[fleet]`
 extras are empty compatibility
 names: their dependencies are already included in the base install.
@@ -1413,7 +1413,7 @@ The link keeps the table of waits and nothing else: no last request, no answer, 
 |---|---|---|
 | `ANSWER` | The home answered. `answer` holds it: `response_type` (`action_done`, `query_answer`, `error`), then `speech_key` and `placeholders`, or `speech` for Home Assistant, and `error_code` for an error of the home's own. | The key in its own dialogs, with `outcome.values()`. |
 | `HUB_ERROR` | The router answered itself (`origin: "hub"`). `hub_error` is the code, `delivered` whether the request had already gone home. | Its line for that code (below). |
-| `UNROUTED` | Nothing said `routed` and nothing answered within `ROUTED_WAIT`, or the bus client says it is not connected (then nothing is sent and nothing is waited for). The hub's router is out of reach. | That the hub cannot reach the home right now: not that the home is offline. |
+| `UNROUTED` | Nothing said `routed` and nothing answered within `ROUTED_WAIT`. Also, at once and with nothing sent: the bus client says it is not connected, or the bus still holds an earlier request of this link whose wait ran out. The hub's router is out of reach. | That the hub cannot reach the home right now: not that the home is offline. |
 | `TIMEOUT` | It was routed and nothing came back within the skill's own wait. | That it took too long. |
 | `BUSY` | Not sent: the link already has `max_in_flight` requests waiting. | The same line as the router's `busy`. |
 | `CLOSED` | The link was closed while it waited, or before (the skill is being unloaded). | Nothing. |
@@ -1460,11 +1460,18 @@ one request (a probe whose silence is not an error). A wait that is not a positi
 | `ConnectorLink.for_skill(skill, **options)` | The link on the skill's bus under its id, closed when the skill is unloaded (it wraps the skill's `default_shutdown`, as `ask.Asker` does). Call it in `initialize`. |
 | `link.ask(message, connector, verb, args=None, *, lang=None, text=None, answer_wait=None, request_id=None)` | One request in the generic dialect. `lang` is the utterance's own when not given; `text` is the speaker's words, for a connector that reads them; `request_id` is one the caller made with `new_request_id()` to log it first (anything else is a `ValueError`). Never raises for what the bus or the home does. |
 | `link.ask_home(message, said=None, *, lang=None, conversation_id=None, action=None, answer_wait=None, request_id=None)` | One request in Home Assistant's own dialect (`thalovant.home.*`, stamp under `thalovant_home`): `{request_id, utterance, lang, conversation_id?, action?}`. `said` is the utterance's own words when not given; `action` is sent as the caller built it. Same waits, same rule for answers, same `Outcome`. |
-| `link.close()` | Stops listening and ends every request still waiting as `CLOSED`, at once. A request asked afterwards is `CLOSED` and not sent. |
+| `link.close()` | Stops listening and ends every request still waiting as `CLOSED`, at once, also one whose send the bus still holds. A request asked afterwards is `CLOSED` and not sent. |
 | `link.in_flight()`, `link.closed` | How many requests wait now; whether the link was closed. |
 | `validate=` | `validate(connector, verb, args)` runs before a generic request is built: it returns the arguments to send and raises to refuse, and then nothing is put on the bus. For a caller that has the connectors' closed verb sets, which this kit does not depend on. |
 | `CONNECTOR`, `HOME`, `NAMESPACES` | The two dialects as `Namespace(name, request, routed, response, router, stamp)`. |
 | `session_id_of(message)` | The session id the router echoes for a turn; `default` when the message carries none. |
+
+**What the bus cannot do to a handler** (0.46.1). The request is handed to the bus on a thread of the link's own, and
+the handler's waits start at that moment: `routed_wait`, then `answer_wait`, 16.5 s at most with the defaults, and
+`close()` ends either. A bus client whose connection drops under the send parks that thread, not the handler: 20 s
+with ovos-bus-client 2.11.29a1, which then drops the message. The request is not taken back: if the client reconnects
+in that time it goes out after the skill was told `UNROUTED`. Until the bus lets go, the link sends nothing more. On a
+bus that delivers in the emitting thread (`testing.DeliveringBus`), the router's handlers run on the link's thread.
 
 Both dialects are asked here because the router waits, answers and stamps the same way for both. What differs stays
 with the skill: which route a media skill prefers when a household has both a bridge and Home Assistant, and what a

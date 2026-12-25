@@ -303,6 +303,9 @@ _TOKEN = re.compile(r"\S*")
 
 #: Words that multiply the number before them: "10 万" is 100,000, so it is not cut to "10".
 _MULTIPLIERS = frozenset("\u5341\u767e\u5343\u4e07\u842c\u4ebf\u5104\u5146")
+#: How many characters past the place of a cut are looked at, to see how the number or the
+#: token that stands there goes on. They are only looked at, never returned.
+_LOOK_AHEAD = 64
 
 
 def _inside_a_number(text: str, at: int) -> bool:
@@ -318,11 +321,14 @@ def _shortened(text: str, room: int) -> str:
     not stand inside a number. A word of letters alone may be cut. A number, an address or
     a code is kept whole or left out, because its first half can be another one.
 
-    Nothing past `room + 1` characters is read, so a caller may pass a text of any length:
-    a token that crosses the window is judged by the part of it inside the window."""
+    Nothing past `room + 1 + _LOOK_AHEAD` characters is read, so a caller may pass a text of
+    any length. What follows the window is only looked at: it says whether a gap at the end
+    of the window stands inside a number ("1 000", "10 万") and whether the token there is a
+    word or a code. A token still running where the reading stops is judged by what was read
+    of it, as is one the caller handed over without what follows it."""
     if len(text) <= room:
         return text
-    text = text[:room + 1]  # the window and the character after it: never the rest
+    text = text[:room + 1 + _LOOK_AHEAD]  # the window and a bounded stretch: never the rest
     best = 0
     for gap in _GAP.finditer(text, 0, room + 1):
         if not _inside_a_number(text, gap.start()):
@@ -343,9 +349,11 @@ def _shortened(text: str, room: int) -> str:
     if best >= room * 0.6:
         return text[:best]
     start = best
-    while start < len(text) and text[start].isspace():
+    while start <= room and text[start].isspace():
         start += 1
-    word = _TOKEN.match(text, start).group().rstrip(".,;:!?\"')\u2026")
+    # The token that stands at the cut, read past the window: "ABCDEFG" may go on as "HIJK1".
+    word = _TOKEN.match(text, start).group() if start <= room else ""
+    word = word.rstrip(".,;:!?\"')\u2026")
     letters = all(unicodedata.category(char)[0] in "LM" and char not in _NUMERALS
                   for char in word)
     return text[:room] if word and letters else text[:best]
@@ -385,7 +393,9 @@ def speakable_long(value: object, limit: int | None = None, *, lang: str | None 
     fits = limit is not None and len(value) <= limit
     cut = len(value) > ceiling
     if cut:
-        value = _shortened(value, ceiling)
+        # Never more than `MAX_LONG_TEXT` characters and the one after them, as before: what
+        # `_shortened` looks at past the ceiling comes out of that, where there is any.
+        value = _shortened(value[:MAX_LONG_TEXT + 1], ceiling)
     value = _without_comments(value)
     if lines:
         value = _without_tags(value, over_lines=True)
