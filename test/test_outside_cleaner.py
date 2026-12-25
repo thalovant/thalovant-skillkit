@@ -2466,6 +2466,14 @@ def test_words_already_written_after_a_value_are_seen_past_any_number_of_spaces(
         ("ko", "\u2265 5 이상.", "\u2265 5 이상."),
         ("ko", "\u2265 5 이상인 값", "\u2265 5 이상인 값"),
         ("ko", "\u2265 5 이상이면 통과", "\u2265 5 이상이면 통과"),
+        ("ko", "\u2265 5 이상도 가능", "\u2265 5 이상도 가능"),
+        ("ko", "\u2265 5 이상만 허용", "\u2265 5 이상만 허용"),
+        ("ko", "\u2265 5 이상입니다.", "\u2265 5 이상입니다."),
+        # endings written one against the other
+        ("ko", "\u2265 5 이상에서도 가능", "\u2265 5 이상에서도 가능"),
+        ("ko", "\u2265 5 이상입니다만 괜찮습니다", "\u2265 5 이상입니다만 괜찮습니다"),
+        # an ending and then a word is still a longer word
+        ("ko", "\u2265 5 이상도치", "5 이상 이상도치"),
         ("ko", "\u2264 5 초과", "\u2264 5 초과"),
         ("eu", "\u2265 5 edo handiagoa", "\u2265 5 edo handiagoa"),
     ],
@@ -2546,6 +2554,20 @@ def test_a_figure_in_numerals_that_ends_at_the_cut_stays():
         ("이 5000원", 3, "이\u2026"),
         ("우리 회사만 갑니다", 6, "우리 회사\u2026"),
         ("그것만이 답이다", 4, "그것만\u2026"),
+        # number words at the end of a word are that word's, however many: "회사만이"
+        ("우리 회사만이 답입니다", 7, "우리 회사만\u2026"),
+        ("우리 이사만 갑니다", 6, "우리 이사\u2026"),
+        # a mark or a Latin letter before them is no such word: the figure goes, the rest stays
+        ("(삼십만원)", 3, "(\u2026"),
+        ("VIP삼십만원", 5, "VIP\u2026"),
+        ("Café삼십만원", 6, "Café\u2026"),   # a Latin letter with a mark is a Latin letter
+        ("Café삼십만원", 7, "Café\u2026"),
+        # and so is a fullwidth one, as East Asian keyboards write "VIP"
+        ("ＶＩＰ삼십만원", 5, "ＶＩＰ\u2026"),
+        ("ＶＩＰ삼십만원입니다", 4, "ＶＩＰ\u2026"),
+        # with a digit in it the run is a figure wherever it is written
+        ("회사5만삼천원", 6, "회사\u2026"),
+        ("가격 5만삼천원", 6, "가격\u2026"),
     ],
 )
 def test_no_cut_leaves_part_of_a_figure_written_in_korean_number_words(text, limit, said):

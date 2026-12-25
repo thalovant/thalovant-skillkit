@@ -276,6 +276,43 @@ def test_a_cut_does_not_part_a_figure_written_in_korean_number_words(limit, said
     assert outside_text.speakable_long(company, 6, lang="ko-KR") == "우리 회사\u2026"
 
 
+@pytest.mark.parametrize(
+    "text, limit, said",
+    [
+        # a mark before the figure is no word: "(삼" would be 3 for 300,000
+        ("(삼십만원) 입니다 여러분", 3, "(\u2026"),
+        # what is written before the figure in Latin letters stays, the figure goes
+        ("VIP삼십만원 입니다 여러분", 5, "VIP\u2026"),
+        ("Café삼십만원 입니다 여러분", 7, "Café\u2026"),
+        # number words at the end of an ordinary word are that word's: "the company alone"
+        ("우리 회사만이 답입니다", 7, "우리 회사만\u2026"),
+    ],
+)
+def test_korean_number_words_are_a_figure_after_a_mark_and_a_word_s_after_a_letter(
+        text, limit, said):
+    """CodeRabbit on the review of #102 (#103)."""
+    assert outside_text.speakable_long(text, limit, lang="ko-KR") == said
+
+
+def test_a_word_is_still_cut_with_a_core_loaded_before_the_korean_check(monkeypatch):
+    """CodeRabbit on #103: after an update in place the core of an older kit can still be loaded
+    while this module is read from the disk. It has no `korean_figure_start`."""
+    monkeypatch.delattr(outside_text._outside, "korean_figure_start")
+    monkeypatch.delattr(outside_text._outside, "korean_figure_cut")
+    assert outside_text.speakable_long("supercalifragilistic", 10) == "supercali\u2026"
+    text = "가격은 삼십만원입니다 여러분"
+    # the older cut, which knows no figure in number words
+    assert outside_text.speakable_long(text, 7, lang="ko-KR") == "가격은 삼십\u2026"
+
+
+def test_a_core_of_0_46_1_still_keeps_a_korean_figure_whole(monkeypatch):
+    """CodeRabbit on #104: the core of 0.46.1 says whether a figure is parted
+    (`korean_figure_cut`), not where it begins. Its answer is used, as 0.46.1 used it."""
+    monkeypatch.delattr(outside_text._outside, "korean_figure_start")
+    assert outside_text.speakable_long("삼십만원입니다 여러분", 2, lang="ko-KR") == "\u2026"
+    assert outside_text.speakable_long("supercalifragilistic", 10) == "supercali\u2026"
+
+
 @pytest.mark.parametrize("before", [900, 985, 986, 990, 995, 999, 1000, 2395])
 def test_two_pieces_do_not_spell_an_address_between_them(before):
     text = "\u6f22" * before + "www.\u4f8b\u5b50\u7f51\u7ad9\u6d4b\u8bd5.com" + "\u6f22" * 1500

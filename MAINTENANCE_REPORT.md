@@ -1,3 +1,25 @@
+## 2026-12-25 — 0.46.2: five remarks on the last change of 0.46.1
+
+CodeRabbit could not read #102 before it was merged (its review limit) and does not review a merged pull request on request. A pull request that showed the same change against the commit before it (#103, closed unmerged) got its review after 0.46.1 was released: five remarks, each tried on `main` at `f5f88189` first. All five held.
+
+| Where | Finding | Result |
+|---|---|---|
+| `_outside.py`, `_said_of_a_value` | "≥ 5 이상도 가능" became "5 이상 이상도 가능" | Fixed: `_AFTER_COMPARISON_WORDS`. `test_the_beginning_of_a_longer_word_is_no_comparison_already_said`. |
+| `_outside.py`, `korean_figure_cut` | "(삼십만원)" cut after "삼" kept "(삼" | Fixed: a mark is no word (`_korean_figure_begins`). |
+| `_outside.py`, `_whole_numbers` | "VIP삼십만원" cut after "삼" lost "VIP" | Fixed: only the figure goes. |
+| `_outside.py`, `_whole_numbers` and `korean_figure_cut` | "우리 회사만이 답입니다" lost "사만" | Fixed: number words against a word are that word's, however many. |
+| `outside_text.py`, `_shortened` | `AttributeError` with a core loaded before 0.46.1 | Fixed: `getattr`, as `_without_tags` does. `test_a_word_is_still_cut_with_a_core_loaded_before_the_korean_check`. |
+
+CodeRabbit then read this pull request (#104) and left three more, fixed in it: endings written one against the other after comparison words ("이상에서도": `_ends_after_endings`, up to `_MOST_ENDINGS`), a Latin letter with a mark before a figure ("Café삼십만원": `_latin`), and the core of 0.46.1 loaded beside this `outside_text` (its `korean_figure_cut` is used: `test_a_core_of_0_46_1_still_keeps_a_korean_figure_whole`).
+
+Verification: the new cases fail with `_outside.py` and `outside_text.py` of `f5f88189` put back (counted in the pull request); the full suite and `ruff check thalovant_skillkit test scripts` (results in the pull request). Nothing was said by a voice or run on a hub; the Korean examples are the reviewer's and were not checked by a reader of Korean.
+
+### Transparency Report
+
+- **AI Model**: Claude Fable 5.2 (`claude-fable-5-2`).
+- **Actions Taken**: reproduced the five remarks, rewrote the rule for Korean number words at a cut, added the endings after comparison words and the fallback for an older core, their tests, and the entries in CHANGELOG.md and AUDIT.md.
+- **Oversight**: written by the session lead; merged after CodeRabbit read this pull request and the checks passed.
+
 ## 2026-12-25 — 0.46.1, the CodeRabbit threads left open on merged pull requests
 
 The owner asked to fix the CodeRabbit comments. 22 review threads were unresolved on merged pull requests (#85, #89, #91, #95, #98). Each was read against `main` at 0.46.0 and tried with a probe before anything changed. Seven still held and are fixed here; fifteen had been fixed by a later pull request without the thread being closed.

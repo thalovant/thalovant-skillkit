@@ -976,7 +976,7 @@ Like the router, it answers `not_available` to a request that was not forwarded 
 session of the request itself, `default` where there is none. It does not check verbs or arguments: that is the
 connector contract's job, not this double's.
 
-Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.46.1"`;
+Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.46.2"`;
 this selects the OVOScope prerelease test stack. The old `[skill]` and `[fleet]`
 extras are empty compatibility
 names: their dependencies are already included in the base install.
