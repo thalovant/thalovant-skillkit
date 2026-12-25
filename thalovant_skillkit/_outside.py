@@ -1787,8 +1787,8 @@ def _korean_digit_of_a_figure(text: str, at: int, rest: str = "") -> bool:
 
 
 def _latin(char: str) -> bool:
-    """Whether `char` is a letter of the Latin script, with or without a mark: "P", "é"."""
-    return char.isascii() or unicodedata.name(char, "").startswith("LATIN ")
+    """Whether `char` is a Latin letter, with or without a mark, in any width: "P", "é", "Ｐ"."""
+    return char.isascii() or unicodedata.name(char, "").startswith(("LATIN ", "FULLWIDTH LATIN "))
 
 
 def _korean_figure_begins(text: str, at: int) -> int:

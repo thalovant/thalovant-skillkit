@@ -2562,6 +2562,9 @@ def test_a_figure_in_numerals_that_ends_at_the_cut_stays():
         ("VIP삼십만원", 5, "VIP\u2026"),
         ("Café삼십만원", 6, "Café\u2026"),   # a Latin letter with a mark is a Latin letter
         ("Café삼십만원", 7, "Café\u2026"),
+        # and so is a fullwidth one, as East Asian keyboards write "VIP"
+        ("ＶＩＰ삼십만원", 5, "ＶＩＰ\u2026"),
+        ("ＶＩＰ삼십만원입니다", 4, "ＶＩＰ\u2026"),
         # with a digit in it the run is a figure wherever it is written
         ("회사5만삼천원", 6, "회사\u2026"),
         ("가격 5만삼천원", 6, "가격\u2026"),

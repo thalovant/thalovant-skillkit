@@ -9,7 +9,7 @@ Five remarks CodeRabbit made on the last change of 0.46.1 (#102), which it read 
 - **A figure in Korean number words: what is written before it decides, not how long it is.** 0.46.1 left a cut figure out, and took one number syllable at the end of a word for that word's.
   - Number words written against a Korean word are that word's, however many: "우리 회사만이 답입니다" with a limit of 7 gave "우리 회…" in 0.46.1 (the "사만" of "회사만" read as 40,000); it is "우리 회사만…" again.
   - After a mark they are a figure: "(삼십만원)" cut after "삼" gave "(삼…" from `speakable_long`, three for 300,000; it gives "(…".
-  - After Latin letters they are a figure, and the letters stay: "VIP삼십만원" cut after "삼" gave "…" from `speakable` in 0.46.1, the "VIP" gone with the figure; it gives "VIP…", from `speakable_long` too. A Latin letter with a mark is a Latin letter ("Café삼십만원" gives "Café…").
+  - After Latin letters they are a figure, and the letters stay: "VIP삼십만원" cut after "삼" gave "…" from `speakable` in 0.46.1, the "VIP" gone with the figure; it gives "VIP…", from `speakable_long` too. A Latin letter with a mark is a Latin letter ("Café삼십만원" gives "Café…"). So is a fullwidth one ("ＶＩＰ삼십만원" gives "ＶＩＰ…").
   - With a decimal digit in it the run is a figure wherever it is written ("회사5만삼천원").
   - Not covered, as before: a figure in number words alone, written against a Korean word with no space ("가격삼십만원"), is taken for part of that word.
   - Who is affected: a caller of `speakable`, `ssml.strip_tags`, `speakable_long`, `clean_data` or `dialog_safe` whose Korean text is longer than its limit and is cut at one of these places.
