@@ -2,8 +2,8 @@
 
 Skipped when phoonnx is not installed or is older than its SSML support (1.96.2a2). The CI job
 `ssml_phoonnx` installs it, so this file is the proof that the markup the kit writes and the
-markup phoonnx reads are the same language. With a voice file at hand (`THALOVANT_TEST_VOICES`
-or the workstation's usual folders) the markup is also synthesized end to end.
+markup phoonnx reads are the same language. With a voice file at hand (a folder named in
+`THALOVANT_TEST_VOICES`) the markup is also synthesized end to end.
 """
 from __future__ import annotations
 
@@ -140,11 +140,9 @@ def test_a_derived_line_is_read_in_the_words_of_its_language(lang, template, val
 
 # -- end to end, with a real voice when there is one ------------------------------------------
 
+# Only where `THALOVANT_TEST_VOICES` says: one folder, or several joined the way `PATH` is.
 VOICE_FOLDERS = [
-    os.environ.get("THALOVANT_TEST_VOICES", ""),
-    "/home/gtrellu/Development/SmartGic/debug/tts-eval-work/voices-hfc",
-    "/home/gtrellu/Development/SmartGic/debug/tts-eval-work/frteach/voices/stock",
-    "/home/gtrellu/Development/SmartGic/debug/tts-eval-work/voices-en2",
+    folder for folder in os.environ.get("THALOVANT_TEST_VOICES", "").split(os.pathsep) if folder
 ]
 
 
