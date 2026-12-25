@@ -357,9 +357,14 @@ def _shortened(text: str, room: int) -> str:
     word = word.rstrip(".,;:!?\"')\u2026")
     letters = all(unicodedata.category(char)[0] in "LM" and char not in _NUMERALS
                   for char in word)
-    if word and letters and not _outside.korean_figure_cut(text, room):  # "삼십 | 만원"
-        return text[:room]
-    return text[:best]
+    if not (word and letters):
+        return text[:best]
+    # A core loaded before 0.46.2 has no such check (see `_without_tags`): the word is cut then.
+    figure_start = getattr(_outside, "korean_figure_start", None)
+    figure = figure_start(text, room) if figure_start is not None else -1
+    if figure >= 0:  # "삼십 | 만원": the figure is left out, what is written before it stays
+        return text[:max(best, figure)]
+    return text[:room]
 
 
 def _limit(limit: object, default: int | None) -> int | None:

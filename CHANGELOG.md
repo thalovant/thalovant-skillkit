@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.46.2 (2026-12-25)
+
+Five remarks CodeRabbit made on the last change of 0.46.1 (#102), which it read only after the release. Nothing is removed or renamed.
+
+### Fixed
+
+- **A figure in Korean number words: what is written before it decides, not how long it is.** 0.46.1 left a cut figure out, and took one number syllable at the end of a word for that word's.
+  - Number words written against a Korean word are that word's, however many: "우리 회사만이 답입니다" with a limit of 7 gave "우리 회…" in 0.46.1 (the "사만" of "회사만" read as 40,000); it is "우리 회사만…" again.
+  - After a mark they are a figure: "(삼십만원)" cut after "삼" gave "(삼…" from `speakable_long`, three for 300,000; it gives "(…".
+  - After Latin letters they are a figure, and the letters stay: "VIP삼십만원" cut after "삼" gave "…" from `speakable` in 0.46.1, the "VIP" gone with the figure; it gives "VIP…", from `speakable_long` too.
+  - With a decimal digit in it the run is a figure wherever it is written ("회사5만삼천원").
+  - Not covered, as before: a figure in number words alone, written against a Korean word with no space ("가격삼십만원"), is taken for part of that word.
+  - Who is affected: a caller of `speakable`, `ssml.strip_tags`, `speakable_long`, `clean_data` or `dialog_safe` whose Korean text is longer than its limit and is cut at one of these places.
+- **Korean comparison words are known with "도", "만" and "입니다" after them.** "≥ 5 이상도 가능" was said "5 이상 이상도 가능" in 0.46.1, which knew the words only alone or before a particle of a quantity. The sign stays, as it did in 0.46.0. Also "이어야", "이라면", "이라도", "이나".
+- **`outside_text.speakable_long` cuts a word with a core loaded before 0.46.1.** After an update in place, the core (`_outside`) of the older kit can still be loaded while `outside_text` is read anew. 0.46.1 called a function that core does not have, so `speakable_long("supercalifragilistic", 10)` raised `AttributeError` in that state. The check for a Korean figure is now skipped when the loaded core lacks it. Who is affected: a process that updated the kit from before 0.46.1 without a restart and cuts a long word.
+
 ## 0.46.1 (2026-12-25)
 
 Fixes from a sweep of the 22 CodeRabbit threads still open on merged pull requests (#85, #89, #91, #95, #98). Fifteen were already fixed, by #86, by #92 (0.43.1) and by #95 (0.45.0); the seven others are below. Nothing is removed or renamed, and no signature, default or wait changes.
