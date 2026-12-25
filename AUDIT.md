@@ -7,6 +7,36 @@ Read from the code on `main` at 0.46.0 and from the tests named here. The 22 thr
 - **Compared with the cut of before 0.45.0:** 200,000 made-up texts and limits gave the same result wherever the token at the cut ended within the 64 characters; the script is not in the repository.
 - The limits of the two other fixes are under `connector` and under questions and answers (0.43.1), below.
 
+## 2026-12-25 the cleaner for outside text (0.46.1): fixed and what is left
+
+Read from [_outside.py](thalovant_skillkit/_outside.py) after the change and from [test_outside_cleaner.py](test/test_outside_cleaner.py) and [test_outside_fuzz.py](test/test_outside_fuzz.py), run on Python 3.13. The 24 threads and what became of each are in [MAINTENANCE_REPORT.md](MAINTENANCE_REPORT.md).
+
+Fixed, each with a test that fails on the source of 0.46.0:
+
+- **A sign took the number of the next line.** "A >\n5 B" was said "A greater than 5 B". `_scan_after` and `_a_value_after` now stop at a line break (`_along_the_line`, [_outside.py:555](thalovant_skillkit/_outside.py#L555)). `test_a_comparison_does_not_reach_across_a_line_break`.
+- **The words stood inside a closed quantity.** "> (60 mg)" in Korean gave "(60 mg 초과)". `_value_end` ([_outside.py:966](thalovant_skillkit/_outside.py#L966)) now takes the closing marks that follow the unit. `test_the_words_follow_a_quantity_closed_after_its_unit`.
+- **Two signs before one number gave two sets of words.** "≤ > 5" in Korean gave "5 이하 초과", and a cut could do the same to "≤ ≥ 5" by removing the second sign. `_already_compared` ([_outside.py:1115](thalovant_skillkit/_outside.py#L1115)). `test_a_sign_stacked_before_a_bracket_never_reaches_its_number`, `test_a_cut_does_not_bring_a_stacked_sign_to_the_number`.
+- **A hidden `://` took every colon and slash of the text.** "AC/DC at 10:30; https:" + U+034F + "//example.com" lost the slash of "AC/DC" and the colon of "10:30" too. `_break_schemes` ([_outside.py:1628](thalovant_skillkit/_outside.py#L1628)) now takes the one colon and the two slashes it found. `test_a_hidden_scheme_separator_takes_only_its_own_colon_and_slashes`.
+- **A cut left part of a figure written in numerals.** "三千五百" cut after "三千". `_whole_numbers` ([_outside.py:1726](thalovant_skillkit/_outside.py#L1726)). `test_no_cut_leaves_a_figure_written_wholly_in_numerals`.
+- **A sign against a top-level domain went with the address.** "www.example.com™" lost its "™". `_before_a_sign` ([_outside.py:1504](thalovant_skillkit/_outside.py#L1504)). `test_a_sign_written_against_a_top_level_domain_stays`.
+- **A path in another script stayed after its address.** "www.example.com/документы" left "документы". `_SPACED_SCRIPT` in `_PORT_AND_PATH` ([_outside.py:1377](thalovant_skillkit/_outside.py#L1377)). `test_a_path_goes_with_its_address_where_the_script_puts_spaces`.
+- **Security: a `www.` address stayed whole when a hyphen, an underscore or a sign followed a top-level domain in its own script.** "www.пример.рф-Konto" came back unchanged from `speakable`. Found while fixing the sign rule, not by a review thread. `_host_before_a_tail` ([_outside.py:1479](thalovant_skillkit/_outside.py#L1479)). `test_what_is_written_against_a_top_level_domain_in_its_own_script_hides_no_address`.
+
+What is left, with what the code does today:
+
+- **A path in a script without spaces stays.** After "www.example.com/" the letters of Chinese, Japanese, Korean, Thai, Lao, Khmer and Myanmar end the path, because prose in those scripts is written against an address: "详见 www.example.com/文档了解" is said "详见 文档了解". The address itself always goes. Pinned by `test_the_letters_a_path_takes_are_those_of_scripts_with_spaces`.
+- **A mark after a last ASCII letter stays.** "www.example.com" followed by U+0301 leaves the mark alone between two spaces. The marks go only when the last letter taken is not ASCII (`_addresses`, [_outside.py:1517](thalovant_skillkit/_outside.py#L1517)).
+- **"www.пример.рфия" stays whole.** A label that begins with a listed top-level domain and goes on with letters of the same script is read as a longer word, not as an address with a tail (`_host_before_a_tail`).
+- **Only CR, LF, U+2028 and U+2029 are line breaks for a sign** (`_SPACE_ON_THE_LINE`, [_outside.py:548](thalovant_skillkit/_outside.py#L548)). A vertical tab, a form feed or U+0085 between a sign and its number is read as a space.
+- **`≤` and `≥` at the end of a line are still said by `speakable` and `ssml.strip_tags`**, because both make one line before the second pass reads the sign: "≤\n5" is "less than or equal to 5". `strip_markup`, which keeps lines, leaves it. `<` and `>` are removed in the first pass, so they never reach the next line. Documented in [docs/reference.md](docs/reference.md) step 4; `test_one_line_brings_a_one_character_sign_and_the_next_lines_number_together`.
+- **A value may cross a line once it has begun.** "> 5 ×\n10 mg" in Korean is "5 × 10 mg 초과". The line rule is for the sign and its number; `_value_end` reads the value as before.
+- **Words written against a closed quantity are parted from it.** "> (60 mg)이면" in Korean gives "(60 mg) 초과 이면".
+- **"≤ ≥ 5" stays as written** in Korean, Hindi, Bengali and Basque (`test_a_sign_never_reaches_a_number_past_another_sign`), and "≥ 5 이상", where the words are the text's own, keeps its sign. See [SUGGESTIONS.md](SUGGESTIONS.md).
+- **Hindi and Bengali unit words are compared without their vowel signs**, because the view drops marks (`_is_a_unit`, [_outside.py:882](thalovant_skillkit/_outside.py#L882)). "से" is taken for the unit "सौ", so "> 5 से 10 तक" is said "5 से से अधिक 10 तक". Not new in 0.46.1 and not fixed. See [SUGGESTIONS.md](SUGGESTIONS.md).
+- **The hub's cleaner is a copy of this core as it was before 0.46.1** (thalovant-connector-spec 0.9.1 carries the file of kit 0.44.0, read on 2026-12-25). Until the spec carries the new file, the two differ in the eight fixes above, and the spec's shared vector "an address with a mark between" expects every slash gone: [test_shared_speech_vectors.py](test/test_shared_speech_vectors.py) lists it (`KEEPS_MORE_HERE`). With the spec on the path the kit's vector tests gave 143 passed; the kit's CI does not install the spec and skips them.
+- **The fuzz tests are random.** 12,000 rounds with one seed and 8,500 rounds of old against new with two seeds found nothing outside the changes listed above; that is evidence, not proof.
+- Nothing here was run on a hub or said by a voice.
+
 ## 2026-12-24 — `connector` (0.46.0, send path changed in 0.46.1), known limits
 
 Read from [connector.py](thalovant_skillkit/connector.py) and its tests ([test_connector.py](test/test_connector.py): 76 tests, every line and branch of the module).
@@ -110,7 +140,7 @@ Method: the proof-of-concept tests of the independent recheck of 2026-11-13 were
 ## 2026-11-14 shared speech vectors
 
 - Fixed (Low): [safety.py](thalovant_skillkit/safety.py) `speakable` and [ssml.py](thalovant_skillkit/ssml.py) `strip_tags` capped only before NFKC; a long run of U+FDFA was looked at at eighteen times the read limit. Evidence: `test_a_long_fold_is_bounded_after_it_not_only_before_it`.
-- Fixed (Low): `http:` + U+0338 + `//x` came back unchanged, an address for a consumer that strips accents. `_skeleton` finds it and every colon and slash becomes a space. Evidence: `test_a_mark_between_the_colon_and_the_slashes_still_breaks_the_address`, and the shared vector "an address with a mark between".
+- Fixed (Low): `http:` + U+0338 + `//x` came back unchanged, an address for a consumer that strips accents. `_skeleton` finds it and every colon and slash became a space (since 0.46.1 only the colon and the two slashes of the hidden `://`). Evidence: `test_a_mark_between_the_colon_and_the_slashes_still_breaks_the_address`, and the shared vector "an address with a mark between".
 - Held: all 27 cases of the spec's `vectors/speech.json` (`test_speakable_gives_what_the_shared_vector_expects[...]`).
 
 ## 2026-11-14 final review

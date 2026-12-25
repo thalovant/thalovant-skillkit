@@ -543,21 +543,31 @@ _MOST_BETWEEN = 4
 _A_NUMBER = re.compile(r"[.,]?\d|∞")
 
 
+# Spaces that keep to their line. A sign and what it compares with are on one line: a number on
+# the next line belongs to that line's words ("Score >" above "60 people attended.").
+_SPACE_ON_THE_LINE = re.compile("[^\\S\r\n\u2028\u2029]*")
+
+
 def _past_spaces(seen: str, at: int) -> int:
     return _SPACE.match(seen, at).end()  # type: ignore[union-attr]
 
 
+def _along_the_line(seen: str, at: int) -> int:
+    """Where the spaces from `seen[at]` on end, without passing a line break."""
+    return _SPACE_ON_THE_LINE.match(seen, at).end()  # type: ignore[union-attr]
+
+
 def _scan_after(seen: str, at: int) -> tuple[int, int]:
-    """Where what may stand between a sign ending at `seen[:at]` and its number ends, and how many
-    quotes and brackets open in it."""
-    at = _past_spaces(seen, at)
+    """Where what may stand between a sign ending at `seen[:at]` and its number ends, on the
+    sign's line, and how many quotes and brackets open in it."""
+    at = _along_the_line(seen, at)
     opened = 0
     for _ in range(_MOST_BETWEEN):
         between = _BETWEEN.match(seen, at)
         if not between or _A_NUMBER.match(seen, at):
             break
         opened += seen[at] in _OPENING_MARKS
-        at = _past_spaces(seen, between.end())
+        at = _along_the_line(seen, between.end())
     return at, opened
 
 
@@ -746,7 +756,8 @@ _VALUE_SYMBOLS = "√∛×·∑∏∫∂∇Δµμ°#%‰∅≤≥"
 
 
 def _a_value_after(seen: str, at: int) -> bool:
-    at = _OPENING.match(seen, _past_spaces(seen, at)).end()  # type: ignore[union-attr]
+    """Whether something to compare with stands after `seen[:at]`, on the same line."""
+    at = _OPENING.match(seen, _along_the_line(seen, at)).end()  # type: ignore[union-attr]
     return at < len(seen) and (seen[at].isalnum() or seen[at] in _VALUE_SYMBOLS
                                or unicodedata.category(seen[at]) == "Sc")
 
@@ -971,9 +982,11 @@ def _value_end(seen: str, number: int, opened: int, row: str) -> tuple[int, bool
         end = _second_part(seen, end, end, row)
         if end < 0:
             return None
+    closed = 0
     for _ in range(opened):
         if end < len(seen) and seen[end] in _CLOSING_MARKS:
             end += 1
+            closed += 1
     while True:
         gap = _GAP.match(seen, end)
         if not gap or seen[end - 1] == ".":  # a full stop ends the value
@@ -1000,6 +1013,9 @@ def _value_end(seen: str, number: int, opened: int, row: str) -> tuple[int, bool
         end = after
     while end > number and seen[end - 1] == ".":
         end -= 1
+    for _ in range(opened - closed):  # "(60 mg)": the unit is inside the marks
+        if end < len(seen) and seen[end] in _CLOSING_MARKS:
+            end += 1
     if row == "ko":
         for particle in _particles():
             stem = end - len(particle)
@@ -1093,6 +1109,31 @@ def _say_brackets(text: str, row: str) -> str:
 
 
 _ONE_SIGN = re.compile("[≤≥]")
+_SPACES = re.compile("[ ]{0,3}")
+
+
+def _already_compared(seen: str, number: int, end: int, row: str) -> bool:
+    """Whether a comparison is already said of the value that begins at `seen[number]` and ends
+    at `seen[end]`: the words of an angle bracket that stood between a "≤" or "≥" and this number
+    ("≤ > 5" is "≤ 5 초과"), written by `_say_brackets` or by an earlier cleaning, or what a cut
+    left of them at the end of the text. The sign before such a value was never next to the
+    number, so it stays as written, now and every time the text is cleaned again.
+
+    The words are looked for from the end of the figure on: a view holds no vowel signs, and the
+    first of "से अधिक" then reads like a unit of the value."""
+    words = _viewed(tuple(_comparisons.WORDS[row]))
+    figure = _FIGURE.match(seen, number).end()  # type: ignore[union-attr]
+    last = _SPACES.match(seen, end).end()  # type: ignore[union-attr]
+    if any(seen.find(word, figure, last + len(word)) >= 0 for word in words):
+        return True
+    cut = _viewed((ELLIPSIS,))[0]  # a view holds it as three full stops
+    if not seen.endswith(cut) or len(seen) - figure > max(map(len, words)) + len(cut) + 3:
+        return False
+    for begins in (figure, last):
+        left = seen[begins:len(seen) - len(cut)].strip()
+        if left and any(word.startswith(left) for word in words):
+            return True
+    return False
 
 
 def _say_signs(text: str, row: str) -> str:
@@ -1130,7 +1171,7 @@ def _say_signs(text: str, row: str) -> str:
         if at in reached or _negated(text, source[at]) or not _A_NUMBER.match(seen, stop):
             continue
         value = values(stop, opened)
-        if value is None:
+        if value is None or _already_compared(seen, stop, value[0], row):
             continue
         edits.append((source[at], source[at] + 1, " "))
         edits.append(_after_the_value(text, source, value[0], said[seen[at]], value[1]))
@@ -1329,10 +1370,18 @@ _NETWORK_PATH = re.compile(
 # or the end of a line of code.
 _INSIDE_A_PATH = re.compile(r"[A-Za-z0-9_:./]")
 _BEFORE_A_W = re.compile(r"[A-Za-z0-9](?=[Ww])")
+# A letter or digit outside ASCII of a script that puts spaces between its words. Against a path
+# it is part of the path ("www.example.ru/новости"). Chinese, Japanese, Korean, Thai, Lao, Myanmar
+# and Khmer are left out (the ranges of `_east_asian` and `_southeast_asian`): they write on
+# without a space, so there it is the sentence going on, and stays, as it does after a host.
+_SPACED_SCRIPT = (
+    r"[^\x00-\x7f\W\u0e00-\u0eff\u1000-\u109f\u1100-\u11ff\u1780-\u17ff\u2e80-\ua4cf"
+    r"\uac00-\ud7ff\uf900-\ufaff\U00020000-\U0003ffff]"
+)
 # A path ends where a written break begins: what follows is the next line's words.
 # A run of backslashes is taken whole or not at all, so it is read once.
 _PORT_AND_PATH = re.compile(
-    r"(?::[0-9]{1,5})?(?:[/?#](?:[!-\[\]-~]++|\\++(?![nrt]))*+)?"
+    r"(?::[0-9]{1,5})?(?:[/?#](?:[!-\[\]-~]++|\\++(?![nrt])|" + _SPACED_SCRIPT + r"++)*+)?"
 )
 _SCHEME_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789+.-")
 _AFTER_AN_ADDRESS = ".,;:!?)]}'\""
@@ -1431,6 +1480,7 @@ def _host_before_a_tail(labels: list[str], sign_at: Callable[[int], bool]) -> st
     """The host of a run that is none as a whole, or "": what is written against its end is no
     part of it (".1", "-", "_x", "-Konto", "¹"). The last place it can end is taken. `sign_at`
     says whether the character at that place of the run was folded from a sign."""
+    native = _viewed(_NATIVE_TOP_LEVELS)
     begins = sum(map(len, labels)) + len(labels)
     for end in range(len(labels), 2, -1):
         label = labels[end - 1]
@@ -1441,7 +1491,27 @@ def _host_before_a_tail(labels: list[str], sign_at: Callable[[int], bool]) -> st
         if letters and letters.end() < len(label) \
                 and (label[letters.end()] in "-_" or sign_at(begins + letters.end())):
             return ".".join(labels[:end - 1] + [letters.group()])
+        if label.isascii():
+            continue
+        lowered = label.casefold()
+        for top in native:  # a top-level domain in its own script: "рф-Konto", "рф™"
+            if len(top) < len(label) and lowered.startswith(top) \
+                    and (label[len(top)] in "-_" or sign_at(begins + len(top))):
+                return ".".join(labels[:end - 1] + [label[:len(top)]])
     return ""
+
+
+def _before_a_sign(host: str, sign_at: Callable[[int], bool]) -> str:
+    """`host` without what a sign written against its top-level domain folds into, when the
+    letters before the sign are a top-level domain by themselves: "www.example.com™" reads
+    "comTM" in a view, and the address ends at "com". Otherwise `host` whole, as it was found
+    ("www.example.c™"): the fold may be all a later reader sees. `sign_at` says whether the
+    character at that place of the host was folded from a sign."""
+    dot = host.rfind(".")
+    for at in range(dot + 1, len(host)):
+        if sign_at(at):
+            return host[:at] if _TOP_LEVEL.fullmatch(host, dot + 1, at) else host
+    return host
 
 
 def _addresses(text: str, starts: str, seen: str, source: Sequence[int],
@@ -1459,10 +1529,16 @@ def _addresses(text: str, starts: str, seen: str, source: Sequence[int],
         if against and _in_a_mail_address(starts, start, mail):
             continue
         labels = match.group().split(".")
-        host = _host(labels) or _host_before_a_tail(
-            labels, lambda at, first=start: _sign(text[source[first + at]]))
+
+        def sign_at(at: int, first: int = start) -> bool:
+            """Whether the character at that place of this run was folded from a sign."""
+            return _sign(text[source[first + at]])
+
+        host = _host(labels) or _host_before_a_tail(labels, sign_at)
         if not host:
             continue
+        if not text.isascii():
+            host = _before_a_sign(host, sign_at)
         done = _PORT_AND_PATH.match(seen, start + len(host)).end()  # type: ignore[union-attr]
         end = start + len(seen[start:done].rstrip(_AFTER_AN_ADDRESS))
         colon = start - 3 if seen[max(0, start - 3):start] == "://" else -1
@@ -1476,7 +1552,11 @@ def _addresses(text: str, starts: str, seen: str, source: Sequence[int],
                 scheme -= 1
             if any(c.isalpha() for c in seen[scheme:colon]):
                 start = scheme
-        spans.append((source[start], source[end - 1] + 1))
+        stop = source[end - 1] + 1
+        if not text[stop - 1].isascii():  # the marks of its last letter go with it ("/हिन्दी")
+            while stop < len(text) and unicodedata.category(text[stop])[0] == "M":
+                stop += 1
+        spans.append((source[start], stop))
     return spans
 
 
@@ -1549,7 +1629,8 @@ def _break_schemes(text: str) -> str:
     """Every `://` becomes a space, and so do a web or file scheme's colon with backslashes
     after it, the backslashes that begin a network path to a host name, the slashes of
     "//host.tld" and the ideographic stop of a "www" address. A `://` hidden behind marks or
-    invisible characters takes every colon and slash of the text with it."""
+    invisible characters loses its own colon and two slashes: what stands between them stays, and
+    so does every other colon and slash of the text ("AC/DC", "10:30")."""
     others = _other_addresses(text)
     if others:
         text = _apply(text, others)
@@ -1566,8 +1647,8 @@ def _break_schemes(text: str) -> str:
         return text
     if all(source[at + 1] == source[at] + 1 and source[at + 2] == source[at] + 2 for at in found):
         return _apply(text, [(source[at], source[at] + 3, " ") for at in found])
-    return _apply(text, [(source[at], source[at] + 1, " ")
-                         for at, char in enumerate(seen) if char in ":/"])
+    return _apply(text, [(source[at + part], source[at + part] + 1, " ")
+                         for at in found for part in range(3)])
 
 
 # -- what a later reader would still decode ----------------------------------------------------
@@ -1653,8 +1734,10 @@ def _whole_numbers(kept: str, rest: str) -> str:
             or (rest[0] in _SENTENCE_ENDS and (len(rest) == 1 or rest[1].isspace())):
         return kept
     end = len(kept)
-    # "两万 | 5000": numerals and multipliers right before digits that are cut away
-    goes_on = rest[0].isdecimal() and kept[-1] in _MULTIPLIERS | _NUMERALS
+    # "两万 | 5000", "一万 | 五千": numerals and multipliers right before digits, numerals or
+    # multipliers that are cut away
+    written = _MULTIPLIERS | _NUMERALS
+    goes_on = kept[-1] in written and (rest[0].isdecimal() or rest[0] in written)
     while True:  # one written word at a time, from the end: "1 000 000"
         start = end
         while start and not kept[start - 1].isspace() \

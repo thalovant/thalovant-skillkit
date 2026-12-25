@@ -20,6 +20,14 @@ A broad music intent may decline a request that belongs to another skill. `Thalo
 
 No. The existing access check and the copied session's per-turn blacklist remain the same. No global skill setting or intent order changes.
 
+## Why is a `>` or `<` at the end of a line not said with the number on the next line?
+
+Since 0.46.1 the cleaner (`safety.speakable`, `safety.strip_markup`, `ssml.strip_tags`; core in [_outside.py](thalovant_skillkit/_outside.py), `_scan_after`) reads a comparison sign only with a number on the same line. "A >" followed by a new line and "5 B" is said "A 5 B": the sign goes, as any angle bracket does, and no "greater than" is added. `≤` and `≥` differ in one case: `speakable` and `strip_tags` give one line, and a `≤` left at the end of a line is then read with the number that follows it. `strip_markup` keeps lines and leaves it as written. See "Comparison words" and step 4 in [docs/reference.md](docs/reference.md).
+
+## Why does part of a path stay after a `www.` address in Chinese, Japanese, Korean or Thai text?
+
+`speakable` removes a `www.` address with its port and path. In scripts that put spaces between words (Cyrillic, Greek, Arabic, Devanagari and the like) the path may hold letters of that script since 0.46.1: "www.example.com/документы" goes whole. In Chinese, Japanese, Korean, Thai, Lao, Khmer and Myanmar text the next sentence is written against the address without a space, so the cleaner cannot tell a path from prose and stops the path at the first such letter: "详见www.example.com/abc了解" is said "详见 了解", and "www.example.com/文档" leaves "文档". The address itself always goes. See step 5 in [docs/reference.md](docs/reference.md) and [AUDIT.md](AUDIT.md).
+
 ## How does a skill on a shared hub reach a household's Sonos, Jellyfin, Music Assistant or Home Assistant?
 
 It asks the hub's home router with `connector.ConnectorLink` ([connector.py](thalovant_skillkit/connector.py)): `link.ask(message, "sonos", "pause", args)` puts `thalovant.connector.request` on the bus, forwarded from the utterance, and waits for `thalovant.connector.routed` and `thalovant.connector.response`. Check `device.link_allowed(message.context, "sonos")` first and hand the sentence back when it says no. `ask_home` does the same in Home Assistant's own dialect (`thalovant.home.*`). See [docs/reference.md](docs/reference.md#thalovant_skillkitconnector-asking-the-home-through-the-router). The module is new in 0.46.0.

@@ -477,8 +477,9 @@ def test_nothing_a_later_reader_drops_can_hide_markup(hidden):
         assert document is not None
         for needle in ("[[", "]]", "://", "www."):
             assert needle not in document, ascii(document)
-        problem = unsafe(strip_tags(text))  # strip_tags takes markup, not addresses
-        assert not problem or "://" in problem, ascii(strip_tags(text))
+        # strip_tags takes markup, not addresses: asked for markup alone, the oracle cannot
+        # report the address it leaves in place of a bracket it left too
+        assert not unsafe(strip_tags(text), addresses=False), ascii(strip_tags(text))
 
 
 def test_the_code_points_left_out_of_a_view_are_exactly_these():
@@ -747,7 +748,7 @@ def test_the_documented_guard_for_an_older_kit_lets_no_phonemes_through():
     names["speakable"] = lambda value, limit=120: value
     texts = ("[[[x]]]", "a [[[hElo]]] b", "[\uffff[hElo]\uffff]", "[\ufffe[x",
              "<audio src='http://e/x'> [[a]]", "[" * 200, "see www.evil.example/x now",
-             "WWW.a.example",
+             "WWW.a.example", "www.example.com",
              "\uff3b\uff3bx", "&#91;&#91;x", "&amp;#91;&amp;#91;a&amp;#93;&amp;#93;",
              "[&amp;#65535;[a", "www&amp;#46;example.com", "http\uffff://x",
              "Morning\\nwww.evil.example", "a\\u000Awww.evil.example", "\\012www.evil.example",
@@ -775,6 +776,7 @@ def test_the_documented_guard_for_an_older_kit_lets_no_phonemes_through():
                     again = html.unescape(said).replace("\uffff", "")
                     assert not any(mark in again for mark in ("[[", "www.", "://")), ascii(again)
         assert names["words"](None, 600, "en") == ""
+        assert names["words"]("www.example.com", 2400, "en") == ""
 
 
 # -- the review of 712590fb ------------------------------------------------------------------
@@ -2304,3 +2306,343 @@ def test_looking_for_a_local_part_stays_linear(unit, tail):
     started = time.perf_counter()
     _outside._remove_www(text)
     assert time.perf_counter() - started < 3
+
+
+# -- 0.46.1: the review threads left open on #81 and #82 ------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("Score >\n60 people attended.", "Score 60 people attended."),
+        ("Score >\r\n60 people attended.", "Score 60 people attended."),
+        ("Limit <\u202860 units", "Limit 60 units"),
+        ("x &gt;&#10;60 y", "x 60 y"),
+        ("Dose > (\n60 mg)", "Dose ( 60 mg)"),
+        ("x > -\n5", "x - 5"),
+        ("5 >\nx", "5 x"),  # the number before the sign, what it compares with on the next line
+        # on one line the sign is said, as before, and a break before the sign parts nothing
+        ("Score > 60 people attended.", "Score greater than 60 people attended."),
+        ("Score >\t60", "Score greater than 60"),
+        ("Score\n> 60 people", "Score greater than 60 people"),
+        ("5 > x", "5 greater than x"),
+    ],
+    ids=ascii,
+)
+def test_a_comparison_does_not_reach_across_a_line_break(text, said):
+    assert speakable(text, 600, lang="en-US") == said
+    assert speakable(said, 600, lang="en-US") == said
+    assert " ".join(strip_tags(text, lang="en-US").split()) == said
+
+
+@pytest.mark.parametrize(
+    "lang, text, said",
+    [
+        ("fr", "jamais >\n60 \u00b0C", "jamais 60 \u00b0C"),
+        ("ko", "\uc810\uc218 >\n60\uba85", "\uc810\uc218 60\uba85"),
+        ("ko", "\uc810\uc218 > 60\uba85", "\uc810\uc218 60\uba85 \ucd08\uacfc"),
+        ("hi", ">\n5 \u0932\u093e\u0916", "5 \u0932\u093e\u0916"),
+    ],
+    ids=ascii,
+)
+def test_a_line_break_parts_a_sign_from_its_number_in_every_language(lang, text, said):
+    assert speakable(text, 600, lang=lang) == said
+
+
+@pytest.mark.parametrize("lang", ["en", "fr", "zh", "ko", "hi"])
+@pytest.mark.parametrize("text", ["x \u2265\n5", "5 \u2264\nx", "x \u2265 (\n5)"], ids=ascii)
+def test_the_one_character_signs_stay_as_written_before_a_line_break(lang, text):
+    """Where the lines are kept, "\u2264" and "\u2265" are left as written, like any that have no
+    number next to them."""
+    assert strip_markup(text, lang=lang) == text
+
+
+def test_one_line_brings_a_one_character_sign_and_the_next_lines_number_together():
+    """`speakable` and `strip_tags` return one line. A "\u2265" that ended a line then stands
+    beside the number that began the next one, in the words that come out, and is said: left as
+    written it would read the same. (An angle bracket there is dropped: see above.)"""
+    assert speakable("x \u2265\n5", 600, lang="en") == "x greater than or equal to 5"
+    assert strip_tags("x \u2265\n5", lang="en") == "x greater than or equal to 5"
+
+
+@pytest.mark.parametrize(
+    "lang, text, said",
+    [
+        ("ko", "> (60 mg)", "(60 mg) \ucd08\uacfc"),
+        ("ko", "> (60 mg) \uae30\uc900", "(60 mg) \ucd08\uacfc \uae30\uc900"),
+        ("ko", "\u2265 (60 mg)", "(60 mg) \uc774\uc0c1"),
+        ("ko", "> \u201c60 \u00b0C\u201d", "\u201c60 \u00b0C\u201d \ucd08\uacfc"),
+        ("ko", "> ((60 mg))", "((60 mg)) \ucd08\uacfc"),
+        ("ko", "> (1\uc2dc\uac04 30\ubd84)", "(1\uc2dc\uac04 30\ubd84) \ucd08\uacfc"),
+        ("hi", "> (5 \u0932\u093e\u0916)",
+         "(5 \u0932\u093e\u0916) \u0938\u0947 \u0905\u0927\u093f\u0915"),
+        ("eu", "> (60 gradu)", "(60 gradu) baino handiagoa"),
+        ("bn", "> (100 mg/dL)", "(100 mg/dL) \u098f\u09b0 \u09ac\u09c7\u09b6\u09bf"),
+        # as before: the marks close at the number, or something else stands inside them
+        ("ko", "> (60)", "(60) \ucd08\uacfc"),
+        ("ko", "> (60) mg", "(60) mg \ucd08\uacfc"),
+        ("ko", "> (60) \uae30\uc900", "(60) \ucd08\uacfc \uae30\uc900"),
+        ("ko", "> (60 mg, 2\ud68c)", "(60 mg \ucd08\uacfc, 2\ud68c)"),
+        ("ko", "> (60 mg \uc815\uc0c1)", "(60 mg \ucd08\uacfc \uc815\uc0c1)"),
+        ("ko", "> (60 mg", "(60 mg \ucd08\uacfc"),
+    ],
+    ids=ascii,
+)
+def test_the_words_follow_a_quantity_closed_after_its_unit(lang, text, said):
+    assert speakable(text, 600, lang=lang) == said
+    assert speakable(said, 600, lang=lang) == said
+
+
+@pytest.mark.parametrize(
+    "lang, text, said",
+    [
+        ("ko", "\u2264 > 5", "\u2264 5 \ucd08\uacfc"),
+        ("hi", "\u2264 > 5", "\u2264 5 \u0938\u0947 \u0905\u0927\u093f\u0915"),
+        ("bn", "\u2264 > 5", "\u2264 5 \u098f\u09b0 \u09ac\u09c7\u09b6\u09bf"),
+        ("eu", "\u2264 > 5", "\u2264 5 baino handiagoa"),
+        ("ko", "\u2265 < 5", "\u2265 5 \ubbf8\ub9cc"),
+        ("ko", "x \u2264 >= 7 \ubd84", "x \u2264 7 \ubd84 \uc774\uc0c1"),
+        ("ko", "\u2264 > 200\uc774\uba74", "\u2264 200 \ucd08\uacfc\uc774\uba74"),
+        ("ko", "\u2265 > (60 mg)", "\u2265 (60 mg) \ucd08\uacfc"),
+        ("ko", "\u2265 \u2264 > 5", "\u2265 \u2264 5 \ucd08\uacfc"),
+        ("hi", "\u2264 > 5 mg", "\u2264 5 mg \u0938\u0947 \u0905\u0927\u093f\u0915"),
+        ("hi", "\u2264 >= 2 \u0918\u0902\u091f\u0947 30 \u092e\u093f\u0928\u091f",
+         "\u2264 2 \u0918\u0902\u091f\u0947 30 \u092e\u093f\u0928\u091f "
+         "\u092f\u093e \u0909\u0938\u0938\u0947 \u0905\u0927\u093f\u0915"),
+        # as before: a sign of its own number, one behind a bracket that is dropped, and each
+        # sign with its own value
+        ("ko", "\u2264 5", "5 \uc774\ud558"),
+        ("hi", "\u2264 5", "5 \u092f\u093e \u0909\u0938\u0938\u0947 \u0915\u092e"),
+        ("ko", "> \u2264 5", "5 \uc774\ud558"),
+        ("ko", "\u2264 5 > 3", "5 \uc774\ud558 3 \ucd08\uacfc"),
+        ("ko", "\u2264 \u2265 5", "\u2264 \u2265 5"),
+        ("en", "\u2264 > 5", "\u2264 greater than 5"),
+    ],
+    ids=ascii,
+)
+def test_a_sign_stacked_before_a_bracket_never_reaches_its_number(lang, text, said):
+    """"\u2264 > 5": the bracket is said, and its words are then all that parts the first sign
+    from the number. That sign stays as written, in the same cleaning and in every later one."""
+    once = strip_markup(text, lang=lang)
+    assert once.split() == said.split()
+    assert strip_markup(once, lang=lang) == once
+    assert speakable(text, 600, lang=lang) == said
+    assert speakable(said, 600, lang=lang) == said
+    assert strip_tags(said, lang=lang) == said
+
+
+@pytest.mark.parametrize(
+    "lang, limit, said",
+    [
+        ("hi", 9, "\u2264 5 \u0938\u0947\u2026"),  # cut inside the words
+        ("ko", 6, "\u2264 5 \ucd08\uacfc"),
+        ("ko", 5, "\u2264\u2026"),  # cut at the number: it goes, as any number a cut follows
+    ],
+    ids=ascii,
+)
+def test_a_cut_does_not_bring_a_stacked_sign_to_the_number(lang, limit, said):
+    assert speakable("\u2264 > 5", limit, lang=lang) == said
+    assert speakable(said, limit, lang=lang) == said
+    assert speakable(said, 600, lang=lang) == said
+
+
+def test_a_hidden_scheme_separator_takes_only_its_own_colon_and_slashes():
+    said = speakable("AC/DC at 10:30; https:\u034f//example.com", 600)
+    assert said == "AC/DC at 10:30; https \u034f example.com"
+    assert speakable(said, 600) == said
+    assert not unsafe(said)
+    # the path of the address keeps its slash, as that of an address written plainly does
+    assert speakable("a/b 1:2 http:\u0338//evil.example/a c:/d", 600) \
+        == "a/b 1:2 http \u0338 evil.example/a c:/d"
+    assert speakable("a/b 1:2 http://evil.example/a c:/d", 600) \
+        == "a/b 1:2 http evil.example/a c:/d"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "http:\u0301//x", "http:\u0301/\u0301/x", "a:\u200d/\u034f/b 1:2 c/d",
+        "x:\u0338//y and z:\u0338//w", "ftp\uff1a\u0301\uff0f\uff0fhost",
+        ":\u0301:\u0301//\u0301/x", "\ufe13\u0301//x 3/4",
+    ],
+    ids=ascii,
+)
+def test_every_hidden_scheme_separator_is_broken(text):
+    said = speakable(text, 600)
+    assert not unsafe(said), (unsafe(said), ascii(said))
+    assert speakable(said, 600) == said
+    # nothing but the separators went: every other colon and slash is still there
+    for kept in ("1:2", "c/d", "3/4"):
+        assert said.count(kept) == text.count(kept), kept
+
+
+@pytest.mark.parametrize(
+    "text, limit",
+    [
+        ("\u4ef7\u683c \u4e00\u4e07\u4e94\u5343\u5143", 6),
+        ("\u4ef7\u683c \u4e09\u4ebf\u4e8c\u5343\u4e07", 7),
+        ("\u4ef7\u683c\u4e00\u4e07\u4e94\u5343\u5143", 5),
+        ("\u4ef7\u683c \u5341\u4e94\u4e07\u5143", 5),
+    ],
+    ids=ascii,
+)
+def test_no_cut_leaves_a_figure_written_wholly_in_numerals(text, limit):
+    said = speakable(text, limit)
+    assert said == "\u4ef7\u683c\u2026", said
+    assert speakable(said, limit) == said
+    assert speakable(text, 100) == text
+
+
+def test_a_figure_in_numerals_that_ends_at_the_cut_stays():
+    # the sentence ends after it, or other words follow: nothing was parted
+    assert speakable("\u4ef7\u683c \u4e00\u4e07\u3002 \u4e94\u5343\u5143\u662f\u5b9a\u91d1", 6) \
+        == "\u4ef7\u683c \u4e00\u4e07\u2026"
+    assert speakable("\u4ef7\u683c \u4e00\u4e07\u5143\u8d77\u552e", 6) \
+        == "\u4ef7\u683c \u4e00\u4e07\u2026"
+
+
+def test_no_read_limit_leaves_part_of_a_figure_written_in_numerals():
+    before, tail = "\u4ef7\u683c\u4e00\u4e07", "\u4e94\u5343\u5143"
+    text = "<!--" + "y" * (READ_AT_MOST - 7 - len(before)) + "-->" + before + tail
+    assert text[:READ_AT_MOST].endswith(before)
+    for said in (speakable(text, 600), strip_tags(text)):
+        assert said == "\u4ef7\u683c", said
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("see www.example.com\u2122 now", "see \u2122 now"),
+        ("www.evil.example\u2120", "\u2120"),
+        ("see www.example.com\u24b6 now", "see \u24b6 now"),
+        ("see www.example.com\u2122/a now", "see \u2122/a now"),
+        ("\u8be6\u89c1www.example.com\u2122\u4e86\u89e3",
+         "\u8be6\u89c1 \u2122\u4e86\u89e3"),
+        # the letters before the sign are no top-level domain: the whole run goes, as before
+        ("see www.example.c\u2122 now", "see now"),
+        # and so does an address with a sign in a label that is not its last
+        ("see www.exam\u2122ple.com now", "see now"),
+        ("see www.example.com\u2122.net now", "see now"),
+        # a letter that folds is a letter, not a sign
+        ("see www.example.com\u00aa now", "see now"),
+    ],
+    ids=ascii,
+)
+def test_a_sign_written_against_a_top_level_domain_stays(text, said):
+    assert speakable(text, 600) == said
+    assert speakable(said, 600) == said
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("see www.\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444\u2122 now", "see \u2122 now"),
+        ("see www.\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444-Konto now", "see -Konto now"),
+        ("see www.\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444\u00b9 now", "see \u00b9 now"),
+        ("see www.\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444_ now", "see _ now"),
+        ("see WWW.\u041f\u0420\u0418\u041c\u0415\u0420.\u0420\u0424-1 now", "see -1 now"),
+        ("see www.\u4f8b\u5b50.\u4e2d\u56fd-x now", "see -x now"),
+        ("see www.example.\u4e2d\u56fd\u2122 now", "see \u2122 now"),
+        # letters written on after it make another name, which is not known to be one: kept
+        ("www.\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444\u0438\u044f",
+         "www.\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444\u0438\u044f"),
+        ("www.example.\u3053\u3061\u3089-x", "www.example.\u3053\u3061\u3089-x"),
+    ],
+    ids=ascii,
+)
+def test_what_is_written_against_a_top_level_domain_in_its_own_script_hides_no_address(text, said):
+    assert speakable(text, 600) == said
+    assert speakable(said, 600) == said
+
+
+@pytest.mark.parametrize(
+    "unit", ["www.\u0430.\u0440\u0444-", "www.a.\u0440\u0444\u2122.", "\u0440\u0444-."], ids=ascii)
+def test_a_tail_against_a_native_top_level_domain_stays_linear(unit):
+    from thalovant_skillkit import _outside
+
+    text = "www." + unit * (400_000 // len(unit))
+    started = time.perf_counter()
+    _outside._remove_www(text)
+    assert time.perf_counter() - started < 3
+
+
+@pytest.mark.parametrize(
+    "text, said",
+    [
+        ("\u0421\u043c. www.example.ru/\u043d\u043e\u0432\u043e\u0441\u0442\u0438 "
+         "\u0441\u0435\u0433\u043e\u0434\u043d\u044f",
+         "\u0421\u043c. \u0441\u0435\u0433\u043e\u0434\u043d\u044f"),
+        ("see www.example.ru/\u043d\u043e\u0432\u043e\u0441\u0442\u0438/"
+         "\u0441\u0435\u0433\u043e\u0434\u043d\u044f?q=\u0434\u0430 now", "see now"),
+        ("see www.example.gr/\u03bd\u03ad\u03b1. Then", "see . Then"),
+        ("see www.example.com/\u0646\u0635 now", "see now"),
+        ("see www.example.com/caf\u00e9-\u00e0-la-carte now", "see now"),
+        # the marks of the last letter go with it
+        ("see www.example.in/\u0939\u093f\u0928\u094d\u0926\u0940 now", "see now"),
+        ("see www.example.\u09ac\u09be\u0982\u09b2\u09be now", "see now"),
+        ("see www.example.\u0b87\u0ba8\u0bcd\u0ba4\u0bbf\u0baf\u0bbe now", "see now"),
+        # writing without spaces: what follows is the sentence going on, and stays
+        ("go www.example.com/\u65e5\u672c\u8a9e now", "go \u65e5\u672c\u8a9e now"),
+        ("\u8a73\u3057\u304f\u306fwww.example.com/\u3092\u3054\u89a7\u304f\u3060\u3055\u3044",
+         "\u8a73\u3057\u304f\u306f \u3092\u3054\u89a7\u304f\u3060\u3055\u3044"),
+        ("\u8be6\u89c1www.example.com/abc\u4e86\u89e3", "\u8be6\u89c1 \u4e86\u89e3"),
+        ("see www.example.com/\uc18c\uac1c now", "see \uc18c\uac1c now"),
+        ("see www.example.com/\u0e44\u0e17\u0e22 now", "see \u0e44\u0e17\u0e22 now"),
+        ("see www.example.ru/\u043d\u043e\u0432\u043e\u0441\u0442\u0438\u4e86\u89e3 now",
+         "see \u4e86\u89e3 now"),
+    ],
+    ids=ascii,
+)
+def test_a_path_goes_with_its_address_where_the_script_puts_spaces(text, said):
+    assert speakable(text, 600) == said
+    assert speakable(said, 600) == said
+
+
+def test_the_letters_a_path_takes_are_those_of_scripts_with_spaces():
+    """Walks Unicode: the ranges in the pattern are those of `_east_asian` and
+    `_southeast_asian`, written a second time."""
+    from thalovant_skillkit import _outside
+
+    every = "".join(chr(point) for point in range(0x80, 0x110000)
+                    if not 0xD800 <= point <= 0xDFFF)
+    taken = set(re.findall(_outside._SPACED_SCRIPT, every))
+    words = set(re.findall(r"\w", every))
+    assert taken == {char for char in words if not _outside._unspaced_letter(char)}
+    assert "\u043d" in taken and "\u65e5" not in taken and "\uc18c" not in taken
+
+
+@pytest.mark.parametrize("unit", ["www.a.ru/\u043d", "/\u043d", "www.a.com/\u65e5", "\u043d/"],
+                         ids=ascii)
+def test_a_path_in_another_script_stays_linear(unit):
+    from thalovant_skillkit import _outside
+
+    text = "www.a.com/" + unit * (400_000 // len(unit))
+    started = time.perf_counter()
+    _outside._remove_www(text)
+    assert time.perf_counter() - started < 3
+
+
+@pytest.mark.parametrize(
+    "unit", ["\u2264 > 5 ", "\u2264 5 mg", "\u22645" + " mg" * 50, "> (5 mg) "], ids=ascii)
+def test_stacked_signs_and_closed_quantities_stay_linear(unit):
+    text = unit * (200_000 // len(unit))
+    started = time.process_time()
+    for lang in ("ko", "hi"):
+        strip_markup(text, lang=lang)
+    assert time.process_time() - started < 6.0
+
+
+def test_the_read_limit_looks_three_characters_ahead_and_no_further():
+    """What stands right after the 2400 characters that are read decides whether a number at
+    their end is whole; nothing after the third of those characters is ever looked at."""
+    head = "x " * 1000 + "y" * 399 + "6"  # no space near the end for the read to stop at
+    assert len(head) == READ_AT_MOST
+    # the sentence ends there: the number is whole and stays
+    assert speakable(head + ". Next", 100000) == head
+    # the number goes on, or may: it is left out with the word it is written against
+    assert speakable(head + "0 units", 100000) == head[:1999]
+    assert speakable(head + " 000 units", 100000) == head[:1999]
+    for said in (lambda text: speakable(text, 100000), strip_tags):
+        for three in (". N", ".5 ", "0 u", " 00", "\u4e07\u5143 ", "<b>", "&lt"):
+            assert said(head + three) == said(head + three + "9" * 40) \
+                == said(head + three + ". <audio src='x'> 5 \u4e07"), ascii(three)
