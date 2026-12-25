@@ -836,7 +836,7 @@ Reminders end on any utterance from the session (the kit follows `recognizer_loo
 
 A card asked with `untrusted=True`, or with `meta={"thalovant_untrusted": True}`, is kept as it was sent, cleaned (with the mark alone, the first send shows the card as the skill built it: clean it first), and a reminder or a re-ask that shows it again carries `thalovant_untrusted`, whatever its own words are.
 
-The question is sent outside the asker's lock, so a skill whose `speak_to` takes the skill's own lock does not deadlock against another of its threads that holds that lock and calls the asker. A reminder is still sent while the asker holds its lock: a skill whose `speak_to` waits for a lock must not hold that lock while it calls `ask`, `reask`, `heard` or `pending` from another thread, or a reminder due at that moment waits for it and it waits for the reminder. When questions for one session are asked at once, the asker keeps the one whose sending finished last (with its patience; one that said nothing changes nothing), which is the one the device most likely heard last; handlers start in the order messages arrive but are not guaranteed to finish in it. For the same reason `heard` silences only a question asked before `heard` was called (0.46.1): the bus handler of an utterance may still be waiting for the asker when the skill's handler for that utterance asks, and that question keeps its reminder. A bus that calls handlers inside `emit` (`testing.DeliveringBus`) calls `heard` after that handler has returned, and the question is silenced there.
+The question is sent outside the asker's lock, so a skill whose `speak_to` takes the skill's own lock does not deadlock against another of its threads that holds that lock and calls the asker. A reminder is still sent while the asker holds its lock: a skill whose `speak_to` waits for a lock must not hold that lock while it calls `ask`, `reask`, `heard` or `pending` from another thread, or a reminder due at that moment waits for it and it waits for the reminder. When questions for one session are asked at once, the asker keeps the one whose sending finished last (with its patience; one that said nothing changes nothing), which is the one the device most likely heard last; handlers start in the order messages arrive but are not guaranteed to finish in it. For the same reason `heard` silences only a question asked before `heard` was called (0.46.1): the bus handler of an utterance may still be waiting for the asker when the skill's handler for that utterance asks, and that question keeps its reminder. Such an utterance still silences an earlier question that was being sent when it arrived, if that one is put back. A bus that calls handlers inside `emit` (`testing.DeliveringBus`) calls `heard` after that handler has returned, and the question is silenced there.
 
 ### Reading the reply
 
@@ -1413,7 +1413,7 @@ The link keeps the table of waits and nothing else: no last request, no answer, 
 |---|---|---|
 | `ANSWER` | The home answered. `answer` holds it: `response_type` (`action_done`, `query_answer`, `error`), then `speech_key` and `placeholders`, or `speech` for Home Assistant, and `error_code` for an error of the home's own. | The key in its own dialogs, with `outcome.values()`. |
 | `HUB_ERROR` | The router answered itself (`origin: "hub"`). `hub_error` is the code, `delivered` whether the request had already gone home. | Its line for that code (below). |
-| `UNROUTED` | Nothing said `routed` and nothing answered within `ROUTED_WAIT`. Also, at once and with nothing sent: the bus client says it is not connected, or the bus still holds an earlier request of this link whose wait ran out. The hub's router is out of reach. | That the hub cannot reach the home right now: not that the home is offline. |
+| `UNROUTED` | Nothing said `routed` and nothing answered within `ROUTED_WAIT`. Also, at once and with nothing sent: the bus client says it is not connected, or the bus still holds an earlier request of this link whose wait for `routed` ran out. And with nothing sent when `max_in_flight` sends of this link are still inside the bus and none came back within `ROUTED_WAIT`. The hub's router is out of reach. | That the hub cannot reach the home right now: not that the home is offline. |
 | `TIMEOUT` | It was routed and nothing came back within the skill's own wait. | That it took too long. |
 | `BUSY` | Not sent: the link already has `max_in_flight` requests waiting. | The same line as the router's `busy`. |
 | `CLOSED` | The link was closed while it waited, or before (the skill is being unloaded). | Nothing. |
@@ -1449,7 +1449,7 @@ an answer's `items` (a list of rooms or players) go through `speakable` in the s
 | `ROUTED_WAIT` | 3.0 s | The router says `routed` only after it has checked who is asking and has sent the request home. With every check answered from memory that took under a millisecond when measured; a one-second wait allows for little else, and giving up too early says "the hub is out of reach" for a request that is on its way. A skill asks only after the gate, so a longer wait is only spent when the router stopped a moment ago. |
 | `ROUTER_DEADLINE` | 12.0 s | What the router gives the home before it answers `timeout` itself: every connector today, and its default for Home Assistant's dialect. |
 | `ANSWER_MARGIN` | 1.5 s | Waited beyond the deadline so the router gives up first and its `timeout` is heard. It looks for overdue requests every half second (its `timeout` came up to 0.48 s late when measured) and other work in the same pass delays it more. |
-| `MAX_IN_FLIGHT` | 4 | A handler that asks holds a thread of the bus client's handler pool until its answer, and answers are delivered by that pool: `min(32, CPUs + 4)` threads, shared by every skill of the process. |
+| `MAX_IN_FLIGHT` | 4 | A handler that asks holds a thread of the bus client's handler pool until its answer, and answers are delivered by that pool: `min(32, CPUs + 4)` threads, shared by every skill of the process. Also the most threads one link has inside the bus. |
 
 `ConnectorLink(bus, skill_id, *, routed_wait=3.0, answer_wait=13.5, max_in_flight=4, validate=None)`. A connector whose
 deadline is not 12 s is asked with `answer_wait=<its deadline> + ANSWER_MARGIN`; `ask(..., answer_wait=4.0)` shortens
@@ -1471,7 +1471,11 @@ the handler's waits start at that moment: `routed_wait`, then `answer_wait`, 16.
 `close()` ends either. A bus client whose connection drops under the send parks that thread, not the handler: 20 s
 with ovos-bus-client 2.11.29a1, which then drops the message. The request is not taken back: if the client reconnects
 in that time it goes out after the skill was told `UNROUTED`. Until the bus lets go, the link sends nothing more. On a
-bus that delivers in the emitting thread (`testing.DeliveringBus`), the router's handlers run on the link's thread.
+bus that delivers in the emitting thread (`testing.DeliveringBus`), the router's handlers run on the link's thread,
+and a later listener of the request can keep that thread after the router said `routed` or answered. A thread is
+counted until the bus's `emit` returns, whatever the router said: a link has at most `max_in_flight` of them. When
+all are inside the bus, a request waits for one to come back within its `routed_wait`, and is otherwise `UNROUTED`
+and not sent; after one request waited in vain the next are told at once.
 
 Both dialects are asked here because the router waits, answers and stamps the same way for both. What differs stays
 with the skill: which route a media skill prefers when a household has both a bridge and Home Assistant, and what a

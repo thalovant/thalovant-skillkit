@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from ssml_matrix import HOSTILE_VALUES, MALFORMED, ROWS, TEXT_HELPERS, covered_tags
+from ssml_matrix import HOSTILE_VALUES, ILLEGAL, MALFORMED, ROWS, TEXT_HELPERS, covered_tags
 
 from thalovant_skillkit import ssml
 from thalovant_skillkit.ssml import (
@@ -24,7 +24,6 @@ from thalovant_skillkit.ssml import (
 )
 
 ROW_IDS = [row.name for row in ROWS]
-ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
 @pytest.mark.parametrize("row", ROWS, ids=ROW_IDS)
@@ -165,6 +164,17 @@ def test_control_characters_are_dropped_from_markup_but_not_from_the_plain_words
     assert speech.fragment == '<say-as interpret-as="characters">AB</say-as>'
     assert validate(speech.fragment) == []
     assert ssml.escape("a\x0bb\ud800c") == "abc"
+
+
+def test_the_characters_left_out_of_markup_are_exactly_the_ones_xml_cannot_carry():
+    """Every code point is tried. The kit's rule and the tests' own are written by what XML
+    allows, since CodeQL (on #64) read the control characters written as one range, 0E to 1F,
+    as a range that was wider than meant; what they leave out is spelled here by number."""
+    every = "".join(map(chr, range(0x110000)))
+    controls = {*range(0x00, 0x09), 0x0B, 0x0C, *range(0x0E, 0x20)}
+    assert {ord(char) for char in ILLEGAL.findall(every)} == controls
+    assert {ord(char) for char in ssml._XML_ILLEGAL.findall(every)} == {
+        *controls, *range(0xD800, 0xE000), 0xFFFE, 0xFFFF}
 
 
 def test_a_brace_in_a_twin_is_doubled_like_any_format_string(tmp_path):

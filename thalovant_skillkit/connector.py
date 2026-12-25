@@ -156,7 +156,8 @@ ANSWER_MARGIN = 1.5
 #: Requests one link may have waiting at once. A handler that asks is blocked until its answer,
 #: on a thread of the bus client's handler pool, and the answers are delivered by that same pool:
 #: `min(32, CPUs + 4)` threads, five on a one-CPU pod, shared by every skill of the process. Four
-#: waits leave it a thread to deliver on; past that, the next request is `BUSY`, at once.
+#: waits leave it a thread to deliver on; past that, the next request is `BUSY`, at once. The
+#: threads a link sends on (`ConnectorLink._send`) are bounded by the same number.
 MAX_IN_FLIGHT = 4
 
 #: The longest answer said for Home Assistant's dialect when the caller names no limit: the
@@ -351,11 +352,13 @@ class _Wait:
 
 class ConnectorLink:
     """A skill's line to the hub's home router: one listener per message type for the life of
-    the skill, one wait per request id, and never more than `max_in_flight` waits at once.
+    the skill, one wait per request id, and never more than `max_in_flight` waits at once, nor
+    more than `max_in_flight` threads handing a request to the bus.
 
     * `routed_wait`, `answer_wait`: the two waits of a request (`ROUTED_WAIT`, then
       `ROUTER_DEADLINE + ANSWER_MARGIN` counted from `routed`);
-    * `max_in_flight`: the cap on requests waiting (`MAX_IN_FLIGHT`);
+    * `max_in_flight`: the cap on requests waiting, and on sends still inside the bus
+      (`MAX_IN_FLIGHT`);
     * `validate`: called as `validate(connector, verb, args)` before a request of the generic
       dialect is built. It returns the arguments to send (a checked copy) and raises to refuse:
       nothing is put on the bus then, and what it raised reaches the caller. For a caller that
@@ -393,6 +396,15 @@ class ConnectorLink:
         #: Sends the bus still holds after their handler stopped waiting for `routed`.
         self._held = 0
         self._lock = threading.Lock()
+        #: Threads that have not come back from the bus's `emit`, whatever became of their
+        #: request meanwhile (routed, answered, timed out, closed): `max_in_flight` at most.
+        self._senders = 0
+        #: A request waited its whole `routed_wait` for one of them and none came back: until
+        #: one does, the next request is told at once.
+        self._starved = False
+        #: Guards the two, and tells a waiting request that a sender came back. A lock of its
+        #: own, never taken together with `_lock`.
+        self._sender_back = threading.Condition()
         self._closed = False
         self._handlers: list[tuple[str, Callable[[Any], None]]] = []
         for namespace in NAMESPACES:
@@ -457,6 +469,8 @@ class ConnectorLink:
         for wait in waits:
             wait.routed.set()
             wait.answered.set()
+        with self._sender_back:
+            self._sender_back.notify_all()  # a request that waits for a sender is closed too
 
     # -- what the router says -------------------------------------------------------------------
 
@@ -506,7 +520,10 @@ class ConnectorLink:
         `routed` (or answers), then for at most `answer_wait` seconds more. The request is
         handed to the bus on a thread of its own, so a bus that holds the send (a client whose
         connection dropped) holds that thread and not the handler; while it does, the link
-        sends nothing more and answers `UNROUTED` at once. Never raises for what the bus or
+        sends nothing more and answers `UNROUTED` at once. A link has at most `max_in_flight`
+        such threads, each counted until the bus's `emit` returns, whatever the router said
+        meanwhile: when all of them are inside the bus, a request waits for one within its
+        `routed_wait` and is otherwise `UNROUTED`, not sent. Never raises for what the bus or
         the home does; raises `ValueError` for a request that cannot be built, and whatever
         `validate` raises.
 
@@ -594,6 +611,36 @@ class ConnectorLink:
         request.context = context
         return request, session_id
 
+    def _take_sender(self, wait: _Wait, deadline: float) -> bool:
+        """Count one more thread inside the bus for `wait`, or say that there is none to send on.
+
+        A sender is counted from here until the bus's `emit` returns (`_sender_returned`), not
+        until its request is routed or answered: a bus that delivers in the emitting thread can
+        hand over the router's `routed`, or the answer, and still be inside `emit` for a later
+        listener. When `max_in_flight` senders are inside the bus, wait for one to come back,
+        until `deadline` (the end of the request's own wait for `routed`): one that is only on
+        its way out of `emit` is back at once. Once a request waited all that time for nothing,
+        the next ones are told at once, until a sender does come back.
+        """
+        with self._sender_back:
+            while not wait.closed:
+                if self._senders < self.max_in_flight:
+                    self._senders += 1
+                    return True
+                left = deadline - monotonic()
+                if self._starved or left <= 0:
+                    self._starved = True
+                    return False
+                self._sender_back.wait(left)
+            return False  # closed, before it asked or while it waited: nothing is sent
+
+    def _sender_returned(self) -> None:
+        """One sender is no longer inside the bus: a request that waits for one may send."""
+        with self._sender_back:
+            self._senders -= 1
+            self._starved = False
+            self._sender_back.notify_all()
+
     def _send(self, request: Any, wait: _Wait, label: str) -> None:
         """Put `request` on the bus, on the thread `_exchange` started for it.
 
@@ -614,6 +661,7 @@ class ConnectorLink:
                 wait.sending = False
                 if wait.held:
                     self._held -= 1
+            self._sender_returned()
 
     def _exchange(
         self,
@@ -650,6 +698,7 @@ class ConnectorLink:
             LOG.info("%s request %s: %s, not sent", label, request_id, refused)
             return Outcome(refused, request_id)
         started = monotonic()
+        deadline = started + self.routed_wait  # for a sender and then for `routed`, together
         routed = False
         try:
             if _disconnected(self.bus):
@@ -660,6 +709,15 @@ class ConnectorLink:
                 # A send of this link has been inside the bus for longer than `routed_wait`:
                 # another one would park another thread behind it.
                 LOG.warning("the bus still holds an earlier request: %s request not sent", label)
+            elif not self._take_sender(wait, deadline):
+                # Every thread this link may send on is still inside the bus, or the link was
+                # closed while this request waited for one: nothing is handed over.
+                if not wait.closed:
+                    LOG.warning(
+                        "no thread to send on, %d still inside the bus: %s request not sent",
+                        self.max_in_flight,
+                        label,
+                    )
             else:
                 wait.sending = True
                 try:
@@ -671,9 +729,10 @@ class ConnectorLink:
                     ).start()
                 except RuntimeError:  # no thread to send on: nothing reached the bus
                     wait.sending = False
+                    self._sender_returned()
                     LOG.warning("could not send a %s request", label, exc_info=True)
                 else:
-                    routed = wait.routed.wait(self.routed_wait)
+                    routed = wait.routed.wait(max(0.0, deadline - monotonic()))
                     if routed:
                         wait.answered.wait(waited)
         finally:

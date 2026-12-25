@@ -2,8 +2,8 @@
 
 Skipped when phoonnx is not installed or is older than its SSML support (1.96.2a2). The CI job
 `ssml_phoonnx` installs it, so this file is the proof that the markup the kit writes and the
-markup phoonnx reads are the same language. With a voice file at hand (`THALOVANT_TEST_VOICES`
-or the workstation's usual folders) the markup is also synthesized end to end.
+markup phoonnx reads are the same language. With a voice file at hand (a folder named in
+`THALOVANT_TEST_VOICES`) the markup is also synthesized end to end.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 import pytest
-from ssml_matrix import HOSTILE_VALUES, REFUSED_ON_PURPOSE, ROWS, TEXT_HELPERS
+from ssml_matrix import HOSTILE_VALUES, ILLEGAL, REFUSED_ON_PURPOSE, ROWS, TEXT_HELPERS
 
 from thalovant_skillkit import ssml
 from thalovant_skillkit.ssml import SpeechStyle, auto_twin, render_line, validate
@@ -22,7 +22,6 @@ if "pitch" not in getattr(phoonnx_ssml.Piece, "__dataclass_fields__", {}):
     pytest.skip("phoonnx without the SSML parity (1.96.2a2 or later)", allow_module_level=True)
 
 parse_ssml = phoonnx_ssml.parse_ssml
-ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f]")
 CASES = [(row, lang) for row in ROWS for lang in row.spoken]
 CASE_IDS = [f"{row.name}-{lang}" for row, lang in CASES]
 
@@ -141,11 +140,9 @@ def test_a_derived_line_is_read_in_the_words_of_its_language(lang, template, val
 
 # -- end to end, with a real voice when there is one ------------------------------------------
 
+# Only where `THALOVANT_TEST_VOICES` says: one folder, or several joined the way `PATH` is.
 VOICE_FOLDERS = [
-    os.environ.get("THALOVANT_TEST_VOICES", ""),
-    "/home/gtrellu/Development/SmartGic/debug/tts-eval-work/voices-hfc",
-    "/home/gtrellu/Development/SmartGic/debug/tts-eval-work/frteach/voices/stock",
-    "/home/gtrellu/Development/SmartGic/debug/tts-eval-work/voices-en2",
+    folder for folder in os.environ.get("THALOVANT_TEST_VOICES", "").split(os.pathsep) if folder
 ]
 
 
@@ -200,24 +197,39 @@ def test_a_derived_line_renders_to_audio_through_a_real_voice(voice):
 # the test skips, naming the defect; once a phoonnx release reads it right, it is a real test.
 # The CI pin stays on 1.96.2a2 until a release carries the fixes.
 
-def _skip_until_fixed(defect: str, said: str, wanted: str) -> None:
-    if said != wanted:
+def _skip_until_fixed(defect: str, said: str, wanted: str, known: str) -> None:
+    """Skip while `said` is `known`, the one wrong reading the defect gives; any other reading
+    has to be `wanted`, so a release that reads it wrongly in a new way fails."""
+    if said == known:
         pytest.skip(f"phoonnx defect ({defect}): said {said!r}, should say {wanted!r}")
+    assert said == wanted, f"not the known defect ({defect}), which says {known!r}"
+
+
+def test_only_the_known_wrong_reading_skips():
+    """CodeRabbit on #65: the helper skipped whatever was said, so a reading that went from
+    right to wrong in another way would have skipped too."""
+    with pytest.raises(pytest.skip.Exception):
+        _skip_until_fixed("a defect", "nine pm", "nine p.m.", known="nine pm")
+    _skip_until_fixed("a defect", "nine p.m.", "nine p.m.", known="nine pm")
+    with pytest.raises(AssertionError, match="not the known defect"):
+        _skip_until_fixed("a defect", "nine", "nine p.m.", known="nine pm")
 
 
 def test_a_sentence_that_ends_on_an_english_time_has_one_full_stop():
     line = render_line("It is 7:30 pm.", auto_twin("It is 7:30 pm.", SpeechStyle(), "en-US"), {})
     said = words(parse_ssml(line.document, "en-US"))
     _skip_until_fixed('english say-as time answers "p.m." and the sentence adds a second dot',
-                      said, "It is half past seven p.m.")
+                      said, "It is half past seven p.m.", known="It is half past seven p.m..")
 
 
 def test_a_french_time_with_pm_says_demie():
     said = words(parse_ssml(ssml.as_time("7:30 pm").document, "fr-FR"))
-    _skip_until_fixed('french half hour is feminine: "demie"', said, "sept heures et demie du soir")
+    # Read right with ovos-date-parser 9.0 and later; 0.45 says the masculine "demi".
+    _skip_until_fixed('french half hour is feminine: "demie"', said,
+                      "sept heures et demie du soir", known="sept heures et demi du soir")
 
 
 def test_a_bare_hour_with_pm_is_a_time():
     said = words(parse_ssml(ssml.as_time("9 pm").document, "en-US"))
     _skip_until_fixed("say-as time needs a colon or an h, so a bare hour is said as written",
-                      said, "nine p.m.")
+                      said, "nine p.m.", known="9 pm")

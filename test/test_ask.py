@@ -1,7 +1,9 @@
 """`ask`: the question on the wire, what was asked, and what silence leads to."""
 from __future__ import annotations
 
+import contextlib
 import threading
+from collections.abc import Iterator
 
 import pytest
 
@@ -805,6 +807,116 @@ def test_a_question_sent_after_a_newer_one_was_heard_keeps_the_newer_ones_silenc
     first.join(5)
     assert asker.pending(turn()).text == "First?"
     assert not timers.live(), "somebody spoke after both were asked: no reminder"
+
+
+class SlowFirst(Skill):
+    """A skill whose send of "A?" does not end until the test lets it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered, self.release = threading.Event(), threading.Event()
+
+    def speak_to(self, message, text, **options):
+        """Hold the send of "A?"; every other line is sent at once."""
+        if text == "A?":
+            self.entered.set()
+            self.release.wait(5)
+        return text
+
+    def ask_first(self, asker: ask.Asker) -> threading.Thread:
+        """Ask "A?" on a thread of its own, and come back once it is stored and being sent."""
+        first = threading.Thread(target=asker.ask, args=(turn(), "A?"),
+                                 kwargs={"patience": PATIENT}, daemon=True)
+        first.start()
+        assert self.entered.wait(5)
+        return first
+
+    def end_first(self, first: threading.Thread) -> None:
+        """Let the send of "A?" end, and wait for the asker to have seen it."""
+        self.release.set()
+        first.join(5)
+        assert not first.is_alive()
+
+
+@contextlib.contextmanager
+def an_utterance_waiting_for_the_asker(asker: ask.Asker) -> Iterator[None]:
+    """An utterance arrives now, and its handler (`heard`) does not get the asker's lock until
+    the block ends: what is asked inside the block is asked after the utterance arrived."""
+    lock, waiting, go = asker._lock, threading.Event(), threading.Event()
+    late = threading.Thread(target=asker.heard, args=(turn(),), daemon=True)
+
+    class Held:
+        """The asker's lock, which keeps the utterance's handler waiting in front of it."""
+
+        def __enter__(self):
+            if threading.current_thread() is late:
+                waiting.set()
+                go.wait(5)
+            return lock.__enter__()
+
+        def __exit__(self, *raised):
+            return lock.__exit__(*raised)
+
+    asker._lock = Held()
+    late.start()
+    try:
+        assert waiting.wait(5)  # it has its place in the order of arrival
+        yield
+    finally:
+        go.set()
+        late.join(5)
+        asker._lock = lock
+    assert not late.is_alive()
+
+
+def test_an_utterance_that_came_before_a_newer_question_still_silences_the_older_one_put_back():
+    """CodeRabbit on #99: A is still being sent when an utterance arrives; before its handler
+    gets the asker's lock, B takes A's place. The utterance came before B, so B keeps its
+    reminder. It came after A, so when A's send ends last and A is put back, A gets none."""
+    skill, timers = SlowFirst(), Timers()
+    asker = ask.Asker(skill, timer=timers)
+    first = skill.ask_first(asker)
+
+    with an_utterance_waiting_for_the_asker(asker):
+        asker.ask(turn(), "B?", patience=PATIENT)
+
+    assert asker.pending(turn()).text == "B?"
+    assert len(timers.live()) == 1, "the utterance came before B: B keeps its reminder"
+    skill.end_first(first)  # A's send ends last: the room heard A last, and A stands
+    assert asker.pending(turn()).text == "A?"
+    assert timers.live() == [], "somebody spoke after A was asked: no reminder for A"
+
+
+def test_an_utterance_kept_for_an_older_question_outlives_a_question_in_between():
+    """The same with a third question: the utterance came after A and before B, then C took
+    B's place, and A's send ended last. C keeps its reminder until then, and A gets none."""
+    skill, timers = SlowFirst(), Timers()
+    asker = ask.Asker(skill, timer=timers)
+    first = skill.ask_first(asker)
+    with an_utterance_waiting_for_the_asker(asker):
+        asker.ask(turn(), "B?", patience=PATIENT)
+
+    asker.ask(turn(), "C?", patience=PATIENT)
+
+    assert asker.pending(turn()).text == "C?" and len(timers.live()) == 1
+    skill.end_first(first)
+    assert asker.pending(turn()).text == "A?" and timers.live() == []
+
+
+def test_an_utterance_that_came_before_both_questions_silences_neither():
+    """An utterance that arrived before A was stored is not A's either: put back over B, A
+    keeps its reminder."""
+    skill, timers = SlowFirst(), Timers()
+    asker = ask.Asker(skill, timer=timers)
+
+    with an_utterance_waiting_for_the_asker(asker):
+        first = skill.ask_first(asker)
+        asker.ask(turn(), "B?", patience=PATIENT)
+
+    assert asker.pending(turn()).text == "B?" and len(timers.live()) == 1
+    skill.end_first(first)
+    assert asker.pending(turn()).text == "A?"
+    assert len(timers.live()) == 1, "nobody spoke after A was asked: A keeps its reminder"
 
 
 def test_a_skill_that_holds_its_own_lock_while_it_asks_cannot_deadlock_the_asker():

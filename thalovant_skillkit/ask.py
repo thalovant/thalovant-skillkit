@@ -298,6 +298,10 @@ class _State:
         #: The asker's count when the question was stored (`Asker._arrived`): an utterance
         #: counted before it led to the question, or came before it, and does not silence it.
         self.asked = 0
+        #: The count of the latest utterance that came before this question and found it in
+        #: place: it does not silence this one, and it does silence an earlier question that
+        #: was still being sent and is put back over this one (0: none).
+        self.missed = 0
         #: The one reminder this question gets was said, before a re-ask or not.
         self.reminded = False
         self.timer: Any = None
@@ -466,6 +470,9 @@ class Asker:
                 if self._states.get(key) is not previous:
                     return None     # closed or replaced while this was prepared
                 state.reminded = previous.reminded
+            standing = self._states.get(key)
+            if standing is not None:
+                state.missed = standing.missed  # still owed to a question set aside earlier
             self._replace(key)
             self._prune()
             while len(self._states) >= self.max_sessions:
@@ -499,7 +506,10 @@ class Asker:
                 if not (state.replaced and current is not None and current.sent
                         and not self._closed):
                     return sent
-                state.heard = state.heard or current.heard
+                # What silenced the newer one came after this one too, and so did an
+                # utterance that came before the newer one but after this one was stored.
+                state.heard = state.heard or current.heard or state.asked < current.missed
+                state.missed = max(state.missed, current.missed)
                 self._forget(key)
                 state.replaced = False
                 self._states[key] = state
@@ -554,15 +564,20 @@ class Asker:
         The question is still remembered, for `may_reask`. The kit calls this
         for every utterance on the bus. An utterance silences the questions asked
         before this call began, not one asked while it waited for the asker: that
-        one is the question the utterance led to.
+        one is the question the utterance led to. It is kept for an earlier question
+        that was still being sent then: put back, that one gets no reminder.
         """
         # Counted before the lock is taken: this handler may wait for it while the
         # handler the same utterance led to asks the next question.
         arrived = self._arrived()
         with self._lock:
             state = self._states.get(self.session_key(message))
-            if state is not None and state.asked < arrived:
+            if state is None:
+                return
+            if state.asked < arrived:
                 state.silence()
+            else:
+                state.missed = max(state.missed, arrived)
 
     def played(self, message: Any) -> None:
         """The device finished playing for this session: count the silence from
