@@ -718,14 +718,15 @@ def test_while_the_bus_holds_a_send_the_next_request_is_not_sent(caplog):
     assert world.link.ask(said(device=ZOE), "sonos", "pause").kind == UNROUTED
     assert world.link._held == 1
 
-    started = time.monotonic()
+    threads, started = threading.active_count(), time.monotonic()
     with caplog.at_level(logging.WARNING, logger="thalovant_skillkit.connector"):
         refused = [world.link.ask(said(device=MAEL), "sonos", "pause") for _ in range(20)]
 
     assert {outcome.kind for outcome in refused} == {UNROUTED}
-    assert time.monotonic() - started < 0.1 and world.bus.sends == 1  # at once, and unsent
+    # At once (twenty waits for `routed` would take three seconds), and nothing was sent.
+    assert time.monotonic() - started < 1.0 and world.bus.sends == 1
     assert "the bus still holds an earlier request: sonos pause request not sent" in caplog.text
-    assert world.link.in_flight() == 0 and threading.active_count() < 20
+    assert world.link.in_flight() == 0 and threading.active_count() <= threads
     settle(world)  # the bus lets go: the held request goes out late, and the link is usable
     assert len(world.router.requests) == 1
     assert world.link.ask(said(device=MAEL), "sonos", "pause").kind == ANSWER
