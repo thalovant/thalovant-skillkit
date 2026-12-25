@@ -65,7 +65,7 @@ Not verified: nothing was run on a hub, a device or a live bus. The bus client's
 | #81 | `docs/reference.md` | The read limit's three characters of look-ahead are not documented | Fixed here: step 1 of the reference and `speakable`'s docstring. `test_the_read_limit_looks_three_characters_ahead_and_no_further`. |
 | #81 | `test_outside_cleaner.py` | A test skips its markup check when an address is left | Fixed here: `test_nothing_a_later_reader_drops_can_hide_markup` asks the oracle for markup alone, every time. |
 | #81 | `test_outside_fuzz.py` | The placement oracle does not check which sign owns the words | Fixed here: `_misplaced` holds each word to the number of its own sign. `test_the_placement_oracle_holds_each_word_to_its_own_signs_number`. |
-| #81 | `_outside.py` | `www.` addresses with labels in another script stay | Already fixed in 0.41.1: `test_a_www_address_with_native_script_labels_goes_too`. |
+| #81 | `_outside.py` | `www.` addresses with labels in another script stay | Already fixed in 0.41.0, by a later commit of #81: `test_a_www_address_with_native_script_labels_goes_too`. |
 | #81 | `CHANGELOG.md` | The claim about native top-level domains | Already fixed: the entry and the reference say "listed", and `.世界` is in the list. `test_a_whole_host_goes_before_a_part_of_it`. |
 | #81 | `docs/reference.md` | The guard for an older kit lets an address through | Already fixed: the documented guard removes it. `test_the_documented_guard_for_an_older_kit_lets_no_phonemes_through`, with "www.example.com" added here. |
 | #81 | `test_outside_cleaner.py` | The fleet test checks the signs together | Already fixed: `test_every_locale_the_fleet_ships_has_its_own_words` checks each sign. |
