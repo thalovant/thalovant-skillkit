@@ -2446,6 +2446,35 @@ def test_a_cut_does_not_bring_a_stacked_sign_to_the_number(lang, limit, said):
     assert speakable(said, 600, lang=lang) == said
 
 
+@pytest.mark.parametrize("spaces", [1, 2, 3, 4, 9, 40])
+def test_words_already_written_after_a_value_are_seen_past_any_number_of_spaces(spaces):
+    # "≥ 5    이상" was "5 이상 이상": only three spaces were looked past
+    text = "\u2265 5" + " " * spaces + "이상"
+    assert speakable(text, 600, lang="ko") == "\u2265 5 이상"
+    assert speakable("\u2264 5" + " " * spaces + "से अधिक", 600, lang="hi") == "\u2264 5 से अधिक"
+
+
+@pytest.mark.parametrize(
+    "lang, text, said",
+    [
+        # "이상치" is a noun: its beginning is no comparison said of the value
+        ("ko", "\u2265 5 이상치", "5 이상 이상치"),
+        ("ko", "\u2264 5 이하선", "5 이하 이하선"),
+        ("eu", "\u2265 5 edo handiagoak", "5 edo handiagoa edo handiagoak"),
+        # whole, or with a particle against them, the words are a comparison: the sign stays
+        ("ko", "\u2265 5 이상", "\u2265 5 이상"),
+        ("ko", "\u2265 5 이상.", "\u2265 5 이상."),
+        ("ko", "\u2265 5 이상인 값", "\u2265 5 이상인 값"),
+        ("ko", "\u2265 5 이상이면 통과", "\u2265 5 이상이면 통과"),
+        ("ko", "\u2264 5 초과", "\u2264 5 초과"),
+        ("eu", "\u2265 5 edo handiagoa", "\u2265 5 edo handiagoa"),
+    ],
+)
+def test_the_beginning_of_a_longer_word_is_no_comparison_already_said(lang, text, said):
+    assert speakable(text, 600, lang=lang) == said
+    assert speakable(said, 600, lang=lang) == said
+
+
 def test_a_hidden_scheme_separator_takes_only_its_own_colon_and_slashes():
     said = speakable("AC/DC at 10:30; https:\u034f//example.com", 600)
     assert said == "AC/DC at 10:30; https \u034f example.com"
@@ -2499,6 +2528,37 @@ def test_a_figure_in_numerals_that_ends_at_the_cut_stays():
         == "\u4ef7\u683c \u4e00\u4e07\u2026"
     assert speakable("\u4ef7\u683c \u4e00\u4e07\u5143\u8d77\u552e", 6) \
         == "\u4ef7\u683c \u4e00\u4e07\u2026"
+
+
+@pytest.mark.parametrize(
+    "text, limit, said",
+    [
+        # "삼십만원" is 300,000 won: no cut leaves "삼" (3) or "삼십" (30) of it
+        ("가격 삼십만원", 6, "가격\u2026"),   # cut after "삼십"
+        ("가격 삼십만원", 5, "가격\u2026"),   # cut after "삼"
+        ("가격 이십만원", 6, "가격\u2026"),   # cut after "이십"
+        ("가격 이십만원", 5, "가격\u2026"),
+        ("가격 십삼만원", 5, "가격\u2026"),   # "십 | 삼": 10 for 130,000
+        ("가격 삼십만원", 7, "가격 삼십만원"),  # the whole figure fits
+        ("가격 삼십만 원입니다", 7, "가격 삼십만\u2026"),
+        # ordinary words keep what they had: "이" is a word, "사" ends "회사"
+        ("이 5000원", 40, "이 5000원"),
+        ("이 5000원", 3, "이\u2026"),
+        ("우리 회사만 갑니다", 6, "우리 회사\u2026"),
+        ("그것만이 답이다", 4, "그것만\u2026"),
+    ],
+)
+def test_no_cut_leaves_part_of_a_figure_written_in_korean_number_words(text, limit, said):
+    assert speakable(text, limit, lang="ko") == said
+    assert speakable(said, limit, lang="ko") == said
+
+
+def test_no_read_limit_leaves_part_of_a_figure_written_in_korean_number_words():
+    before, tail = "가격 삼십", "만원"
+    text = "<!--" + "y" * (READ_AT_MOST - 7 - len(before)) + "-->" + before + tail
+    assert text[:READ_AT_MOST].endswith(before)
+    for said in (speakable(text, 600, lang="ko"), strip_tags(text)):
+        assert said == "가격", said
 
 
 def test_no_read_limit_leaves_part_of_a_figure_written_in_numerals():

@@ -1109,7 +1109,25 @@ def _say_brackets(text: str, row: str) -> str:
 
 
 _ONE_SIGN = re.compile("[≤≥]")
-_SPACES = re.compile("[ ]{0,3}")
+
+
+def _said_of_a_value(seen: str, word: str, begins: int, last: int, row: str) -> bool:
+    """Whether `word` stands in `seen` as comparison words, beginning between `begins` and
+    `last`: whole, so before the end, a space or a mark, or before a Korean particle that ends
+    there ("5 이상인"). The beginning of a longer word is none: "이상치" is a noun."""
+    at = seen.find(word, begins, last + len(word))
+    while at >= 0:
+        after = at + len(word)
+        if after == len(seen) or not seen[after].isalnum():
+            return True
+        if row == "ko":
+            for particle in _particles():
+                end = after + len(particle)
+                if seen.startswith(particle, after) and (end == len(seen)
+                                                         or not seen[end].isalnum()):
+                    return True
+        at = seen.find(word, at + 1, last + len(word))
+    return False
 
 
 def _already_compared(seen: str, number: int, end: int, row: str) -> bool:
@@ -1123,8 +1141,8 @@ def _already_compared(seen: str, number: int, end: int, row: str) -> bool:
     first of "से अधिक" then reads like a unit of the value."""
     words = _viewed(tuple(_comparisons.WORDS[row]))
     figure = _FIGURE.match(seen, number).end()  # type: ignore[union-attr]
-    last = _SPACES.match(seen, end).end()  # type: ignore[union-attr]
-    if any(seen.find(word, figure, last + len(word)) >= 0 for word in words):
+    last = _along_the_line(seen, end)  # however many spaces, on the value's line
+    if any(_said_of_a_value(seen, word, figure, last, row) for word in words):
         return True
     cut = _viewed((ELLIPSIS,))[0]  # a view holds it as three full stops
     if not seen.endswith(cut) or len(seen) - figure > max(map(len, words)) + len(cut) + 3:
@@ -1723,6 +1741,43 @@ _MULTIPLIERS = frozenset("十百千万亿兆萬億仟佰拾" "만억조천백십
 _NUMERALS = frozenset("零〇一二三四五六七八九两兩")
 
 
+#: Korean number words, a syllable each. They are numerals only against one another: "이" and
+#: "일" are words too, and "사" ends "회사".
+_KOREAN_DIGITS = frozenset("일이삼사오육칠팔구")
+_KOREAN_MULTIPLIERS = frozenset("십백천만억조")
+
+
+def _korean_figure_parted(last: str, first: str) -> bool:
+    """Whether a cut between `last` and `first` parts a figure written in Korean number words:
+    a digit from its multiplier ("삼 | 십만") or a multiplier from its digit ("십 | 삼")."""
+    return (last in _KOREAN_DIGITS and first in _KOREAN_MULTIPLIERS) \
+        or (last in _KOREAN_MULTIPLIERS and first in _KOREAN_DIGITS)
+
+
+def korean_figure_cut(text: str, at: int) -> bool:
+    """Whether a cut before `text[at]` parts a figure written in Korean number words ("삼 | 십만",
+    "삼십 | 만", "십 | 삼"), for a caller that cuts by itself (`outside_text`). One such syllable
+    written against the end of a word is that word's ("회사 | 만"), as in `_whole_numbers`."""
+    if not 0 < at < len(text):
+        return False
+    last, first = text[at - 1], text[at]
+    parted = _korean_figure_parted(last, first) \
+        or (last in _KOREAN_MULTIPLIERS and first in _KOREAN_MULTIPLIERS)
+    if not parted:
+        return False
+    return at == 1 or text[at - 2].isspace() or text[at - 2] in _KOREAN_DIGITS \
+        or text[at - 2] in _KOREAN_MULTIPLIERS
+
+
+def _korean_digit_of_a_figure(kept: str, at: int, rest: str) -> bool:
+    """Whether `kept[at]` is a Korean digit word written against a multiplier, before it or after
+    it (`rest` is what follows `kept`): the "삼" of "삼십", not the "이" of "이 5000원"."""
+    if kept[at] not in _KOREAN_DIGITS:
+        return False
+    after = kept[at + 1] if at + 1 < len(kept) else rest[:1]
+    return after in _KOREAN_MULTIPLIERS or (at > 0 and kept[at - 1] in _KOREAN_MULTIPLIERS)
+
+
 def _whole_numbers(kept: str, rest: str) -> str:
     """`kept`, less the figure at its end when `rest` is cut away after it: "1 | 000", "10 | 万",
     "10^ | 6", "1/ | 2", "5- | 10mg". Whatever follows may go on with a number, so a number stays
@@ -1737,15 +1792,20 @@ def _whole_numbers(kept: str, rest: str) -> str:
     # "两万 | 5000", "一万 | 五千": numerals and multipliers right before digits, numerals or
     # multipliers that are cut away
     written = _MULTIPLIERS | _NUMERALS
-    goes_on = kept[-1] in written and (rest[0].isdecimal() or rest[0] in written)
+    korean = _korean_figure_parted(kept[-1], rest[0])  # "삼 | 십만", "십 | 삼"
+    goes_on = korean or (kept[-1] in written and (rest[0].isdecimal() or rest[0] in written))
     while True:  # one written word at a time, from the end: "1 000 000"
         start = end
         while start and not kept[start - 1].isspace() \
                 and (kept[start - 1] in _MULTIPLIERS or kept[start - 1] in _NUMERALS
-                     or not _east_asian(kept[start - 1])):
+                     or not _east_asian(kept[start - 1])
+                     or _korean_digit_of_a_figure(kept, start - 1, rest)):
             start -= 1
+        if korean and end - start == 1 and start and not kept[start - 1].isspace():
+            return kept  # one such syllable at the end of a word is that word's: "회사 | 만"
         if not (goes_on or any(map(str.isdecimal, kept[start:end]))):
             return kept[:end]
+        korean = False
         goes_on = False
         end = start
         while end and kept[end - 1].isspace():
