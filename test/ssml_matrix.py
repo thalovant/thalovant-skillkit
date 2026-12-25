@@ -11,6 +11,7 @@ language: `spoken` is the text of the pieces joined, `lang` the language to read
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -215,6 +216,11 @@ ROWS: list[Row] = [
 #: words (an `<audio src>` is never fetched), so a skill writing one is told rather than
 #: left with silence where it expected a sound.
 REFUSED_ON_PURPOSE = {"audio"}
+
+#: The control characters XML cannot carry, which the kit leaves out of markup: everything
+#: below a space but tab, line feed and carriage return. Written by what stays, as the kit's
+#: own rule is (`ssml._XML_ILLEGAL`); `test_ssml_matrix.py` spells both sets out.
+ILLEGAL = re.compile(r"[^\t\n\r\x20-\U0010ffff]")
 
 #: Values a skill is handed that must never become markup or break it.
 HOSTILE_VALUES = [
