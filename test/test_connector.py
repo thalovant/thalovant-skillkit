@@ -11,6 +11,7 @@ from __future__ import annotations
 import ast
 import inspect
 import logging
+import re
 import threading
 import time
 
@@ -485,6 +486,8 @@ def test_nothing_about_a_household_stays_on_the_link(world):
     assert sorted(vars(world.link)) == held_before and world.link._waits == {}
     held = repr({name: value for name, value in vars(world.link).items()
                  if name not in ("bus", "_handlers")})
+    # a lock prints the place it is kept at ("at 0x7f2021..."), which can hold a device's digits
+    held = re.sub(r" at 0x[0-9a-f]+", "", held)
     for word in ("Racine", "Zoé", "cuisine", "Cuisine", ZOE, MAEL, "s-101"):
         assert word not in held
 
