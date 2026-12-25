@@ -125,6 +125,17 @@ def check(text: str, limit: int, lang: str | None, other: str | None) -> None:
     said.encode("utf-8")  # no lone surrogate: it can go on the bus
 
 
+def test_a_sign_one_language_leaves_is_said_by_the_language_that_reads_its_value():
+    """Why `check` compares two languages only when no "\u2264" or "\u2265" is left: Hindi and
+    Korean both put the words after the value, and only Korean reads this one."""
+    text = "\u22645\ubd8430\ucd08"
+    left = speakable(text, 600, lang="hi-IN")
+    assert left == text
+    assert speakable(text, 600, lang="ko-KR") == "5\ubd8430\ucd08 \uc774\ud558"
+    assert speakable(left, 600, lang="ko-KR") == "5\ubd8430\ucd08 \uc774\ud558"
+    assert speakable(left, 600, lang="hi-IN") == left
+
+
 @pytest.mark.parametrize("block", range(4))
 def test_speakable_is_always_safe_and_settled(block):
     rng = random.Random(SEED * 1000 + block)
@@ -197,6 +208,38 @@ def _is_a_second_part(between: str, number, lang: str) -> bool:
                for first, seconds in _comparisons.COMPOUND_UNITS.get(lang, {}).items())
 
 
+#: The signs the placement test writes, and which of a language's four words each is said with.
+_SIGNS = {" > ": "greater", " < ": "less", ">=": "at_least", " \u2264 ": "at_most", ">": "greater"}
+
+
+def _misplaced(said: str, owners: dict[str, set[str]], lang: str) -> str:
+    """What is wrong with where a comparison's words stand in `said`; "" when nothing is.
+
+    `owners` holds, for each number a sign was written right before, the words that sign may be
+    said with (those of every sign of a run written before it). A word must follow such a number
+    of its own sign, with nothing between the two but the rest of that value."""
+    import re
+
+    words = _comparisons.WORDS[lang]
+    any_word = re.compile("|".join(sorted(map(re.escape, words), key=len, reverse=True)))
+    for found in any_word.finditer(said):
+        word, before = found.group(), said[:found.start()]
+        held = [m for m in re.finditer(r"\d+", before) if word in owners.get(m.group(), ())]
+        if not held:
+            return f"{word!r} follows no number its sign stood before"
+        between = before[held[-1].end():]
+        for later in re.finditer(r"\d+", between):
+            # only the second part of a value ("1\uc2dc\uac04 30\ubd84") may stand between
+            if not _is_a_second_part(between, later, lang):
+                return f"{word!r} stands after another number, {later.group()}"
+        if any_word.search(between):
+            return f"{word!r} stands after the words of another sign"
+        for barrier in (*_OTHER_WORDS, " - ", " \u2014 ", ". ", ", "):
+            if barrier in between:
+                return f"{word!r} passed {barrier!r}"
+    return ""
+
+
 def test_the_placement_oracle_rejects_a_word_after_another_number():
     import re
 
@@ -204,33 +247,59 @@ def test_the_placement_oracle_rejects_a_word_after_another_number():
     assert not _is_a_second_part(" 7002", second, "ko")
     parts = " \uc2dc\uac04 7002\ubd84"
     assert _is_a_second_part(parts, re.search("7002", parts), "ko")
+    ko = _comparisons.WORDS["ko"]
+    # "> 7001 7002": the sign stood before 7001 only
+    assert _misplaced(f"7001 7002 {ko.greater}", {"7001": {ko.greater}}, "ko")
+    assert not _misplaced(f"7001 {ko.greater} 7002", {"7001": {ko.greater}}, "ko")
+    assert not _misplaced(f"7001\uc2dc\uac04 7002\ubd84 {ko.greater}", {"7001": {ko.greater}}, "ko")
+
+
+def test_the_placement_oracle_holds_each_word_to_its_own_signs_number():
+    """"> 7001 < 7002": a word after the other sign's number is misplaced, though both numbers
+    had a sign before them."""
+    ko = _comparisons.WORDS["ko"]
+    owners = {"7001": {ko.greater}, "7002": {ko.less}}
+    assert not _misplaced(f"7001 {ko.greater} 7002 {ko.less}", owners, "ko")
+    assert _misplaced(f"7001 7002 {ko.less} {ko.greater}", owners, "ko")
+    assert _misplaced(f"7001 {ko.less} 7002 {ko.greater}", owners, "ko")
+    assert _misplaced(f"7001 {ko.greater} 7002 {ko.greater}", owners, "ko")
+    # "\u2264 > 7001": the words of two signs never follow one value
+    both = {"7001": {ko.at_most, ko.greater}}
+    assert _misplaced(f"7001 {ko.at_most} {ko.greater}", both, "ko")
+    assert not _misplaced(f"\u2264 7001 {ko.greater}", both, "ko")
+    # a word that holds another ("\u092f\u093e \u0909\u0938\u0938\u0947 \u0915\u092e" holds
+    # "\u0938\u0947 \u0915\u092e") is read whole
+    hi = _comparisons.WORDS["hi"]
+    assert hi.less in hi.at_most
+    assert not _misplaced(f"7001 {hi.at_most}", {"7001": {hi.at_most}}, "hi")
+    assert _misplaced(f"7001 {hi.at_most}", {"7001": {hi.less}}, "hi")
 
 
 def test_following_words_never_reach_past_the_number_beside_a_sign():
-    """For the languages whose words follow the value: a word stands after a number that the sign
-    stood right before, and no other word, spaced dash or sentence lies between the two."""
-    import re
-
+    """For the languages whose words follow the value: a word stands after the number that its
+    own sign stood right before, and no other number, word, spaced dash or sentence lies between
+    the two."""
     rng = random.Random(SEED * 1000 + 103)
     for _ in range(ROUNDS * 2):
         lang = rng.choice(sorted(_VALUE_PARTS))
         words = _comparisons.WORDS[lang]
-        parts, number, beside = [], 7000, set()
-        sign_open = False
+        parts, number = [], 7000
+        owners: dict[str, set[str]] = {}
+        signs: set[str] = set()  # the words of the signs written since the last word or number
         for _ in range(rng.randint(2, 14)):
             kind = rng.random()
             if kind < 0.25:
                 parts.append(rng.choice([" > ", " < ", ">=", " \u2264 ", ">"]))
-                sign_open = True
+                signs.add(getattr(words, _SIGNS[parts[-1]]))
                 continue
             if kind < 0.55:
                 number += 1
                 if parts and parts[-1][-1:].isdecimal():
                     parts.append(" ")  # two numbers, not one long one
-                if sign_open:
-                    beside.add(str(number))
+                if signs:
+                    owners[str(number)] = signs
                 parts.append(rng.choice(["", "", "$", "~", "(", "**", "-"]) + str(number)
-                             if sign_open else str(number))
+                             if signs else str(number))
             elif kind < 0.75:
                 parts.append(rng.choice(_VALUE_PARTS[lang]))
             elif kind < 0.88:
@@ -238,22 +307,11 @@ def test_following_words_never_reach_past_the_number_beside_a_sign():
             else:
                 parts.append(rng.choice([" ", " - ", ". ", ", ", ") ", " \u2014 "]))
             if parts[-1].strip():  # space alone parts no sign from its number
-                sign_open = False
+                signs = set()
         text = "".join(parts)
         said = speakable(text, 2400, lang=lang)
-        for word in words:
-            for found in re.finditer(re.escape(word), said):
-                before = said[:found.start()]
-                held = [m for m in re.finditer(r"\d+", before) if m.group() in beside]
-                assert held, (ascii(text), ascii(said), lang)
-                between = before[held[-1].end():]
-                for later in re.finditer(r"\d+", between):
-                    # only the second part of a value ("1\uc2dc\uac04 30\ubd84") may stand between
-                    assert _is_a_second_part(between, later, lang), (ascii(text), ascii(said))
-                for other in words:  # two signs before one value
-                    between = between.replace(other, "")
-                for barrier in (*_OTHER_WORDS, " - ", " \u2014 ", ". ", ", "):
-                    assert barrier not in between, (ascii(barrier), ascii(text), ascii(said))
+        problem = _misplaced(said, owners, lang)
+        assert not problem, (problem, ascii(text), ascii(said), lang)
 
 
 def unsafe_markup(said: str) -> str:

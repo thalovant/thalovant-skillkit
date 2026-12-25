@@ -47,6 +47,59 @@ Not verified: nothing was run on a hub, a device or a live bus. The bus client's
 - **Actions Taken**: read the 22 threads and the code each names; probed every claim on `main`; wrote the four changes, their tests, the measurements and these notes; bumped the version; opened the pull request.
 - **Oversight**: the owner asked for the fixes. Review is in the pull request; the agent did not merge, tag, publish, or answer any review thread.
 
+## 2026-12-25 0.46.1: the cleaner threads left open on #81 and #82
+
+24 CodeRabbit threads on the cleaner for outside text were still unresolved on two merged pull requests (#81, #82). Each was read against `main` at `faee96dd` and tried on that code before anything changed. Seven still held in the code and are fixed; three were about the documents and two about the tests, fixed too; eleven had been fixed by a later commit without the thread being closed; one is declined.
+
+| Pull request | Where | Finding | Result |
+|---|---|---|---|
+| #82 | `_outside.py` | "www.example.com™" loses its sign | Fixed here: `_before_a_sign`. `test_a_sign_written_against_a_top_level_domain_stays`. |
+| #81 | `_outside.py` | A sign reads the number of the next line | Fixed here: `_along_the_line`. `test_a_comparison_does_not_reach_across_a_line_break`. |
+| #81 | `_outside.py` | "> (60 mg)" puts the words inside the bracket | Fixed here: `_value_end`. `test_the_words_follow_a_quantity_closed_after_its_unit`. |
+| #81 | `_outside.py` | A stacked sign reaches the number on a later pass | Fixed here: `_already_compared`. `test_a_sign_stacked_before_a_bracket_never_reaches_its_number`, `test_a_cut_does_not_bring_a_stacked_sign_to_the_number`. |
+| #81 | `_outside.py` | A hidden `://` takes every colon and slash | Fixed here: `_break_schemes`. `test_a_hidden_scheme_separator_takes_only_its_own_colon_and_slashes`. |
+| #81 | `_outside.py` | A cut leaves part of a figure written in numerals | Fixed here: `_whole_numbers`. `test_no_cut_leaves_a_figure_written_wholly_in_numerals`. |
+| #81 | `CHANGELOG.md` | "A `www.` address goes whole" is too wide | Fixed here for scripts with spaces (`_SPACED_SCRIPT`, `test_a_path_goes_with_its_address_where_the_script_puts_spaces`); the 0.41.0 entry is qualified, and the limit for scripts without spaces is in [AUDIT.md](AUDIT.md). |
+| #81 | `CHANGELOG.md` | Which cleaners read entities | Fixed here: the 0.41.0 entry and step 1 of the reference name `speakable` and `ssml.strip_tags`; `strip_markup` reads none. |
+| #81 | `docs/reference.md` | The example words a dialog in one language and its comparison in another | Fixed here: the example uses `self.lang` with `speak_dialog`, and shows `speak_to` with `self.dialog(name, lang, data)` for the message's language. |
+| #81 | `docs/reference.md` | The read limit's three characters of look-ahead are not documented | Fixed here: step 1 of the reference and `speakable`'s docstring. `test_the_read_limit_looks_three_characters_ahead_and_no_further`. |
+| #81 | `test_outside_cleaner.py` | A test skips its markup check when an address is left | Fixed here: `test_nothing_a_later_reader_drops_can_hide_markup` asks the oracle for markup alone, every time. |
+| #81 | `test_outside_fuzz.py` | The placement oracle does not check which sign owns the words | Fixed here: `_misplaced` holds each word to the number of its own sign. `test_the_placement_oracle_holds_each_word_to_its_own_signs_number`. |
+| #81 | `_outside.py` | `www.` addresses with labels in another script stay | Already fixed in 0.41.1: `test_a_www_address_with_native_script_labels_goes_too`. |
+| #81 | `CHANGELOG.md` | The claim about native top-level domains | Already fixed: the entry and the reference say "listed", and `.世界` is in the list. `test_a_whole_host_goes_before_a_part_of_it`. |
+| #81 | `docs/reference.md` | The guard for an older kit lets an address through | Already fixed: the documented guard removes it. `test_the_documented_guard_for_an_older_kit_lets_no_phonemes_through`, with "www.example.com" added here. |
+| #81 | `test_outside_cleaner.py` | The fleet test checks the signs together | Already fixed: `test_every_locale_the_fleet_ships_has_its_own_words` checks each sign. |
+| #81 | `test_outside_fuzz.py` | Shared word order taken for shared recognition | Already fixed: the fuzz check skips a text where a sign is left. `test_a_sign_one_language_leaves_is_said_by_the_language_that_reads_its_value` added here for the reviewer's example. |
+| #81 | `test_outside_fuzz.py` | A word after an unrelated number passes | Already fixed: `test_the_placement_oracle_rejects_a_word_after_another_number`, with more controls added here. |
+| #81 | `test_outside_fuzz.py` | Markup is checked after unprintable characters are masked | Already fixed: `unsafe_markup`. `test_the_markup_oracle_sees_markup_behind_an_address`. |
+| #81 | `_outside.py` | "1e3 <" is not read as a number | Already fixed: `_is_a_number`. `test_a_number_with_an_exponent_is_one_before_the_sign_too`. |
+| #81 | `_outside.py` | The second part of a value after a spaced unit | Already fixed: `_value_end`. `test_following_words_stay_at_the_number_beside_the_sign`. |
+| #81 | `_outside.py` | A part of a host is taken before the whole host | Already fixed: `_host`. `test_a_whole_host_goes_before_a_part_of_it`. |
+| #81 | `_outside.py` | A cut parts a figure of numerals and digits | Already fixed: `_whole_numbers`. `test_no_cut_leaves_a_figure_written_with_numerals_and_digits`. |
+| #81 | `_outside.py` | "≤ ≥ 5" should say the second sign | Declined. The output the thread reports ("5 이하 이상") no longer happens: the text stays as written, which is the documented rule ("Comparison words" in [docs/reference.md](docs/reference.md)) and is pinned by `test_a_sign_never_reaches_a_number_past_another_sign`. Saying the nearer sign is in [SUGGESTIONS.md](SUGGESTIONS.md). |
+
+What changed:
+
+- [_outside.py](thalovant_skillkit/_outside.py), eight places. A sign and its number are read on one line (`_SPACE_ON_THE_LINE`, `_along_the_line`, used by `_scan_after` and `_a_value_after`). `_value_end` takes the closing marks after a unit. `_already_compared` keeps `_say_signs` from wording a number that already carries the words of its row. `_break_schemes` blanks the colon and the two slashes it found and nothing else. `_whole_numbers` treats a figure written wholly in numerals as one. `_before_a_sign` ends a host before a sign folded into its top-level domain. `_PORT_AND_PATH` takes letters of scripts with spaces (`_SPACED_SCRIPT`), and `_addresses` takes the marks of a last letter that is not ASCII. `_host_before_a_tail` accepts a listed top-level domain in its own script before a hyphen, an underscore or a sign.
+- The last of these was not in any thread. "www.пример.рф-Konto", "www.пример.рф™" and three more came back whole from `speakable` at `faee96dd`: an address left in outside text. Found while trying the sign rule on non-ASCII hosts.
+- No public name, signature or default changed. The names `thalovant-connector-spec` imports from this module (`_ENTITY`, `MAX_ENTITY_PASSES`, `_entity`, `_remove_www`, `_unsafe`, `view`) are as they were.
+- The hub's cleaner is a copy of this file, carried from a kit release. The copy read on 2026-12-25 (spec 0.9.1) is the file of kit 0.44.0, the same bytes as `main` before this change. Until the spec carries the new file the hub says the texts above the old way; [docs/reference.md](docs/reference.md) lists them under "Where the hub's cleaner differs", a section that still described spec 0.7.0 as open and is brought up to date.
+- [safety.py](thalovant_skillkit/safety.py): `speakable`'s docstring states the three characters of look-ahead. No code.
+- [docs/reference.md](docs/reference.md): steps 1, 4, 5 and 8 of the cleaner, "Comparison words", and the example of a dialog with a comparison. [CHANGELOG.md](CHANGELOG.md): the 0.46.1 section, and two sentences of the 0.41.0 section corrected in place with a note that says so. [FAQ.md](FAQ.md): two questions. [AUDIT.md](AUDIT.md), [SUGGESTIONS.md](SUGGESTIONS.md): what is left.
+- One pinned expectation changed: the shared vector "an address with a mark between" in [test_shared_speech_vectors.py](test/test_shared_speech_vectors.py) now keeps the slash of the path ("see http̸ evil.example/a now"). The same vector in the connector spec (0.9.1) still expects every slash gone, and is listed in that test file (`KEEPS_MORE_HERE`). The kit's CI does not install the spec; with the spec on the path the file gave 143 passed.
+
+How each claim was tried: the source of `faee96dd` was put back alone, with the new tests in place, and the tests run; then the new source again.
+
+Tests: 20 new tests in [test_outside_cleaner.py](test/test_outside_cleaner.py), two new and two reworked in [test_outside_fuzz.py](test/test_outside_fuzz.py), one changed in [test_shared_speech_vectors.py](test/test_shared_speech_vectors.py). With the source of `faee96dd` put back, 73 of their cases fail in 16 tests (all the tests named in the table's first seven rows among them); with the new source all pass. Whole suite on Python 3.13.11, four workers: 5085 passed, 83 skipped (the live Redis and PostgreSQL runs, the OVOS integration tests that CI runs in a job of their own, the connector spec's vectors, the voice file); `ruff check thalovant_skillkit test scripts` clean. The fuzz tests ran 12,000 rounds with a seed of their own (`SKILLKIT_FUZZ_ROUNDS`, `SKILLKIT_FUZZ_SEED`) and found nothing. 8,500 made-up texts were cleaned by the old and the new source: every difference was one of the changes above, and every new output was stable when cleaned again.
+
+Not verified: nothing was run on a hub or said by a voice. The Hindi, Bengali, Korean and Basque outputs were checked against the word lists in `_comparisons.py`, not by a reader of those languages. The fuzz runs are random and prove nothing beyond their rounds. The spec's own tests were not run against the new file. Another pull request edits the same 0.46.1 section of the changelog and these notes at the same time; whichever merges second has to be brought up to date by hand.
+
+### Transparency Report
+
+- **AI Model**: Claude Fable 5.2 (`claude-fable-5-2`).
+- **Actions Taken**: read the 24 threads and the code each names; tried every claim on `main`; wrote the eight changes to the cleaner, their tests, the stricter fuzz oracle, the comparison of old against new, and these notes; opened the pull request.
+- **Oversight**: reviewed by the session lead before merge. The agent did not merge, tag, publish, or answer any review thread.
+
 ## 2026-12-24 — 0.46.0, `connector`: the one client for the hub's home router
 
 The owner asked for the hub-side client of the home router to exist once, in the kit. It existed three times: in the library the Media and Music Assistant skills share, inside the Home skill, and in the Sonos skill, which wrote its own because a public skill cannot depend on that library. The three disagreed on how long to wait.

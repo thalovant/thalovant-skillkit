@@ -39,6 +39,12 @@ SAID_IN_WORDS_HERE = {} if "lang_cases" in VECTORS else {
 STRICTER_HERE = {
     "an address with a noncharacter between": "see http: evil.example/a",
 }
+#: By case name, where this cleaner takes off less than a spec that carries the core of before
+#: 0.46.1 expects: a "://" hidden behind a mark takes its own colon and slashes, no longer every
+#: colon and slash of the text. A spec that carries this core expects the same as here.
+KEEPS_MORE_HERE = {
+    "an address with a mark between": "see http \u0338 evil.example/a now",
+}
 
 
 def test_the_vectors_were_found_or_this_run_says_why_it_skips():
@@ -51,7 +57,8 @@ def test_the_vectors_were_found_or_this_run_says_why_it_skips():
 def test_speakable_gives_what_the_shared_vector_expects(case):
     said = speakable(case["input"], case.get("limit", 120), lang=case.get("lang"))
     name = case["name"]
-    assert said == STRICTER_HERE.get(name, SAID_IN_WORDS_HERE.get(name, case["expect"]))
+    listed = STRICTER_HERE | KEEPS_MORE_HERE
+    assert said == listed.get(name, SAID_IN_WORDS_HERE.get(name, case["expect"]))
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
@@ -75,7 +82,8 @@ def test_a_long_fold_is_bounded_after_it_not_only_before_it():
 
 
 def test_a_mark_between_the_colon_and_the_slashes_still_breaks_the_address():
-    assert speakable("see http:\u0338//evil.example/a now") == "see http \u0338 evil.example a now"
+    # only the colon and the two slashes of the separator go (until 0.46.1 every one in the text)
+    assert speakable("see http:\u0338//evil.example/a now") == "see http \u0338 evil.example/a now"
     assert "/" not in speakable("http:\u0301//x") and ":" not in speakable("http:\u0301//x")
     assert speakable("at 10:30 and a/b") == "at 10:30 and a/b"        # no address, nothing removed
 

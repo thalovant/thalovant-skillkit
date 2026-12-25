@@ -1506,15 +1506,24 @@ Two habits, one for each shape:
 ```python
 from thalovant_skillkit.safety import speakable
 
-lang = self.lang_of(message)
+# a VALUE that goes into one of the skill's own dialogs: clean it first, in the dialog's language.
+# `speak_dialog` renders in `self.lang`, so that is the language to name
+self.speak_dialog("play.started", {"title": speakable(track["name"], lang=self.lang),
+                                   "player": speakable(player, lang=self.lang)})
 
-# a VALUE that goes into one of the skill's own dialogs: clean it first, in the dialog's language
-self.speak_dialog("play.started", {"title": speakable(track["name"], lang=lang),
-                                   "player": speakable(player, lang=lang)})
+# the same dialog said in the message's own language: render it in that language, and speak it there
+lang = self.lang_of(message)
+self.speak_to(message, self.dialog("play.started", lang,
+                                   {"title": speakable(track["name"], lang=lang),
+                                    "player": speakable(player, lang=lang)}))
 
 # a whole ANSWER somebody else wrote: say so, and the kit never promotes it to utterance_ssml
 self.speak_to(message, answer["speech"], untrusted=True)
 ```
+
+The language given to `speakable` is the one the sentence is said in, or a comparison is worded in one language inside
+a sentence of another. `self.lang` and `self.lang_of(message)` differ when a handler answers a room other than the one
+`self.lang` describes; `speak_to(..., untrusted=True)` takes the message's language itself.
 
 `speak_to(..., untrusted=True)` cleans the text with `speakable` and sends it as `utterance` only. The one markup it may
 travel with is the pacing the kit derives from the cleaned words under the skill's own `SPEECH_STYLE`, with the words
@@ -1529,7 +1538,12 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
 
 #### What `speakable` does
 
-1. At most 2400 characters are read. HTML entities are read until none is left. A name without its `;` before an ASCII
+1. The first 2400 characters are read. Up to three characters after them are looked at, only to tell whether the text
+   stops inside a number or a word there or at the end of a sentence, and nothing further is: a number that ends the
+   2400 stays when a full stop and a space follow it and is left out when a digit does, so two texts that begin with
+   the same 2400 characters can differ in that last number. What is looked at beyond them is never said.
+   `speakable` and `ssml.strip_tags` read HTML entities until none is left; `strip_markup` reads none and leaves them
+   as written. A name without its `;` before an ASCII
    letter, digit or `=` is left as written, as in an attribute (`&copycat`, `?a=1&sect=2`); where that name is `&lt` or
    `&gt` it is still read before a digit ("&lt5") and when it spells a tag (`&ltbreak`), and is otherwise broken after
    its `&`, so no words appear from `R&ltd.` or `?x&gtm=1`.
@@ -1553,6 +1567,11 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
      "超过5分钟>"), and something after the sign for it to compare with. A name that holds digits is no number ("H2O",
      "v1.2", "COVID-19"), nor is one a full stop follows, nor one at the end of a longer remark in brackets
      ("(see page 5) >"). A unit written apart is one of the symbols or unit words the kit lists.
+   - **On the sign's line.** A number on the next line is not next to the sign, and neither is what a number before
+     the sign would be compared with ("Score >" above "60 people attended." is "Score 60 people attended."; a line
+     break before the sign parts nothing, since a line may begin with it). `speakable` and `ssml.strip_tags` return
+     one line, so a "≤" or "≥" left at the end of a line stands beside the next line's number in what comes out and is
+     said there; `strip_markup`, which keeps the lines, leaves it as written.
    - **Everywhere else** an angle bracket is dropped (a space, as 0.40.1 did), and "≤", "≥" and "≰" are left as written.
      Nothing is guessed from words, labels or layout: "p < alpha", "LDL > HDL", "Settings > Display" and "按<确定>键"
      lose the sign.
@@ -1563,8 +1582,12 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
      ("5 supérieur au seuil", "5 maggiore del limite").
 5. A `www.` address (host and domain) goes whole with its scheme, also with a name or a top-level domain in its own
    script (`www.пример.рф`; a top-level domain in its own script only where it is one listed in `_outside.py`); writing
-   that runs on after it stays. Every
-   other `://` becomes a space (one hidden behind marks takes every colon and slash of the text with it), and so do the
+   that runs on after it stays. Its path goes with it as far as it is ASCII or letters of a script that puts spaces
+   between words (`www.example.ru/новости`). In Chinese, Japanese, Korean, Thai, Lao, Myanmar and Khmer the words after
+   an address are written against it, so letters of those scripts end the path and stay: "详见www.example.com/abc了解"
+   keeps "了解", and so `www.example.com/日本語` keeps "日本語". Every
+   other `://` becomes a space (one hidden behind marks or invisible characters loses its colon and its two slashes;
+   until 0.46.1 it took every colon and slash of the text with it), and so do the
    colon and slashes of `http`, `https`, `ftp`, `ftps`, `ws`, `wss` and `file` written with a backslash
    (`https:\\host`, JSON's `https:\/\/host`), and the backslashes of a network path to a dotted name or an IPv4
    address (`\\files.example.com\share`; `\\server\share` and `C:\\Users` stay).
@@ -1577,8 +1600,11 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
      `\012`) it begins too, since a later reader may turn the sequence into a break; the sequence itself stays as
      written. A sign that only folds into letters is no letter ("℅www…", "www.example.shop¹"), and a letter
      parted from the address by a Hangul filler or an unassigned code point is not part of it.
-   - **Where it ends**: what is written against a domain stays ("-", "_", ".1", "-Konto", "¹"). A sign that folds
-     into letters and still reads as a top-level domain goes with it, as before ("www.example.com™").
+   - **Where it ends**: what is written against a domain stays ("-", "_", ".1", "-Konto", "¹"), and so does a sign
+     that folds into letters when the letters before it are a top-level domain by themselves ("www.example.com™" keeps
+     "™"; until 0.46.1 the sign went with the address). Where they are not, the whole run goes, as before
+     ("www.example.c™"). The same holds after a listed top-level domain in its own script ("www.пример.рф-Konto"
+     keeps "-Konto"; until 0.46.1 that address stayed whole). The marks of an address's last letter go with it.
    - **A mail address stays whole** ("name@www.example.com", "name@mail.www.example.com").
 6. `[[` and `]]` are broken by a space. For this, `://` and `www.`, unassigned code points are looked past as marks
    are: a later reader may drop them (and one may be a mark newer than this Python's tables).
@@ -1588,7 +1614,9 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
 8. Whitespace is collapsed to one line, a longer text is cut at a word and closed with an ellipsis, and the steps are
    repeated until they change nothing. Neither this cut nor the read limit leaves part of a figure: the number a cut
    comes right after is left out with whatever is written against it ("1 | 000", "10 | 万", "1万 | 5000", "10^ | 6",
-   "5- | 10mg"), unless its sentence ends there. A figure that is whole is sometimes left out too.
+   "5- | 10mg"), unless its sentence ends there, and so is one written in Chinese numerals that the cut parts
+   ("一万 | 五千"). A figure that is whole is sometimes left out too, and so is a word that a cut parts between two
+   characters that are also numerals ("千 | 万").
 
 What this costs, by design: a comparison between two words loses its sign ("revenue > target" is "revenue target"),
 and so does one whose number stands behind a word ("value > about 60"). The other way round, whatever stands beside a
@@ -1672,7 +1700,9 @@ Japanese, Turkish and the other rows read a sign as a symbol, where it stands. I
 **follow the value**, and are written only when the number stands after the sign ("शुगर 200 से अधिक", "200 초과이면").
 The value is the figure ("1,000", "5-10", "5 × 10^9/L"), what is written against it, the marks around it, its currency
 and units (`_comparisons.UNIT_WORDS`, which want checking), a second part that belongs to it ("1시간 30분",
-`_comparisons.COMPOUND_UNITS`), and the words stand before a Korean particle written against it. They never pass
+`_comparisons.COMPOUND_UNITS`), and the words stand before a Korean particle written against it. Marks that open
+before the number and close after its unit are part of the value: "> (60 mg)" is "(60 mg) 초과", as "> (60)" is
+"(60) 초과" and "> (60) mg" is "(60) mg 초과". They never pass
 another word, a spaced dash, a full stop or another quantity. The sign is dropped (and "≤", "≥" left) where:
 
 - the number is only before the sign ("5분 < 대기"): words said of that number, turned round, would read to a listener
@@ -1680,8 +1710,12 @@ another word, a spaced dash, a full stop or another quantity. The sign is droppe
 - a number is written against the value ("5kg당2알");
 - three digits stand a space after the figure ("200 100mg"): one number or two.
 
-"≤" and "≥" never reach a number past another such sign ("≤ ≥ 5" stays). One left as written can be said by a later
-cleaning that names another language: what counts as a unit, and where the words go, is each language's own.
+"≤" and "≥" never reach a number past another sign. Past another "≤" or "≥" both stay ("≤ ≥ 5" stays: saying the
+second would move its words behind the number and leave the first beside it). Past an angle bracket the bracket is
+said, since it cannot stay, and the first sign stays as written, in that cleaning and in every later one: "≤ > 5" is
+"≤ 5 초과" (until 0.46.1 "5 이하 초과"). For this, a "≤" or "≥" is left where one of the language's four comparison
+phrases already follows its value, also in text that was written so ("≥ 5 이상" stays). One left as written can be said
+by a later cleaning that names another language: what counts as a unit, and where the words go, is each language's own.
 
 ### Handing a sentence back: `pass_on`
 
@@ -1813,10 +1847,20 @@ whose floor is below 0.37 keeps its own stand-in for `speakable is None`.
 #### Where the hub's cleaner differs
 
 The home router speaks a relayed answer through `thalovant_connector_spec.speech.clean_speech` and keeps no copy of its
-own. Spec 0.7.0 (thalovant-connector-spec#17, open at this writing) brings it a copy of this kit's core; the copy was
-taken before the reviews of 0.41.0 narrowed the comparison rule, so until it is updated it still says comparisons
-between words, treats labels differently and says none of "≤" and "≥".
-With spec 0.6.0 the two differ more; the 0.6.0 cleaner:
+own. From spec 0.7.0 that cleaner runs a copy of this kit's core (`_outside.py` and `_comparisons.py`), carried whole
+from a kit release. The copy read on 2026-12-25 (spec 0.9.1) is the core of kit 0.44.0, which 0.45.0 and 0.46.0 did not
+change. Until the spec carries the core of 0.46.1, the hub's cleaner does what this kit did before it:
+
+- a comparison sign reads the number of the next line;
+- "> (60 mg)" puts the words inside the bracket, in the languages that say them after the value;
+- "≤ > 5" gets two sets of words in those languages;
+- a `://` hidden behind a mark takes every colon and slash of the text;
+- a cut can leave part of a figure written in numerals ("三千" of "三千五百");
+- "www.example.com™" loses its sign, a path in Cyrillic or another script with spaces stays, and "www.пример.рф-Konto"
+  stays whole.
+
+One shared speech vector, "an address with a mark between", expects the older answer; `test/test_shared_speech_vectors.py`
+lists it. With spec 0.6.0 the two differ more; the 0.6.0 cleaner:
 
 - drops comparison signs ("temp > limit" is "temp limit", "x < -5" is "x -5");
 - lets `[[ ... ]]` through (also from `&#91;&#91;`), and U+FFFE/U+FFFF inside `[[` or `://`;

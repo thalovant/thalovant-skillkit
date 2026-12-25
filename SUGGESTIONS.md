@@ -35,3 +35,15 @@ Next step: validate a denied generic music request followed by the News reply on
 - **Problem:** on `testing.DeliveringBus`, and on any bus that calls handlers inside `emit`, `ask.Asker.heard` runs for an utterance after the handler that utterance led to has returned. A question asked from that handler is silenced, so a skill's end-to-end test sees no reminder from its second question on. A hub is not affected (see [AUDIT.md](AUDIT.md), questions and answers). CodeRabbit asked on #91 to leave the triggering utterance out.
 - **Proposal:** decide whether `heard` may let one utterance pass when its words are the ones of the message the question was asked for and it comes before the question could have been said. It changes "anything heard ends the reminders" for somebody who repeats the same sentence during the question, which is why it was not done in 0.46.1. The other way is a test double that calls `heard` first.
 - **Impact:** skills could test their reminders end to end; nothing changes on a hub.
+
+## Hindi and Bengali unit words, read with their vowel signs (2026-12-25)
+
+- **Problem:** the cleaner compares unit words in a view of the text that drops every mark, so the Hindi "से" is taken for the unit "सौ" (`_is_a_unit` in [_outside.py](thalovant_skillkit/_outside.py)). "> 5 से 10 तक" is said "5 से से अधिक 10 तक": the words land after "से" and not after the number. Seen while settling the review threads of #81 and #82; older than 0.46.1.
+- **Proposal:** compare the unit words of the languages in `_comparisons.AFTER` against the text as written (after NFC), not against the view, and keep the view for finding the number. It needs the unit lists of `_comparisons.py` checked by a reader of Hindi and Bengali first, since some may rely on the loose match today.
+- **Impact:** the words stand at the number in Hindi and Bengali ranges. No change for the other languages.
+
+## Which sign speaks when two stand before one number (2026-12-25)
+
+- **Problem:** "≤ ≥ 5" stays as written in the languages that put the words after the value (Korean, Hindi, Bengali, Basque), while "≤ > 5" says the second sign ("≤ 5 초과"), because `<` and `>` are read in an earlier pass than `≤` and `≥`. Both are documented in [docs/reference.md](docs/reference.md) under "Comparison words" and pinned by `test_a_sign_never_reaches_a_number_past_another_sign`. A voice still reads a bare "≤" its own way. CodeRabbit asked on #81 for the nearest sign to be said.
+- **Proposal:** let the sign next to the number speak and leave the other as written, in one pass for the four signs. `_already_compared` (0.46.1) already keeps a second set of words from being added, so the change is in `_say_signs` only. Ask a reader of Korean whether "≤ 5 이상" is better heard than "≤ ≥ 5" before changing it.
+- **Impact:** one rule for the four signs. Text with two signs before a number is rare in what the skills read.
