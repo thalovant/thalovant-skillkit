@@ -976,7 +976,7 @@ Like the router, it answers `not_available` to a request that was not forwarded 
 session of the request itself, `default` where there is none. It does not check verbs or arguments: that is the
 connector contract's job, not this double's.
 
-Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.46.2"`;
+Install with `python -m pip install --pre "thalovant-skillkit[testing]==0.46.3"`;
 this selects the OVOScope prerelease test stack. The old `[skill]` and `[fleet]`
 extras are empty compatibility
 names: their dependencies are already included in the base install.
@@ -1470,7 +1470,10 @@ one request (a probe whose silence is not an error). A wait that is not a positi
 the handler's waits start at that moment: `routed_wait`, then `answer_wait`, 16.5 s at most with the defaults, and
 `close()` ends either. A bus client whose connection drops under the send parks that thread, not the handler: 20 s
 with ovos-bus-client 2.11.29a1, which then drops the message. The request is not taken back: if the client reconnects
-in that time it goes out after the skill was told `UNROUTED`. Until the bus lets go, the link sends nothing more. On a
+in that time it goes out after the skill was told `UNROUTED`, as it was asked: the link copies the arguments and a
+Home Assistant `action` when it builds the request (0.46.3), so a dictionary the skill fills again for its next
+sentence does not change the one the bus holds. What cannot be copied (a lock, a socket) is refused with
+`ValueError` and nothing is sent. Until the bus lets go, the link sends nothing more. On a
 bus that delivers in the emitting thread (`testing.DeliveringBus`), the router's handlers run on the link's thread,
 and a later listener of the request can keep that thread after the router said `routed` or answered. A thread is
 counted until the bus's `emit` returns, whatever the router said: a link has at most `max_in_flight` of them. When
@@ -1542,8 +1545,10 @@ removes `()[]{}|` from it, or says it with `speak_to(..., untrusted=True)`, whic
 
 #### What `speakable` does
 
-1. The first 2400 characters are read. Up to three characters after them are looked at, only to tell whether the text
-   stops inside a number or a word there or at the end of a sentence, and nothing further is: a number that ends the
+1. The first 2400 characters are read. Up to 32 characters after them are looked at, only to tell whether the text
+   stops inside a number or a word there or at the end of a sentence (three of them for everything but a figure in
+   Korean number words, which is followed to its end to see whether digits come after it: "삼십만5000원"), and
+   nothing further is: a number that ends the
    2400 stays when a full stop and a space follow it and is left out when a digit does, so two texts that begin with
    the same 2400 characters can differ in that last number. What is looked at beyond them is never said.
    `speakable` and `ssml.strip_tags` read HTML entities until none is left; `strip_markup` reads none and leaves them

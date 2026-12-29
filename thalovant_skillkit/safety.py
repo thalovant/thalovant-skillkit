@@ -87,7 +87,7 @@ def speakable(value: Any, limit: int = MAX_SPOKEN_NAME, *, lang: str | None = No
     The one cleaner for outside text. `lang` is the language of the reply (`fr-CA`, `zh_TW`); it
     chooses the words a comparison sign is said with. In this order:
 
-    1. the first `READ_AT_MOST` characters are read (up to three more are looked at, only to tell
+    1. the first `READ_AT_MOST` characters are read (up to 32 more are looked at, only to tell
        whether the text stops inside a number or a word there), and their HTML entities until
        none is left, so an entity-encoded tag (`&lt;audio ...&gt;`) is a tag before it is removed;
     2. control, bidirectional and other format characters, surrogates and private-use characters

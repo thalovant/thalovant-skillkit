@@ -2568,6 +2568,24 @@ def test_a_figure_in_numerals_that_ends_at_the_cut_stays():
         # with a digit in it the run is a figure wherever it is written
         ("회사5만삼천원", 6, "회사\u2026"),
         ("가격 5만삼천원", 6, "가격\u2026"),
+        # also when the digits come after the cut: 305,000 won is not "삼" (3) or "삼십" (30)
+        ("가격삼십만5000원", 5, "가격\u2026"),   # cut after "삼십", before "만5000"
+        ("가격삼십만5000원", 4, "가격\u2026"),   # cut after "삼"
+        ("가격삼십만5000원", 6, "가격\u2026"),   # cut after "삼십만", as before
+        ("가격삼십만5000원", 10, "가격삼십만5000원"),
+        # however many number words stand between the cut and the digits
+        ("가격삼천오백육십만5000원", 4, "가격\u2026"),
+        ("가격삼천오백육십만5000원", 7, "가격\u2026"),
+        # number words alone against a Korean word are still that word's (AUDIT.md)
+        ("가격삼십만원", 5, "가격삼십\u2026"),
+        ("가격삼십만 5000원", 5, "가격삼십\u2026"),  # a space: the digits are another word
+        # what it costs: a word that ends in such syllables, written against digits, is cut at the
+        # first of them at every limit ("회사만이", only the company; 0.46.2 did so at 9 and more)
+        ("우리 회사만이5000원 냈다", 6, "우리 회\u2026"),
+        ("우리 회사만이5000원 냈다", 7, "우리 회\u2026"),
+        ("우리 회사만이5000원 냈다", 9, "우리 회\u2026"),
+        # cut at the digits: the word is whole
+        ("우리 회사만이5000원 냈다", 8, "우리 회사만이\u2026"),
     ],
 )
 def test_no_cut_leaves_part_of_a_figure_written_in_korean_number_words(text, limit, said):
@@ -2577,6 +2595,16 @@ def test_no_cut_leaves_part_of_a_figure_written_in_korean_number_words(text, lim
 
 def test_no_read_limit_leaves_part_of_a_figure_written_in_korean_number_words():
     before, tail = "가격 삼십", "만원"
+    text = "<!--" + "y" * (READ_AT_MOST - 7 - len(before)) + "-->" + before + tail
+    assert text[:READ_AT_MOST].endswith(before)
+    for said in (speakable(text, 600, lang="ko"), strip_tags(text)):
+        assert said == "가격", said
+
+
+def test_no_read_limit_leaves_part_of_a_figure_that_goes_on_in_digits():
+    """CodeRabbit on #104: the digits of "삼십만5000원" are past the cut, and 0.46.2 looked for
+    them before it only. The text is read to its limit and what follows is looked at."""
+    before, tail = "가격삼십", "만5000원"
     text = "<!--" + "y" * (READ_AT_MOST - 7 - len(before)) + "-->" + before + tail
     assert text[:READ_AT_MOST].endswith(before)
     for said in (speakable(text, 600, lang="ko"), strip_tags(text)):

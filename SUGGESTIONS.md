@@ -47,3 +47,9 @@ Next step: validate a denied generic music request followed by the News reply on
 - **Problem:** "≤ ≥ 5" stays as written in the languages that put the words after the value (Korean, Hindi, Bengali, Basque), while "≤ > 5" says the second sign ("≤ 5 초과"), because `<` and `>` are read in an earlier pass than `≤` and `≥`. Both are documented in [docs/reference.md](docs/reference.md) under "Comparison words" and pinned by `test_a_sign_never_reaches_a_number_past_another_sign`. A voice still reads a bare "≤" its own way. CodeRabbit asked on #81 for the nearest sign to be said.
 - **Proposal:** let the sign next to the number speak and leave the other as written, in one pass for the four signs. `_already_compared` (0.46.1) already keeps a second set of words from being added, so the change is in `_say_signs` only. Ask a reader of Korean whether "≤ 5 이상" is better heard than "≤ ≥ 5" before changing it.
 - **Impact:** one rule for the four signs. Text with two signs before a number is rare in what the skills read.
+
+## A session of its own for a request the bus holds (2026-12-29)
+
+- **Problem:** since 0.46.3 a request carries its own copy of the arguments, but its context is still the utterance's, copied one level deep (`ConnectorLink._request` in [connector.py](thalovant_skillkit/connector.py)). The `session` dictionary is the same object in the utterance and in a request the bus holds, so a change to the utterance's session meanwhile reaches the request. No skill is known to change a session between two requests; found while trying a review finding on #99.
+- **Proposal:** copy the context deep where the request is built, as the payload is. Measure first what a session holds on a hub: it can be large, and the copy is made for every request.
+- **Impact:** a held request would carry the session of the moment it was asked. No change for a request the bus sends at once.

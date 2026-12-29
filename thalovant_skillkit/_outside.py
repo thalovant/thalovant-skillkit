@@ -1791,21 +1791,42 @@ def _latin(char: str) -> bool:
     return char.isascii() or unicodedata.name(char, "").startswith(("LATIN ", "FULLWIDTH LATIN "))
 
 
+#: How far past a cut the text is looked at. Three characters tell whether a number or a word
+#: goes on there. A figure in Korean number words is followed to its end, to see whether decimal
+#: digits come after it: the longest one, 9999 of each of "조", "억", "만" and of the ones, is 31
+#: syllables.
+_AHEAD = 32
+
+
+def _goes_on_in_digits(text: str, at: int) -> bool:
+    """Whether the number words a cut before `text[at]` parts run on into decimal digits, as far
+    as `text` shows: the "만" of "삼십 | 만5000원". `text[at - 1]` and `text[at]` are a
+    `_korean_pair`, and so is every syllable with the one before it up to the digit."""
+    end = at
+    while end < len(text) and _korean_pair(text[end - 1], text[end]):
+        end += 1
+    return end < len(text) and text[end].isdecimal()
+
+
 def _korean_figure_begins(text: str, at: int) -> int:
     """Where the figure begins that a cut before `text[at]` parts, `text[at - 1]` and `text[at]`
-    being a `_korean_pair`; -1 when what stands there belongs to a word.
+    being a `_korean_pair`; -1 when what stands there belongs to a word. `text` goes on past
+    `at` as far as the caller has it.
 
     The figure is the number words and decimal digits before the cut ("삼십", "5만"). Number
     words alone, written against a letter of a script other than Latin, are that word's:
     "회사만 | 이" is "the company alone", and "가격삼 | 십만원" is taken for one too. After a
-    space, a mark or a Latin letter they are a figure: "(삼 | 십만원)", "VIP삼 | 십만원"."""
+    space, a mark or a Latin letter they are a figure: "(삼 | 십만원)", "VIP삼 | 십만원". So are
+    they with a decimal digit among them, before the cut ("회사5만 | 삼천원") or after it
+    ("가격삼십 | 만5000원"): no word is written so."""
     start = at
     while start and (text[start - 1] in _KOREAN_MULTIPLIERS or text[start - 1].isdecimal()
                      or _korean_digit_of_a_figure(text, start - 1)):
         start -= 1
     before = text[start - 1] if start else " "
     if before.isalpha() and not _latin(before) \
-            and not any(map(str.isdecimal, text[start:at])):
+            and not any(map(str.isdecimal, text[start:at])) \
+            and not _goes_on_in_digits(text, at):
         return -1
     return start
 
@@ -1842,7 +1863,7 @@ def _whole_numbers(kept: str, rest: str) -> str:
             or (rest[0] in _SENTENCE_ENDS and (len(rest) == 1 or rest[1].isspace())):
         return kept
     if _korean_pair(kept[-1], rest[0]):  # "삼 | 십만", "삼십 | 만", "십 | 삼"
-        begins = _korean_figure_begins(kept + rest[0], len(kept))
+        begins = _korean_figure_begins(kept + rest, len(kept))
         if begins < 0:
             return kept  # number words at the end of a word are that word's: "회사만 | 이"
         kept = kept[:begins].rstrip()  # the figure alone: what is written before it stays
@@ -1877,13 +1898,13 @@ def _cut(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     if limit < 2:
-        head = _whole_numbers(text[:limit], text[limit:limit + 3])
+        head = _whole_numbers(text[:limit], text[limit:limit + _AHEAD])
         return _UNFINISHED_FLAG.sub("", head).rstrip(" " + _INVISIBLE)
     cut = text[: limit - 1]  # the ellipsis is one of the `limit` characters
     space = cut.rfind(" ")
     if space >= (limit - 1) * 0.6:
         cut = cut[:space]
-    cut = _whole_numbers(cut, text[len(cut):len(cut) + 3])
+    cut = _whole_numbers(cut, text[len(cut):len(cut) + _AHEAD])
     trailing = " ,;:.-" + ELLIPSIS + _INVISIBLE
     cut = _UNFINISHED_FLAG.sub("", cut.rstrip(trailing)).rstrip(trailing)
     return cut + ELLIPSIS
@@ -1899,7 +1920,7 @@ def _read(text: str) -> str:
         space = max(text.rfind(" ", 0, end), text.rfind("\n", 0, end))
         if space >= end * 0.9:
             end = space
-    return _whole_numbers(text[:end], text[end:end + 3])
+    return _whole_numbers(text[:end], text[end:end + _AHEAD])
 
 
 def _characters(text: str) -> str:
