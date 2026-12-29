@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.46.3 (2026-12-29)
+
+Two findings CodeRabbit wrote in the summaries of its reviews of #99 and #104, where no thread held them. Both were tried on `main` at 0.46.2 first, and both held. Nothing is removed or renamed.
+
+### Fixed
+
+- **A request the bus held went out with whatever the caller had put in its dictionaries since.** `ConnectorLink.ask` copied the outer `args` only, and `ask_home` sent the `action` it was given. A bus that holds a send (a client whose connection dropped) sends it later, after the skill was told `unrouted` or `closed`. A skill that filled the same dictionary again meanwhile changed the room, the title or the Home Assistant action of the earlier request, under its request id. The link now copies the whole payload when it builds the request.
+  - Arguments that cannot be copied (a lock, a socket) raise `ValueError` and nothing is sent. Before, the bus failed on them later.
+  - Who is affected: a skill that builds its arguments in a dictionary it keeps and changes between two requests, on a bus that held the first one. A skill that builds new arguments for each request, as `thalovant-skill-sonos` does, sent the right thing before too.
+- **A cut left part of a Korean figure whose digits came after the cut.** "가격삼십만5000원" (305,000 won written against "가격") with a limit of 5 gave "가격삼십…", thirty; with a limit of 4, "가격삼…", three. 0.46.2 took number words written against a Korean word for a figure only when a decimal digit stood before the cut. `speakable` now follows the number words past the cut, for at most 32 characters, and leaves the figure out when digits follow: "가격…".
+  - Not covered, as before: a figure in number words alone, written against a Korean word with no space ("가격삼십만원"), is taken for part of that word.
+  - Who is affected: a caller of `speakable`, `ssml.strip_tags`, `clean_data` or `dialog_safe` whose Korean text is longer than its limit and is cut inside such a figure. `speakable_long` already left such a word out whole.
+
 ## 0.46.2 (2026-12-25)
 
 Five remarks CodeRabbit made on the last change of 0.46.1 (#102), which it read only after the release. Nothing is removed or renamed.

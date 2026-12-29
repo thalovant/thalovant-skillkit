@@ -1,3 +1,22 @@
+## 2026-12-29 — 0.46.3: two findings from review summaries
+
+CodeRabbit writes "Architecture Findings" in the summary of a review, outside any thread. The sweeps of 0.46.1 and 0.46.2 read threads only, so two findings on merged pull requests were never tried. Each was reproduced on `main` at `c30dd0d4` (0.46.2) before anything changed.
+
+| Where | Finding | Result |
+|---|---|---|
+| `connector.py`, `ConnectorLink._request` (review of #99) | A request the bus holds after `UNROUTED` or `CLOSED` shares the caller's nested dictionaries: changing them changes what the router receives | Held. With `HoldingBus`, `args["target"]["name"]` changed after `ask` returned reached the router under the first request id; so did a Home Assistant `action`. Fixed: the payload is copied whole (`_own`). Five tests in `test/test_connector.py`. |
+| `_outside.py`, `_korean_figure_begins` (review of #104) | "가격삼십만5000원" cut at 5 gives "가격삼십…" | Held; a limit of 4 gave "가격삼…". Fixed: the number words are followed past the cut (`_goes_on_in_digits`, `_AHEAD`). Nine cases and one read-limit test in `test/test_outside_cleaner.py`. |
+
+What was looked at and left: the context of a request is still the utterance's own, copied one level deep (AUDIT.md, under `connector`). `speakable_long` gives the same result as in 0.46.2 for every text tried: it leaves a word with a digit in it out whole.
+
+Verification, run locally on Python 3.12: with `connector.py` and `_outside.py` of `c30dd0d4` put back, the five new tests of `test/test_connector.py` fail (75 others pass) and so do four of the nine new cases and the read-limit test of `test/test_outside_cleaner.py` (1,381 others pass; the five cases that pass there pin what 0.46.2 already did). With the fixes: `test/test_connector.py` 81 passed, `test/test_outside_cleaner.py` 1,386 passed, the full suite 5,030 passed, 5 skipped and 1 failed, `test_redis_or_postgresql_win_over_the_api`, which needs the `redis` package that was not installed there and fails the same way on `c30dd0d4`; the pull request's checks install it. `ruff check thalovant_skillkit test scripts` is clean. Nothing was said by a voice or run on a hub; the Korean examples are the reviewer's and one made here in the same pattern, and were not checked by a reader of Korean.
+
+### Transparency Report
+
+- **AI Model**: Claude Fable 5.2 (`claude-fable-5-2`).
+- **Actions Taken**: reproduced the two findings, wrote the copy of the payload and the look past the cut, their tests, and the entries in CHANGELOG.md, AUDIT.md, FAQ.md, SUGGESTIONS.md and docs/reference.md.
+- **Oversight**: written by an AI agent on a branch; reviewed in the pull request and merged by a maintainer.
+
 ## 2026-12-25 — 0.46.2: five remarks on the last change of 0.46.1
 
 CodeRabbit could not read #102 before it was merged (its review limit) and does not review a merged pull request on request. A pull request that showed the same change against the commit before it (#103, closed unmerged) got its review after 0.46.1 was released: five remarks, each tried on `main` at `f5f88189` first. All five held.

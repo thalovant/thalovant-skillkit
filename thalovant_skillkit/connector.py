@@ -50,6 +50,7 @@ A skill whose kit floor is older than this module imports it behind a guard (`do
 
 from __future__ import annotations
 
+import copy
 import logging
 import math
 import secrets
@@ -229,6 +230,20 @@ def _seconds(value: Any, name: str) -> float:
     if not math.isfinite(seconds) or seconds <= 0:
         raise ValueError(f"{name} must be positive and finite")
     return seconds
+
+
+def _own(payload: dict) -> dict:
+    """A copy of `payload` that shares nothing with the caller's: its arguments, and what is
+    nested in them. Raises `ValueError` for what cannot be copied, which no bus could carry.
+
+    The bus may hold a request after its handler got `UNROUTED` or `CLOSED` and send it later.
+    The caller goes on meanwhile, and may fill the same dictionary for its next request: what
+    is sent late must still be what was asked under that request id.
+    """
+    try:
+        return copy.deepcopy(payload)
+    except Exception as error:  # noqa: BLE001 - a lock, a socket, a generator: not plain data
+        raise ValueError("a request holds plain data only: it could not be copied") from error
 
 
 def _name(value: Any, what: str) -> str:
@@ -567,8 +582,9 @@ class ConnectorLink:
         `said` is the sentence Home Assistant reads (the utterance's own when not given: the
         dialect cannot carry a request without words). `conversation_id` continues a question
         Home Assistant asked. `action` is a structured action the caller built and checked
-        (`{"v": 1, "capability": ..., ...}`): it is sent as given. The waits and `request_id`
-        are `ask`'s.
+        (`{"v": 1, "capability": ..., ...}`): it is sent as it was given when this was called,
+        whatever the caller does with the dictionary afterwards. The waits and `request_id` are
+        `ask`'s.
         """
         payload: dict[str, Any] = {
             "utterance": said if said is not None else utterance(message),
@@ -590,8 +606,10 @@ class ConnectorLink:
         router's stamp travel with the request: the router routes on them. The correlation is
         ADDED to the stamp, never put in its place. Only `source` and `destination` are this
         skill's to set: left alone, the request would be delivered to the device that spoke.
+        The payload is copied whole (`_own`): nothing the caller changes afterwards reaches a
+        request the bus still holds.
         """
-        data = {"request_id": request_id, **payload}
+        data = {"request_id": request_id, **_own(payload)}
         forward = getattr(message, "forward", None)
         if callable(forward):
             request = forward(namespace.request, data)

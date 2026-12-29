@@ -9,6 +9,7 @@ cross. Nothing but the request id and the router's stamp tells their answers apa
 from __future__ import annotations
 
 import ast
+import copy
 import inspect
 import logging
 import re
@@ -699,6 +700,81 @@ def test_a_send_the_bus_holds_does_not_hold_the_handler_past_its_wait():
     world.close()
 
 
+def test_a_request_the_bus_held_goes_out_as_it_was_asked_whatever_the_caller_did_since():
+    """CodeRabbit on #99: the request shared the caller's nested dictionaries. A skill that
+    filled the same one for its next sentence, after `UNROUTED`, changed what the router got
+    under the first request id once the bus let go."""
+    world = held_world()
+    args = {"target": {"name": "cuisine"},
+            "media": {"query": "jazz", "readings": [{"query": "jazz manouche"}]}}
+    asked = copy.deepcopy(args)
+
+    outcome = world.link.ask(said(), "sonos", "play_media", args)
+    assert outcome.kind == UNROUTED and world.router.requests == []
+    args["target"]["name"] = "chambre"  # the next sentence, built in the same dictionary
+    args["media"]["query"] = "metal"
+    args["media"]["readings"].append({"query": "trash metal"})
+    args["extra"] = True
+    settle(world)
+
+    late = world.router.requests[-1]
+    assert late.data["request_id"] == outcome.request_id
+    assert late.data["args"] == asked
+    world.close()
+
+
+def test_a_home_assistant_action_the_bus_held_goes_out_as_it_was_asked():
+    world = held_world()
+    action = {"v": 1, "capability": "light.turn_on", "targets": [{"name": "cuisine"}]}
+    asked = copy.deepcopy(action)
+
+    outcome = world.link.ask_home(said(links={"home_assistant": "online"}), "allume la cuisine",
+                                  action=action)
+    assert outcome.kind == UNROUTED
+    action["capability"] = "lock.unlock"
+    action["targets"][0]["name"] = "porte d'entrée"
+    settle(world)
+
+    late = world.router.requests[-1]
+    assert late.data["request_id"] == outcome.request_id
+    assert late.data["action"] == asked and late.data["utterance"] == "allume la cuisine"
+    world.close()
+
+
+def test_a_request_the_bus_held_past_close_goes_out_as_it_was_asked():
+    world = held_world(routed_wait=5.0, answer_wait=5.0)
+    args = {"target": {"name": "cuisine"}}
+    worker, box = world.ask_in_thread(said(), "sonos", "pause", args)
+    assert world.bus.entered.wait(2)
+
+    world.link.close()
+    worker.join(2)
+    assert box["outcome"].kind == CLOSED
+    args["target"]["name"] = "chambre"
+    world.bus.held.clear()
+    world.bus.released.set()
+
+    late = world.router.wait_for(1)[-1]
+    assert late.data["request_id"] == box["outcome"].request_id
+    assert late.data["args"] == {"target": {"name": "cuisine"}}
+    world.router.close()
+
+
+def test_the_caller_keeps_its_own_arguments_and_gets_none_of_the_request_s(world):
+    args = {"target": {"name": "cuisine"}}
+    assert world.link.ask(said(), "sonos", "pause", args).kind == ANSWER
+    sent = world.router.last().data["args"]
+    assert sent == args and sent is not args and sent["target"] is not args["target"]
+    assert args == {"target": {"name": "cuisine"}}
+
+
+def test_a_request_that_cannot_be_copied_is_refused_and_nothing_is_sent(world):
+    with pytest.raises(ValueError, match="plain data"):
+        world.link.ask(said(), "sonos", "pause", {"target": threading.Lock()})
+    assert world.router.requests == [] and world.link.in_flight() == 0
+    assert world.link.ask(said(), "sonos", "pause", KITCHEN).kind == ANSWER
+
+
 def test_close_ends_a_request_whose_send_the_bus_still_holds():
     world = held_world(routed_wait=5.0, answer_wait=5.0)
     worker, box = world.ask_in_thread(said(), "sonos", "pause")
@@ -1194,7 +1270,7 @@ def test_the_module_needs_no_package_the_kit_does_not_already_depend_on():
             imported.update(alias.name.split(".")[0] for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
             imported.add((node.module or "").split(".")[0])
-    assert imported == {"__future__", "collections", "dataclasses", "functools", "logging",
+    assert imported == {"__future__", "collections", "copy", "dataclasses", "functools", "logging",
                         "math", "secrets", "threading", "time", "typing", "thalovant_skillkit"}
 
 
