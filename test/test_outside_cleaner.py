@@ -2579,6 +2579,13 @@ def test_a_figure_in_numerals_that_ends_at_the_cut_stays():
         # number words alone against a Korean word are still that word's (AUDIT.md)
         ("가격삼십만원", 5, "가격삼십\u2026"),
         ("가격삼십만 5000원", 5, "가격삼십\u2026"),  # a space: the digits are another word
+        # what it costs: a word that ends in such syllables, written against digits, is cut at the
+        # first of them at every limit ("회사만이", only the company; 0.46.2 did so at 9 and more)
+        ("우리 회사만이5000원 냈다", 6, "우리 회\u2026"),
+        ("우리 회사만이5000원 냈다", 7, "우리 회\u2026"),
+        ("우리 회사만이5000원 냈다", 9, "우리 회\u2026"),
+        # cut at the digits: the word is whole
+        ("우리 회사만이5000원 냈다", 8, "우리 회사만이\u2026"),
     ],
 )
 def test_no_cut_leaves_part_of_a_figure_written_in_korean_number_words(text, limit, said):
