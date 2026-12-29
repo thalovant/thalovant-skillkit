@@ -500,6 +500,8 @@ def test_one_line_is_logged_per_request_with_its_id_and_no_name(world, caplog):
 
     (line,) = [record.getMessage() for record in caplog.records]
     assert line.startswith(f"sonos now_playing request {outcome.request_id}: answer after ")
+    # the id is 32 random hexadecimal digits, and three of them can be a device's ("101")
+    line = line.replace(outcome.request_id, "")
     for word in ("Racine", "Zoé", "cuisine", ZOE, "session-101"):
         assert word not in line
 
